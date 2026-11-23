@@ -3,7 +3,7 @@ import { StoreContractVersionError, StoreFormatError, type StoreUnavailableError
 import { wrapStoreError } from '../errors/store.js';
 import type { Unsubscribe } from '../events/types.js';
 import { FORMAT_SUPPORT, SUREQ_VERSION, metaError, type FormatSupport } from '../format/support.js';
-import type { StoreCapabilities } from './capabilities.js';
+import { readCapabilities, type ReadCapabilities, type StoreCapabilities } from './capabilities.js';
 import { SUPPORTED_CONTRACT_VERSIONS, type Scope, type Store } from './contract.js';
 import { MAX_TIMER_MS, platform, type Timer } from '../platform/index.js';
 
@@ -73,9 +73,13 @@ export class StoreClient {
     this.store = store;
   }
 
-  get capabilities(): StoreCapabilities {
-    return this.store.capabilities;
+  /** What core reads of the store's capabilities: a frozen copy made once, with a later flag the store left out set to `false`. */
+  get capabilities(): ReadCapabilities {
+    const raw = this.store.capabilities;
+    if (this.#caps?.raw !== raw) this.#caps = { raw, read: readCapabilities(raw) };
+    return this.#caps.read;
   }
+  #caps: { raw: StoreCapabilities; read: ReadCapabilities } | undefined;
 
   /** One state per store object, shared by every queue on it; `'closed'` once its last user left. */
   get state(): ConnectionState {

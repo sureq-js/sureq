@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { InvalidOptionError, MemoryStore, Producer, Queue, defineCapabilities } from '../../src/index.js';
+import { StoreClient } from '../../src/store/client.js';
 import { validateCapabilities } from '../../src/store/capabilities.js';
 
 const FLAGS = [
@@ -106,7 +107,14 @@ describe('capabilities', () => {
     expect(validateCapabilities(Object.freeze(oneZero), 'store')).toBe(oneZero);
     expect(c.listIds).toBe(false);
     expect(defineCapabilities({ listIds: true }).listIds).toBe(true);
-    expect(() => new Queue('q', { store: new Proxy(new MemoryStore(), { get: (t, k) => (k === 'capabilities' ? Object.freeze(oneZero) : Reflect.get(t, k)) }) })).not.toThrow();
+    const store = new Proxy(new MemoryStore(), { get: (t, k) => (k === 'capabilities' ? Object.freeze(oneZero) : Reflect.get(t, k)) });
+    expect(() => new Queue('q', { store })).not.toThrow();
+    const client = new StoreClient(store);
+    expect(client.capabilities.listIds).toBe(false);
+    expect(client.capabilities).toBe(client.capabilities);
+    expect(Object.isFrozen(client.capabilities)).toBe(true);
+    expect(client.capabilities.limits).toEqual(c.limits);
+    expect(new StoreClient(new MemoryStore()).capabilities.listIds).toBe(false);
     expect(new MemoryStore().capabilities.listIds).toBe(false);
   });
 

@@ -60,7 +60,7 @@ const FLAGS = [
   'queueRecords',
 ] as const;
 /** Flags added after the first release: a store may leave them out, and core reads a missing one as `false`. */
-const LATER_FLAGS = ['listIds'] as const;
+export const LATER_FLAGS = ['listIds'] as const;
 const DEFAULT_MAX_ID_BYTES = 255;
 const DEFAULT_MAX_CLAIM_LIMIT = 1000;
 const MIN_MAX_ID_BYTES = 36;
@@ -119,6 +119,15 @@ export function storeCapabilityIssues(value: unknown): ConfigIssue[] {
 export function validateCapabilities(value: unknown, scope: string): StoreCapabilities {
   check(value, scope, true);
   return value as StoreCapabilities;
+}
+
+/** What core reads: a frozen copy in which every later flag the store left out is `false` and every other value is kept. */
+export type ReadCapabilities = StoreCapabilities & { readonly listIds: boolean };
+
+export function readCapabilities(c: StoreCapabilities): ReadCapabilities {
+  const draft: Record<string, unknown> = { ...c };
+  for (const flag of LATER_FLAGS) if (draft[flag] === undefined) draft[flag] = false;
+  return Object.freeze(draft) as unknown as ReadCapabilities;
 }
 
 /** Build a store's capabilities: missing flags are false, limits default, and the result is deeply frozen. */
