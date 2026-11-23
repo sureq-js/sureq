@@ -94,18 +94,27 @@ export function insertCte(schema: string, scope: [string, string], t: string, ga
  * repeat of it is answered the same. Needs the clock CTE `c`.
  */
 export function supersedeCtes(schema: string, where: string, t: string, ttlParam: string): string {
-  const ttl = `${ttlParam}::bigint * interval '1 millisecond'`;
   return `sup AS (
-    UPDATE ${ts(schema, 'jobs')} j SET id = j.id || '#' || j.seq, superseded = true
+    UPDATE ${ts(schema, 'jobs')} j SET id = j.id || '#' || j.seq, superseded = true, singleton_held = false
     WHERE ${where}
     RETURNING j.namespace, j.queue, left(j.id, -(length(j.seq::text) + 1)) AS old_id, j.seq, j.final_token, j.final_kind,
       j.final_state, j.final_run_at, j.finished_at),
-  fin AS (
-    INSERT INTO ${ts(schema, 'finals')} (namespace, queue, id, token, kind, seq, outcome, expires_at)
+  fin AS (${finalsInsert(schema, 'sup', t, ttlParam)})`;
+}
+
+/**
+ * The finals tombstone of each row of `source` (columns `namespace, queue, old_id, seq, final_token, final_kind,
+ * final_state, final_run_at, finished_at`) whose last finishing write is still within the finals window: key
+ * `(namespace, queue, old_id, final_token)`, outcome `{ state, runAt? }`, expiring at `t + ttl`. `when` is an extra
+ * SQL condition.
+ */
+export function finalsInsert(schema: string, source: string, t: string, ttlParam: string, when = 'true'): string {
+  const ttl = `${ttlParam}::bigint * interval '1 millisecond'`;
+  return `INSERT INTO ${ts(schema, 'finals')} (namespace, queue, id, token, kind, seq, outcome, expires_at)
     SELECT namespace, queue, old_id, final_token, final_kind, seq,
       jsonb_strip_nulls(jsonb_build_object('state', final_state, 'runAt', ${epochMs('final_run_at')})), ${t} + ${ttl}
-    FROM sup
-    WHERE final_token IS NOT NULL AND (finished_at IS NULL OR finished_at + ${ttl} > ${t})
+    FROM ${source}
+    WHERE ${when} AND final_token IS NOT NULL AND (finished_at IS NULL OR finished_at + ${ttl} > ${t})
     ON CONFLICT (namespace, queue, id, token) DO UPDATE
-      SET kind = EXCLUDED.kind, seq = EXCLUDED.seq, outcome = EXCLUDED.outcome, expires_at = EXCLUDED.expires_at)`;
+      SET kind = EXCLUDED.kind, seq = EXCLUDED.seq, outcome = EXCLUDED.outcome, expires_at = EXCLUDED.expires_at`;
 }

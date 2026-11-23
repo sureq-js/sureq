@@ -15,7 +15,8 @@ import { checkServerVersion, createPool } from './connection.js';
 import { mapPgError } from './errors.js';
 import { verify } from './migrations/runner.js';
 import { add } from './ops/add.js';
-import { get } from './ops/read.js';
+import { cancel, remove, update, type AdminContext } from './ops/admin.js';
+import { counts, get, list, stats } from './ops/read.js';
 import { resolveOptions, type PostgresStoreOptions, type PostgresStoreWarning, type ResolvedOptions } from './options.js';
 import { clockCte, epochMs } from './sql/clock.js';
 
@@ -127,6 +128,12 @@ export class PostgresStore implements Store {
     return this.#closing;
   }
 
+  /** What the reads and the job writes need, once the store is open. */
+  #admin(operation: string): AdminContext {
+    const { schema, clock, finalsTtlMs } = this.#opts;
+    return { pool: this.#ready(operation), schema, clock, finalsTtlMs };
+  }
+
   #ready(operation: string): Pool {
     if (!this.#pool) throw new StoreRequestError(`${operation} needs an open store`, { operation });
     return this.#pool;
@@ -173,25 +180,29 @@ export class PostgresStore implements Store {
   async sweep(_scope: Scope, _req: SweepRequest): Promise<SweepResult> {
     return notYet('sweep');
   }
-  async cancel(_scope: Scope, _req: CancelRequest): Promise<CancelResult> {
-    return notYet('cancel');
+  /** Moves a waiting, delayed or active job to cancelled and clears its lease; an active job's attempt row is closed. */
+  async cancel(scope: Scope, req: CancelRequest): Promise<CancelResult> {
+    return cancel(this.#admin('cancel'), scope, req);
   }
-  async remove(_scope: Scope, _req: { id: string }): Promise<RemoveResult> {
-    return notYet('remove');
+  /** Deletes a job that is not active, or a superseded dead letter by its `id#<seq>`; a finalised job leaves a tombstone. */
+  async remove(scope: Scope, req: { id: string }): Promise<RemoveResult> {
+    return remove(this.#admin('remove'), scope, req);
   }
-  async update(_scope: Scope, _req: UpdateRequest): Promise<UpdateResult> {
-    return notYet('update');
+  /** Edits a waiting or delayed job whose `rev` matches; `seq` is kept. */
+  async update(scope: Scope, req: UpdateRequest): Promise<UpdateResult> {
+    return update(this.#admin('update'), scope, req);
   }
   /** One job by id, or null; a due delayed job reads as waiting. */
   async get(scope: Scope, id: string): Promise<JobRecord | null> {
-    const pool = this.#ready('get');
-    return get({ pool, schema: this.#opts.schema, clock: this.#opts.clock }, scope, id);
+    return get(this.#admin('get'), scope, id);
   }
-  async list(_scope: Scope, _req: ListRequest): Promise<JobRecord[]> {
-    return notYet('list');
+  /** One state's records, paged, by `orderBy` (default `seq`); ties by `seq` in the same direction. */
+  async list(scope: Scope, req: ListRequest): Promise<JobRecord[]> {
+    return list(this.#admin('list'), scope, req);
   }
-  async counts(_scope: Scope): Promise<JobCounts> {
-    return notYet('counts');
+  /** Jobs per state (due delayed jobs count as waiting); `blocked` is every waiting job while paused. */
+  async counts(scope: Scope): Promise<JobCounts> {
+    return counts(this.#admin('counts'), scope);
   }
   async setPaused(_scope: Scope, _paused: boolean): Promise<{ changed: boolean }> {
     return notYet('setPaused');
@@ -199,8 +210,9 @@ export class PostgresStore implements Store {
   async isPaused(_scope: Scope): Promise<boolean> {
     return notYet('isPaused');
   }
-  async stats(_scope: Scope, _req: Record<string, never>): Promise<StatsResult> {
-    return notYet('stats');
+  /** Counts, the oldest claimable waiting `runAt` (null while paused), the dead letters and store time, from one statement. */
+  async stats(scope: Scope, req: Record<string, never>): Promise<StatsResult> {
+    return stats(this.#admin('stats'), scope, req);
   }
   async getAttempts(_scope: Scope, _req: GetAttemptsRequest): Promise<GetAttemptsResult> {
     return notYet('getAttempts');

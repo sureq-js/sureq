@@ -1,5 +1,5 @@
 import { EXT_MAX_BYTES, StoreRequestError } from '@sureq/core';
-import type { NewJob, Payload, Scope } from '@sureq/core';
+import type { CancelRequest, ListRequest, NewJob, Payload, Scope, UpdateRequest } from '@sureq/core';
 
 // Request checks: each throws StoreRequestError before anything is sent to the database. They follow the rules the
 // memory store applies, which core does not export.
@@ -139,5 +139,85 @@ export function checkAdd(scope: unknown, jobs: unknown, opts: unknown, maxIdByte
 export function checkRunAt(jobs: readonly NewJob[], now: number): void {
   for (const job of jobs) {
     if (now + (job.delayMs ?? 0) > Number.MAX_SAFE_INTEGER) bad('add', 'delayMs puts runAt beyond the safe integer range');
+  }
+}
+
+const STATES = ['waiting', 'delayed', 'active', 'completed', 'failed', 'cancelled'];
+const LIST_KEYS = ['state', 'offset', 'limit', 'orderBy', 'order', 'deadLetter', 'name'];
+const ORDER_BY = ['seq', 'runAt', 'startedAt', 'finishedAt', 'deadLetterAt'];
+const DEAD_LETTER_REASONS = ['exhausted', 'unrecoverable', 'retryRejected', 'crashLimit', 'legacy'];
+const MAX_LIST_LIMIT = 1000;
+const UPDATE_KEYS = ['id', 'expectedRev', 'patch'];
+const PATCH_KEYS = ['data', 'priority', 'delayMs', 'runAt', 'dataVersion'];
+const CANCEL_KEYS = ['id', 'history', 'retention'];
+
+export function checkList(scope: unknown, req: unknown): asserts req is ListRequest {
+  const op = 'list';
+  checkScope(op, scope);
+  fields(op, 'request', req, LIST_KEYS);
+  oneOf(op, 'state', req['state'], STATES);
+  int(op, 'offset', req['offset'], 0);
+  int(op, 'limit', req['limit'], 1, MAX_LIST_LIMIT);
+  optional(req['orderBy'], () => oneOf(op, 'orderBy', req['orderBy'], ORDER_BY));
+  oneOf(op, 'order', req['order'], ['asc', 'desc']);
+  const dead = req['deadLetter'];
+  optional(dead, () => {
+    fields(op, 'deadLetter', dead, ['reason', 'olderThanMs']);
+    optional(dead['reason'], () => oneOf(op, 'deadLetter.reason', dead['reason'], DEAD_LETTER_REASONS));
+    optional(dead['olderThanMs'], () => int(op, 'deadLetter.olderThanMs', dead['olderThanMs'], 0));
+    if (req['state'] !== 'failed') bad(op, 'deadLetter needs state failed');
+  });
+  if (req['orderBy'] === 'deadLetterAt' && dead === undefined) bad(op, 'orderBy deadLetterAt needs the deadLetter filter');
+  optionalString(op, 'name', req['name']);
+}
+
+export function checkUpdate(scope: unknown, req: unknown): asserts req is UpdateRequest {
+  const op = 'update';
+  checkScope(op, scope);
+  fields(op, 'request', req, UPDATE_KEYS);
+  checkId(op, req['id']);
+  int(op, 'expectedRev', req['expectedRev'], 1);
+  const patch = req['patch'];
+  fields(op, 'patch', patch, PATCH_KEYS);
+  if (Object.keys(patch).length === 0) bad(op, 'patch must set at least one field');
+  optional(patch['data'], () => payload(op, 'data', patch['data'], false));
+  optional(patch['priority'], () => int(op, 'priority', patch['priority'], INT32_MIN, INT32_MAX));
+  optional(patch['delayMs'], () => int(op, 'delayMs', patch['delayMs'], 0));
+  optional(patch['runAt'], () => int(op, 'runAt', patch['runAt'], 0));
+  if (patch['dataVersion'] !== undefined && patch['dataVersion'] !== null) int(op, 'dataVersion', patch['dataVersion'], INT32_MIN, INT32_MAX);
+  if (patch['delayMs'] !== undefined && patch['runAt'] !== undefined) bad(op, 'delayMs and runAt cannot both be set');
+}
+
+/** `{ id }` of `remove`. */
+export function checkIdRequest(op: 'remove', scope: unknown, req: unknown): asserts req is { id: string } {
+  checkScope(op, scope);
+  fields(op, 'request', req, ['id']);
+  checkId(op, req['id']);
+}
+
+export function checkStats(scope: unknown, req: unknown): asserts req is Record<string, never> {
+  checkScope('stats', scope);
+  fields('stats', 'request', req, []);
+}
+
+export function checkCancel(scope: unknown, req: unknown): asserts req is CancelRequest {
+  const op = 'cancel';
+  checkScope(op, scope);
+  fields(op, 'request', req, CANCEL_KEYS);
+  checkId(op, req['id']);
+  const history = req['history'];
+  if (history !== undefined && history !== false) {
+    fields(op, 'history', history, ['max', 'pausedMs']);
+    optional(history['max'], () => int(op, 'history.max', history['max'], 1));
+    optional(history['pausedMs'], () => int(op, 'history.pausedMs', history['pausedMs'], 0));
+  }
+  const retention = req['retention'];
+  if (retention !== undefined) {
+    fields(op, 'retention', retention, ['discard', 'retainMs']);
+    optional(retention['discard'], () => oneOf(op, 'retention.discard', retention['discard'], [true]));
+    optional(retention['retainMs'], () => int(op, 'retention.retainMs', retention['retainMs'], 0));
+    if (retention['discard'] !== undefined && retention['retainMs'] !== undefined) {
+      bad(op, 'retention.discard and retention.retainMs cannot both be set');
+    }
   }
 }

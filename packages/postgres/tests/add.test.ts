@@ -7,7 +7,7 @@ import { createPool } from '../src/connection.js';
 import { migrate } from '../src/migrations/runner.js';
 import { resolveOptions } from '../src/options.js';
 import { epochMs } from '../src/sql/clock.js';
-import { PostgresStore } from '../src/store.js';
+import { PostgresStore, poolOf } from '../src/store.js';
 import { dropSchema, freshSchema, pgUrl } from './helpers/pg.js';
 import { DDL, recordSql } from './helpers/record.js';
 
@@ -200,6 +200,17 @@ describe('add', () => {
     expect(fin.rows).toEqual([{ token: '1', kind: 'complete', seq: String(old.seq), outcome: { state: 'completed' } }]);
   });
 
+  it('add: a superseded record never keeps a key hold', async () => {
+    const sc = scope();
+    const old = added(await one(sc, { singletonKey: 'k' }));
+    // a finished row that still holds its key (no write leaves one, but the move must not depend on that)
+    await setRow(sc, old.id, `state = 'completed', finished_at = to_timestamp(${time} / 1000.0)`);
+    added(await one(sc, { id: old.id }));
+    const { rows } = await pool.query(`SELECT superseded, singleton_held FROM ${s}.jobs WHERE seq = $1`, [old.seq]);
+    expect(rows[0]).toEqual({ superseded: true, singleton_held: false });
+    expect(added(await one(sc, { singletonKey: 'k' })).singletonHeld).toBe(true);
+  });
+
   it('add: atomic with a rejected duplicate writes nothing and answers not-applied for the others', async () => {
     const sc = scope();
     const held = added(await one(sc));
@@ -355,12 +366,25 @@ describe('pg', () => {
     const before = await seqs();
     const failures: unknown[] = [];
     const original = pg.Client.prototype.query;
+    // A pool's `query` calls `client.query` with a callback and gets no promise back, so wrap the callback too.
     const spy = vi.spyOn(pg.Client.prototype, 'query').mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+      const last = args.length - 1;
+      const callback = args[last];
+      if (typeof callback === 'function') {
+        args[last] = (error: unknown, ...rest: unknown[]) => {
+          if (error) failures.push(error);
+          return (callback as (...a: unknown[]) => unknown)(error, ...rest);
+        };
+      }
       const result = (original as (...a: unknown[]) => unknown).apply(this, args);
       if (result instanceof Promise) result.catch((error: unknown) => failures.push(error));
       return result as never;
     });
     try {
+      // the capture sees a failure on the store's own pool, as the store's queries run
+      await poolOf(store)!.query('SELECT 1 / 0').catch(() => {});
+      expect(failures).toHaveLength(1);
+      failures.length = 0;
       const out = await store.add(sc, [job({ id: a.id }), job({ singletonKey: 'k', first: true })]);
       expect(out.map((o) => dup(o).by)).toEqual(['id', 'singletonKey']);
       expect(dup(await one(sc, { id: a.id, onDuplicate: 'reject' })).action).toBe('rejected');
