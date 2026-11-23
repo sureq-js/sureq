@@ -220,9 +220,9 @@ describe('lifecycle', () => {
     const store = new PostgresStore({ pool, schema, listen: false });
     await store.open();
     try {
-      const error = await caught(() => store.sweep({ namespace: 'n', queue: 'q' }, { limit: 1, maxCrashes: 1, failError: 'e', poisonError: 'p' }));
+      const error = await caught(() => store.getAttempts({ namespace: 'n', queue: 'q' }, { id: 'a' }));
       expect(error).toBeInstanceOf(StoreRequestError);
-      expect((error as Error).message).toBe('sweep is not implemented yet');
+      expect((error as Error).message).toBe('getAttempts is not implemented yet');
       expect(await caught(() => store.getSchedule({ namespace: 'n', queue: 'q' }, { key: 'k' }))).toBeInstanceOf(StoreRequestError);
     } finally {
       await store.close();

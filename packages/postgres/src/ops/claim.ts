@@ -1,6 +1,7 @@
 import { QueueObliteratingError, StoreRequestError } from '@sureq/core';
 import type { ClaimRequest, ClaimResult, Scope } from '@sureq/core';
 import { mapPgError } from '../errors.js';
+import { query } from '../sql/query.js';
 import { clockCte, epochMs } from '../sql/clock.js';
 import { regclass, ts } from './add-sql.js';
 import { capCte, droppedCount, historyMax, openAttemptCte, trimCte } from './attempts.js';
@@ -141,7 +142,7 @@ export async function claim(ctx: ClaimContext, scope: Scope, req: ClaimRequest):
   const { sql, params } = claimStatement(ctx, scope, req);
   let rows: Record<string, unknown>[];
   try {
-    rows = (await ctx.pool.query(sql, params)).rows;
+    rows = (await query(ctx.pool, sql, params)).rows;
   } catch (error) {
     throw mapPgError(error, 'claim', true);
   }
@@ -172,7 +173,7 @@ export async function setPaused(ctx: ReadContext, scope: Scope, paused: boolean)
       RETURNING k.xmax = 0 AS inserted)
     SELECT COALESCE((SELECT NOT inserted OR $3::boolean FROM up), false) AS changed`;
   try {
-    return { changed: (await ctx.pool.query(sql, params)).rows[0]?.['changed'] === true };
+    return { changed: (await query(ctx.pool, sql, params)).rows[0]?.['changed'] === true };
   } catch (error) {
     throw mapPgError(error, 'setPaused', true);
   }
@@ -183,7 +184,7 @@ export async function isPaused(ctx: ReadContext, scope: Scope): Promise<boolean>
   checkScope('isPaused', scope);
   const sql = `SELECT COALESCE((SELECT paused FROM ${ts(ctx.schema, 'queues')} WHERE namespace = $1 AND queue = $2), false) AS paused`;
   try {
-    return (await ctx.pool.query(sql, [scope.namespace, scope.queue])).rows[0]?.['paused'] === true;
+    return (await query(ctx.pool, sql, [scope.namespace, scope.queue])).rows[0]?.['paused'] === true;
   } catch (error) {
     throw mapPgError(error, 'isPaused', false);
   }

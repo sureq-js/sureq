@@ -53,11 +53,12 @@ describe('mapPgError', () => {
     }
     expect(mapPgError(new globalThis.Error('something else'), 'claim', true)).not.toBeInstanceOf(StoreUnavailableError);
   });
-  it('marks serialization failures and deadlocks retryable', () => {
+  it('maps serialization failures and deadlocks to a transient StoreUnavailableError whose outcome is known', () => {
     for (const code of ['40001', '40P01']) {
-      const e = mapPgError(pgError(code), 'complete', true) as StoreError;
-      expect(e).toBeInstanceOf(StoreError);
+      const e = mapPgError(pgError(code), 'complete', true) as StoreUnavailableError;
+      expect(e).toBeInstanceOf(StoreUnavailableError);
       expect(e.retryable).toBe(true);
+      expect(e.outcomeUnknown).toBe(false);
     }
   });
   it('names only the constraint for other 23xxx errors and never leaks the driver message', () => {

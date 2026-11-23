@@ -1,6 +1,7 @@
 import { StoreRequestError } from '@sureq/core';
 import type { CancelRequest, CancelResult, JobState, RemoveResult, Scope, UpdateRequest, UpdateResult } from '@sureq/core';
 import { mapPgError } from '../errors.js';
+import { query } from '../sql/query.js';
 import { clockCte, epochMs } from '../sql/clock.js';
 import { finalsInsert, fromMs, ts } from './add-sql.js';
 import { capCte, closeAttemptCte, closeOpenAttemptCte, droppedCount, historyMax, trimCte } from './attempts.js';
@@ -45,7 +46,7 @@ export function paramsOf(...first: unknown[]): { params: unknown[]; arg: (v: unk
 
 async function one(ctx: ReadContext, op: string, sql: string, params: unknown[]): Promise<Record<string, unknown>> {
   try {
-    return (await ctx.pool.query(sql, params)).rows[0] ?? {};
+    return (await query(ctx.pool, sql, params)).rows[0] ?? {};
   } catch (error) {
     throw mapPgError(error, op, true);
   }

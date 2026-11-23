@@ -1,7 +1,7 @@
 import { EXT_MAX_BYTES, StoreRequestError } from '@sureq/core';
 import type {
   CancelRequest, ClaimRequest, CompleteRequest, FailRequest, ListRequest, NewJob, Payload, ReleaseRequest, RenewRequest, Scope,
-  SetProgressRequest, UpdateRequest,
+  SetProgressRequest, SweepRequest, UpdateRequest,
 } from '@sureq/core';
 
 // Request checks: each throws StoreRequestError before anything is sent to the database. They follow the rules the
@@ -333,4 +333,24 @@ export function checkRelease(scope: unknown, req: unknown): asserts req is Relea
   oneOf(op, 'handlerStarted', req['handlerStarted'], [true, false]);
   optional(req['reason'], () => oneOf(op, 'reason', req['reason'], RELEASE_REASONS));
   checkHistory(op, req['history']);
+}
+
+const SWEEP_KEYS = ['limit', 'maxCrashes', 'failError', 'poisonError', 'maxFormat', 'history', 'deadLetter', 'retention'];
+
+export function checkSweep(scope: unknown, req: unknown, maxClaimLimit: number): asserts req is SweepRequest {
+  const op = 'sweep';
+  fields(op, 'request', req, SWEEP_KEYS);
+  int(op, 'limit', req['limit'], 1, maxClaimLimit);
+  int(op, 'maxCrashes', req['maxCrashes'], 1);
+  payload(op, 'failError', req['failError'], false);
+  payload(op, 'poisonError', req['poisonError'], false);
+  optional(req['maxFormat'], () => int(op, 'maxFormat', req['maxFormat'], 1));
+  checkHistory(op, req['history']);
+  const dead = req['deadLetter'];
+  if (dead !== undefined && dead !== false) {
+    fields(op, 'deadLetter', dead, ['keepMs']);
+    optional(dead['keepMs'], () => int(op, 'deadLetter.keepMs', dead['keepMs'], 0));
+  }
+  checkRetention(op, req['retention']);
+  checkScope(op, scope);
 }

@@ -382,7 +382,8 @@ describe('pg', () => {
       for (let i = 0; ; i++) {
         await client.query('VACUUM (ANALYZE) ' + `${s}.jobs`);
         const { rows } = await client.query(`SELECT relallvisible >= relpages AS visible FROM pg_class WHERE oid = '${s}.jobs'::regclass`);
-        if (rows[0]?.['visible'] === true || i >= 50) break;
+        if (rows[0]?.['visible'] === true) break;
+        if (i >= 50) throw new Error('VACUUM did not make every page of jobs all-visible within 10 s; the EXPLAIN would not be meaningful');
         await new Promise((resolve) => setTimeout(resolve, 200));
       }
       await client.query('SET enable_seqscan = off');

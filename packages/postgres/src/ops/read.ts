@@ -1,6 +1,7 @@
 import type { Pool } from 'pg';
 import type { JobCounts, JobRecord, ListRequest, Scope, StatsResult } from '@sureq/core';
 import { mapPgError } from '../errors.js';
+import { query } from '../sql/query.js';
 import { clockCte, epochMs } from '../sql/clock.js';
 import { quoteIdent } from '../sql/ident.js';
 import { jobColumnsAt, toJobRecord } from './rows.js';
@@ -29,7 +30,7 @@ export async function get(ctx: ReadContext, scope: Scope, id: string): Promise<J
     WHERE namespace = $1 AND queue = $2 AND id = $3 AND NOT superseded ORDER BY seq DESC LIMIT 1`;
   let row: Record<string, unknown> | undefined;
   try {
-    row = (await ctx.pool.query(sql, params)).rows[0];
+    row = (await query(ctx.pool, sql, params)).rows[0];
   } catch (error) {
     throw mapPgError(error, 'get', false);
   }
@@ -82,7 +83,7 @@ export async function list(ctx: ReadContext, scope: Scope, req: ListRequest): Pr
     ORDER BY ${order} OFFSET ${arg(req.offset)} LIMIT ${arg(req.limit)}`;
   let rows: Record<string, unknown>[];
   try {
-    rows = (await ctx.pool.query(sql, params)).rows;
+    rows = (await query(ctx.pool, sql, params)).rows;
   } catch (error) {
     throw mapPgError(error, 'list', false);
   }
@@ -123,7 +124,7 @@ export async function counts(ctx: ReadContext, scope: Scope): Promise<JobCounts>
   const params: unknown[] = [scope.namespace, scope.queue];
   const sql = `WITH ${clockCte(params, ctx.clock)} SELECT ${countsSelect(ctx.schema)} FROM c`;
   try {
-    return toCounts((await ctx.pool.query(sql, params)).rows[0]);
+    return toCounts((await query(ctx.pool, sql, params)).rows[0]);
   } catch (error) {
     throw mapPgError(error, 'counts', false);
   }
@@ -146,7 +147,7 @@ export async function stats(ctx: ReadContext, scope: Scope, req: Record<string, 
     FROM k, c`;
   let row: Record<string, unknown> | undefined;
   try {
-    row = (await ctx.pool.query(sql, params)).rows[0];
+    row = (await query(ctx.pool, sql, params)).rows[0];
   } catch (error) {
     throw mapPgError(error, 'stats', false);
   }

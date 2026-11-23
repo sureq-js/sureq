@@ -20,8 +20,10 @@ import { claim, isPaused, setPaused } from './ops/claim.js';
 import { renew, setProgress } from './ops/fenced.js';
 import { complete, fail, release } from './ops/finish.js';
 import { counts, get, list, stats } from './ops/read.js';
+import { sweep } from './ops/sweep.js';
 import { resolveOptions, type PostgresStoreOptions, type PostgresStoreWarning, type ResolvedOptions } from './options.js';
 import { clockCte, epochMs } from './sql/clock.js';
+import { query } from './sql/query.js';
 
 const pools = new WeakMap<PostgresStore, Pool>();
 
@@ -84,10 +86,11 @@ export class PostgresStore implements Store {
     try {
       let row: { version: number; sync: string } | undefined;
       try {
-        const result = await pool.query<{ version: number; sync: string }>(
+        const result = await query(
+          pool,
           `SELECT current_setting('server_version_num')::int AS version, current_setting('synchronous_commit') AS sync`,
         );
-        row = result.rows[0];
+        row = result.rows[0] as { version: number; sync: string } | undefined;
       } catch (error) {
         throw mapPgError(error, 'open', false);
       }
@@ -148,8 +151,8 @@ export class PostgresStore implements Store {
     const params: unknown[] = [];
     const sql = `WITH ${clockCte(params, this.#opts.clock)} SELECT ${epochMs('t')} AS now FROM c`;
     try {
-      const result = await pool.query<{ now: string }>(sql, params);
-      return Number(result.rows[0]?.now);
+      const result = await query(pool, sql, params);
+      return Number(result.rows[0]?.['now']);
     } catch (error) {
       throw mapPgError(error, 'now', false);
     }
@@ -189,8 +192,12 @@ export class PostgresStore implements Store {
   async release(scope: Scope, req: ReleaseRequest): Promise<ReleaseResult> {
     return release(this.#admin('release'), scope, req);
   }
-  async sweep(_scope: Scope, _req: SweepRequest): Promise<SweepResult> {
-    return notYet('sweep');
+  /**
+   * Expires leases that ran out (oldest first, `SKIP LOCKED`): a held lease is given back, any other counts a crash and
+   * is requeued or failed. Also deletes the namespace's expired finals tombstones.
+   */
+  async sweep(scope: Scope, req: SweepRequest): Promise<SweepResult> {
+    return sweep({ ...this.#admin('sweep'), maxClaimLimit: this.capabilities.limits.maxClaimLimit }, scope, req);
   }
   /** Moves a waiting, delayed or active job to cancelled and clears its lease; an active job's attempt row is closed. */
   async cancel(scope: Scope, req: CancelRequest): Promise<CancelResult> {

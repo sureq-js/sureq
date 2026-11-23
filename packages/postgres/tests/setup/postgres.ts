@@ -22,6 +22,23 @@ function freePort(): Promise<number> {
   });
 }
 
+/**
+ * No test connection may wait without bound: a test that times out leaves its statements and transactions running, and
+ * a client of it left open in a transaction would otherwise make the next test (or the schema drop) wait on its locks
+ * for ever, so the run never ends. These are database defaults; a store's own connection settings take precedence.
+ */
+async function boundWaits(url: string): Promise<void> {
+  const { default: pg } = await import('pg');
+  const client = new pg.Client({ connectionString: url });
+  await client.connect();
+  try {
+    await client.query(`ALTER DATABASE postgres SET statement_timeout = '60s'`);
+    await client.query(`ALTER DATABASE postgres SET idle_in_transaction_session_timeout = '120s'`);
+  } finally {
+    await client.end();
+  }
+}
+
 // Uses SUREQ_PG_URL when set; otherwise starts one throwaway embedded Postgres for the whole run and removes it
 // afterwards. Test files read the URL through pgUrl() in tests/helpers/pg.ts.
 export default async function setup(project: TestProject): Promise<() => Promise<void>> {
@@ -47,6 +64,7 @@ export default async function setup(project: TestProject): Promise<() => Promise
     });
     await server.initialise();
     await server.start();
+    await boundWaits(`postgresql://postgres:postgres@127.0.0.1:${port}/postgres`);
   } catch (error) {
     await server?.stop().catch(() => {});
     await rm(dir, { recursive: true, force: true });

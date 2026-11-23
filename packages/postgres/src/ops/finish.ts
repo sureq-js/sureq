@@ -149,7 +149,7 @@ export async function fail(ctx: FencedContext, scope: Scope, req: FailRequest): 
       `run_at = CASE WHEN ${R} THEN ${later(retryMs ?? '0')} ELSE j.run_at END`,
       `final_run_at = CASE WHEN ${R} THEN ${later(retryMs ?? '0')} END`,
       `finished_at = CASE WHEN ${R} THEN j.finished_at ELSE ${T} END`,
-      `singleton_held = CASE WHEN ${R} THEN ${takeHold(ctx.schema, 'j')} ELSE j.singleton_held END`,
+      `singleton_held = CASE WHEN ${R} THEN ${takeHold(ctx.schema, 'j')} ELSE false END`,
     ];
     let retain: string;
     if (dead === false) {

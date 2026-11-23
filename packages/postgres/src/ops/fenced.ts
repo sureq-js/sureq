@@ -1,6 +1,7 @@
 import { QueueObliteratingError, StoreRequestError } from '@sureq/core';
 import type { RenewRequest, RenewResult, Scope, SetProgressRequest, SetProgressResult } from '@sureq/core';
 import { mapPgError } from '../errors.js';
+import { query } from '../sql/query.js';
 import { clockCte, epochMs } from '../sql/clock.js';
 import { ts } from './add-sql.js';
 import { paramsOf } from './admin.js';
@@ -122,19 +123,24 @@ function lostKeyRace(error: unknown): boolean {
 }
 
 /**
- * Runs a fenced statement built by `build` (rebuilt for each try). A statement that re-takes a singleton key can lose
- * it to a write that committed after its snapshot; that statement wrote nothing, so it is tried again.
+ * Runs a write built by `build` (rebuilt for each try) and returns its rows. A statement that re-takes a singleton key
+ * can lose it to a write that committed after its snapshot; that statement wrote nothing, so it is tried again.
  */
-export async function runFenced(ctx: ReadContext, op: string, build: () => { sql: string; params: unknown[] }): Promise<Row> {
+export async function runKeyed(ctx: ReadContext, op: string, build: () => { sql: string; params: unknown[] }): Promise<Row[]> {
   for (let attempt = 1; ; attempt++) {
     const { sql, params } = build();
     try {
-      return (await ctx.pool.query(sql, params)).rows[0] ?? {};
+      return (await query(ctx.pool, sql, params)).rows;
     } catch (error) {
       if (attempt < 3 && lostKeyRace(error)) continue;
       throw mapPgError(error, op, true);
     }
   }
+}
+
+/** Runs a fenced statement (see `runKeyed`); its one row holds the verdict. */
+export async function runFenced(ctx: ReadContext, op: string, build: () => { sql: string; params: unknown[] }): Promise<Row> {
+  return (await runKeyed(ctx, op, build))[0] ?? {};
 }
 
 /**

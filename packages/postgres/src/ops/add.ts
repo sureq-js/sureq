@@ -3,6 +3,7 @@ import type { Pool } from 'pg';
 import { QueueObliteratingError, StoreError, StoreRequestError } from '@sureq/core';
 import type { AddOutcome, JobRecord, NewJob, Scope } from '@sureq/core';
 import { mapPgError } from '../errors.js';
+import { query, retryConflict } from '../sql/query.js';
 import { clockCte, epochMs } from '../sql/clock.js';
 import { planAdd, type AddPlan, type Sim } from './add-plan.js';
 import { fromMs, inputCte, inputRow, insertCte, json, jsonList, supersedeCtes, ts } from './add-sql.js';
@@ -22,7 +23,7 @@ export interface AddContext {
 
 const OP = 'add';
 const MAX_SAFE = '9007199254740991';
-/** Tries before a conflict with concurrent adds, or a deadlock, is reported. */
+/** Tries before a conflict with concurrent adds of the same ids or keys is reported. */
 const MAX_TRIES = 5;
 
 /** Thrown inside the slow path when a concurrent add won a race; the whole add is tried again. */
@@ -54,13 +55,12 @@ export async function add(ctx: AddContext, scope: Scope, jobs: NewJob[], opts?: 
         }
         if (fast.status === 'no-queue-row') ctx.ensured.delete(key);
       }
-      const outcomes = await addSlow(ctx, scope, jobs, atomic, progress);
+      // a whole try of the slow path is one read and one transaction; a conflict rolls it all back
+      const outcomes = await retryConflict(() => addSlow(ctx, scope, jobs, atomic, progress));
       ctx.ensured.add(key);
       return outcomes;
     } catch (error) {
-      const code = (error as { code?: unknown }).code;
-      const retryable = error instanceof Retry || code === '40P01' || code === '40001';
-      if (retryable && attempt < MAX_TRIES) continue;
+      if (error instanceof Retry && attempt < MAX_TRIES) continue;
       if (error instanceof Retry) {
         throw new StoreError('add kept meeting concurrent adds of the same ids or keys; it can be retried', {
           operation: OP,
@@ -145,7 +145,7 @@ async function addFast(ctx: AddContext, scope: Scope, jobs: readonly NewJob[], e
   let rows: Record<string, unknown>[];
   progress.sent = true;
   try {
-    rows = (await ctx.pool.query(sql, params)).rows;
+    rows = (await query(ctx.pool, sql, params)).rows;
   } catch (error) {
     // a holder committed by a concurrent add after this statement's snapshot: nothing was written
     if (isConflict(error)) return { status: 'conflict' };

@@ -43,7 +43,8 @@ export function mapPgError(err: unknown, operation: string, sent: boolean, detai
     });
   }
   if (code === '40001' || code === '40P01') {
-    return new StoreError(`Transaction conflict during ${operation} (${code}); it can be retried`, {
+    // The statement or transaction was rolled back whole, and already tried twice (see sql/query.ts): transient.
+    return new StoreUnavailableError(`Transaction conflict during ${operation} (${code}); it can be retried`, {
       operation,
       retryable: true,
       outcomeUnknown: false,
