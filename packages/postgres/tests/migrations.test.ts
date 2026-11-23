@@ -1,0 +1,258 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import pg from 'pg';
+import { MigrationChecksumError, MigrationLockTimeoutError, StoreError, StoreFormatError } from '@sureq/core';
+import { migrate, status, verify } from '../src/migrations/runner.js';
+import { parseMigration, type Migration } from '../src/migrations/files.js';
+import { dropSchema, freshSchema, pgUrl } from './helpers/pg.js';
+import { fixtureSet } from './helpers/migrations.js';
+
+let url: string;
+let pool: pg.Pool;
+const made: string[] = [];
+
+function schemaName(prefix?: string): string {
+  const name = freshSchema(prefix);
+  made.push(name);
+  return name;
+}
+
+async function rows<T extends pg.QueryResultRow>(sql: string, params: unknown[] = []): Promise<T[]> {
+  return (await pool.query<T>(sql, params)).rows;
+}
+
+async function tableExists(schema: string, table: string): Promise<boolean> {
+  const r = await rows<{ ok: boolean }>(`SELECT to_regclass($1) IS NOT NULL AS ok`, [`"${schema.replace(/"/g, '""')}".${table}`]);
+  return r[0]?.ok === true;
+}
+
+beforeAll(async () => {
+  url = await pgUrl();
+  pool = new pg.Pool({ connectionString: url, max: 40 });
+});
+
+afterAll(async () => {
+  try {
+    for (const s of made) await dropSchema(url, s);
+  } finally {
+    await pool.end();
+  }
+});
+
+async function formatError(run: Promise<unknown>): Promise<StoreFormatError> {
+  const error = await run.then(() => undefined, (e: unknown) => e);
+  expect(error).toBeInstanceOf(StoreFormatError);
+  return error as StoreFormatError;
+}
+
+describe('migrations', () => {
+  it('migrations: fresh database reaches latest version', async () => {
+    const schema = schemaName();
+    const migrations = fixtureSet('basic');
+    const report = await migrate({ pool, schema, migrations });
+    expect(report).toMatchObject({ applied: [1, 2, 3], skipped: [], current: 3 });
+    expect(await status({ pool, schema, migrations })).toEqual({ current: 3, latest: 3, pending: [], checksumOk: true });
+    await verify({ pool, schema });
+    expect(await tableExists(schema, 't_three')).toBe(true);
+    const again = await migrate({ pool, schema, migrations });
+    expect(again).toMatchObject({ applied: [], skipped: [1, 2, 3], current: 3 });
+  });
+
+  it('migrations: 20 concurrent migrate calls apply each migration exactly once', async () => {
+    const schema = schemaName();
+    const migrations = fixtureSet('basic');
+    const reports = await Promise.all(Array.from({ length: 20 }, () => migrate({ connectionString: url, schema, migrations })));
+    const applied = reports.flatMap((r) => r.applied).sort();
+    expect(applied).toEqual([1, 2, 3]);
+    const stored = await rows<{ version: number; applied_by: string }>(`SELECT version, applied_by FROM "${schema}".sureq_migrations ORDER BY version`);
+    expect(stored.map((r) => r.version)).toEqual([1, 2, 3]);
+    expect(new Set(stored.map((r) => r.applied_by)).size).toBe(1);
+  });
+
+  it('migrations: concurrent migrate while a pod runs verify never errors or deadlocks', async () => {
+    const schema = schemaName();
+    const migrations = fixtureSet('basic');
+    await migrate({ pool, schema, migrations, target: 1 });
+    let running = true;
+    const seen: unknown[] = [];
+    const prober = (async () => {
+      while (running) {
+        try {
+          await verify({ pool, schema });
+        } catch (e) {
+          seen.push(e);
+        }
+      }
+    })();
+    try {
+      await Promise.all(Array.from({ length: 5 }, () => migrate({ pool, schema, migrations })));
+    } finally {
+      running = false;
+      await prober;
+    }
+    expect(seen).toEqual([]);
+    expect((await status({ pool, schema, migrations })).current).toBe(3);
+  });
+
+  it('migrations: verify throws StoreFormatError on an unmigrated database', async () => {
+    const schema = schemaName();
+    const missingSchema = await formatError(verify({ pool, schema }));
+    expect(missingSchema).toMatchObject({ reason: 'missing', recordKind: 'schema', found: null, supported: 1 });
+    await pool.query(
+      `CREATE SCHEMA "${schema}"; CREATE TABLE "${schema}".sureq_migrations (version int primary key, name text, checksum text, additive boolean not null, min_reader_version int not null, applied_at timestamptz default now(), applied_by text)`,
+    );
+    const emptyTable = await formatError(verify({ pool, schema }));
+    expect(emptyTable).toMatchObject({ reason: 'missing', recordKind: 'schema' });
+  });
+
+  it('migrations: verify throws StoreFormatError for a non-additive newer schema', async () => {
+    const schema = schemaName();
+    await migrate({ pool, schema, migrations: fixtureSet('breaking') });
+    const error = await formatError(verify({ pool, schema }));
+    expect(error).toMatchObject({ reason: 'too-new', recordKind: 'schema', found: 2, supported: 1 });
+  });
+
+  it('migrations: verify accepts a newer additive schema (min_reader_version 0)', async () => {
+    const schema = schemaName();
+    await migrate({ pool, schema, migrations: fixtureSet('basic') });
+    await expect(verify({ pool, schema })).resolves.toBeUndefined();
+  });
+
+  it('migrations: verify refuses a newer schema whose migration has min_reader_version above supportedMax', async () => {
+    const schema = schemaName();
+    await migrate({ pool, schema, migrations: fixtureSet('basic') });
+    await pool.query(`UPDATE "${schema}".sureq_migrations SET min_reader_version = 7 WHERE version = 3`);
+    const error = await formatError(verify({ connectionString: url, schema }));
+    expect(error).toMatchObject({ reason: 'too-new', found: 7, supported: 1 });
+  });
+
+  it('migrations: every migration row records additive and min_reader_version', async () => {
+    const additive = schemaName();
+    await migrate({ pool, schema: additive, migrations: fixtureSet('basic') });
+    const a = await rows(`SELECT version, name, additive, min_reader_version, length(checksum) AS len FROM "${additive}".sureq_migrations ORDER BY version`);
+    expect(a).toEqual([
+      { version: 1, name: 'one', additive: true, min_reader_version: 0, len: 64 },
+      { version: 2, name: 'two', additive: true, min_reader_version: 0, len: 64 },
+      { version: 3, name: 'three', additive: true, min_reader_version: 0, len: 64 },
+    ]);
+    const breaking = schemaName();
+    await migrate({ pool, schema: breaking, migrations: fixtureSet('breaking') });
+    const b = await rows(`SELECT version, additive, min_reader_version FROM "${breaking}".sureq_migrations ORDER BY version`);
+    expect(b).toEqual([
+      { version: 1, additive: true, min_reader_version: 0 },
+      { version: 2, additive: false, min_reader_version: 2 },
+    ]);
+  });
+
+  it('migrations: edited applied migration throws MigrationChecksumError', async () => {
+    const schema = schemaName();
+    const migrations = fixtureSet('basic');
+    await migrate({ pool, schema, migrations, target: 2 });
+    const edited: Migration[] = migrations.map((m) =>
+      m.version === 2 ? parseMigration('0002_two.sql', `${m.sql}-- edited\n`) : m,
+    );
+    const error = await migrate({ pool, schema, migrations: edited }).then(() => undefined, (e: unknown) => e);
+    expect(error).toBeInstanceOf(MigrationChecksumError);
+    expect((error as MigrationChecksumError).version).toBe(2);
+    expect(await status({ pool, schema, migrations: edited })).toMatchObject({ current: 2, pending: [3], checksumOk: false });
+    expect(await tableExists(schema, 't_three')).toBe(false);
+  });
+
+  it('migrations: failed migration rolls back and later ones are not attempted', async () => {
+    const schema = schemaName();
+    const error = await migrate({ pool, schema, migrations: fixtureSet('broken') }).then(() => undefined, (e: unknown) => e);
+    expect(error).toBeInstanceOf(StoreError);
+    expect(String((error as Error).message)).not.toMatch(/THIS IS NOT SQL|CREATE TABLE/);
+    const versions = await rows<{ version: number }>(`SELECT version FROM "${schema}".sureq_migrations ORDER BY version`);
+    expect(versions.map((r) => r.version)).toEqual([1]);
+    expect(await tableExists(schema, 't_two')).toBe(false);
+    expect(await tableExists(schema, 't_three')).toBe(false);
+  });
+
+  it('migrations: failed first migration leaves no schema behind', async () => {
+    const schema = schemaName();
+    const bad = [parseMigration('0001_bad.sql', 'THIS IS NOT SQL;\n')];
+    await expect(migrate({ pool, schema, migrations: bad })).rejects.toBeInstanceOf(StoreError);
+    const found = await rows(`SELECT 1 FROM pg_namespace WHERE nspname = $1`, [schema]);
+    expect(found).toEqual([]);
+  });
+
+  it('migrations: no-transaction migration is re-runnable after a crash', async () => {
+    const schema = schemaName();
+    const crashing = [parseMigration('0001_x.sql', '-- sureq:no-transaction\nCREATE TABLE IF NOT EXISTS nt_a (id int);\nTHIS IS NOT SQL;\n')];
+    await expect(migrate({ pool, schema, migrations: crashing })).rejects.toBeInstanceOf(StoreError);
+    expect(await rows(`SELECT version FROM "${schema}".sureq_migrations`)).toEqual([]);
+    expect(await tableExists(schema, 'nt_a')).toBe(true);
+    const fixed = fixtureSet('notx');
+    expect(fixed[0]?.transactional).toBe(false);
+    const first = await migrate({ pool, schema, migrations: fixed });
+    expect(first.applied).toEqual([1]);
+    expect(await migrate({ pool, schema, migrations: fixed })).toMatchObject({ applied: [], skipped: [1] });
+  });
+
+  it('migrations: dryRun and print return SQL and change nothing', async () => {
+    const schema = schemaName();
+    const migrations = fixtureSet('basic');
+    const report = await migrate({ pool, schema, migrations, dryRun: true });
+    expect(report).toMatchObject({ applied: [], current: 0 });
+    expect(report.sql).toBeDefined();
+    const sql = report.sql ?? [];
+    expect(sql.length).toBeGreaterThan(0);
+    expect(sql.join('\n')).toContain('CREATE TABLE t_two');
+    expect(sql.join('\n')).toContain('sureq_migrations');
+    expect(await rows(`SELECT 1 FROM pg_namespace WHERE nspname = $1`, [schema])).toEqual([]);
+    // Applying the printed SQL by hand yields a schema that passes verify and status.
+    await pool.query(sql.join('\n'));
+    expect(await status({ pool, schema, migrations })).toEqual({ current: 3, latest: 3, pending: [], checksumOk: true });
+    await verify({ pool, schema });
+    expect((await migrate({ pool, schema, migrations, dryRun: true })).sql).toEqual([]);
+  });
+
+  it('migrations: custom schema name isolates two installs', async () => {
+    const one = schemaName('one');
+    const two = schemaName('two');
+    await migrate({ pool, schema: one, migrations: fixtureSet('basic') });
+    await migrate({ pool, schema: two, migrations: fixtureSet('breaking') });
+    expect((await status({ pool, schema: one, migrations: fixtureSet('basic') })).current).toBe(3);
+    expect((await status({ pool, schema: two, migrations: fixtureSet('breaking') })).current).toBe(2);
+    expect(await tableExists(one, 't_three')).toBe(true);
+    expect(await tableExists(two, 't_three')).toBe(false);
+  });
+
+  it('migrations: lock timeout throws MigrationLockTimeoutError', async () => {
+    const schema = schemaName();
+    const holder = new pg.Client({ connectionString: url });
+    await holder.connect();
+    try {
+      await holder.query(`SELECT pg_advisory_lock(hashtextextended('sureq_migrate:' || $1::text, 0))`, [schema]);
+      const error = await migrate({ pool, schema, migrations: fixtureSet('basic'), lockTimeoutMs: 200 }).then(() => undefined, (e: unknown) => e);
+      expect(error).toBeInstanceOf(MigrationLockTimeoutError);
+      expect((error as MigrationLockTimeoutError).waitedMs).toBe(200);
+      expect(await rows(`SELECT 1 FROM pg_namespace WHERE nspname = $1`, [schema])).toEqual([]);
+    } finally {
+      await holder.end();
+    }
+    expect((await migrate({ pool, schema, migrations: fixtureSet('basic'), lockTimeoutMs: 5000 })).current).toBe(3);
+  });
+
+  it('migrations: a schema name with uppercase and a hyphen works end to end', async () => {
+    const schema = 'Sureq-Test';
+    const migrations = fixtureSet('basic');
+    const cleanup = new pg.Client({ connectionString: url });
+    await cleanup.connect();
+    try {
+      await cleanup.query(`DROP SCHEMA IF EXISTS "Sureq-Test" CASCADE`);
+      expect(await migrate({ pool, schema, migrations })).toMatchObject({ applied: [1, 2, 3], current: 3 });
+      expect(await migrate({ connectionString: url, schema, migrations })).toMatchObject({ applied: [], current: 3 });
+      expect(await status({ pool, schema, migrations })).toMatchObject({ current: 3, checksumOk: true });
+      await verify({ pool, schema });
+      const lowered = await cleanup.query(`SELECT 1 FROM pg_namespace WHERE nspname = 'sureq-test'`);
+      expect(lowered.rowCount).toBe(0);
+    } finally {
+      try {
+        await cleanup.query(`DROP SCHEMA IF EXISTS "Sureq-Test" CASCADE`);
+      } finally {
+        await cleanup.end();
+      }
+    }
+  });
+});

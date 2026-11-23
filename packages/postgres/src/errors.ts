@@ -1,0 +1,52 @@
+import { StoreError, StoreUnavailableError, isSureQError } from '@sureq/core';
+
+const SOCKET_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'ENOTFOUND', 'EAI_AGAIN', 'ECONNABORTED']);
+
+function field(err: unknown, key: string): string | undefined {
+  if (typeof err !== 'object' || err === null) return undefined;
+  const value = (err as Record<string, unknown>)[key];
+  return typeof value === 'string' ? value : undefined;
+}
+
+/**
+ * Maps a driver error to a typed store error. Messages carry the SQLSTATE and, for constraint violations, the
+ * constraint name only; the driver's own message may hold SQL text or parameters, so it stays in `cause`.
+ * `sent` says whether a write was sent before the failure.
+ */
+export function mapPgError(err: unknown, operation: string, sent: boolean, details?: Record<string, unknown>): Error {
+  if (isSureQError(err)) return err as Error;
+  const code = field(err, 'code');
+  const extra = details ? { details } : {};
+  if (code !== undefined && (code === '57P01' || code.startsWith('08') || SOCKET_CODES.has(code))) {
+    return new StoreUnavailableError(`The store is unavailable during ${operation} (${code})`, {
+      operation,
+      retryable: true,
+      outcomeUnknown: sent,
+      cause: err,
+      ...extra,
+    });
+  }
+  if (code === '40001' || code === '40P01') {
+    return new StoreError(`Transaction conflict during ${operation} (${code}); it can be retried`, {
+      operation,
+      retryable: true,
+      outcomeUnknown: false,
+      cause: err,
+      ...extra,
+    });
+  }
+  if (code !== undefined && code.startsWith('23')) {
+    const constraint = field(err, 'constraint');
+    return new StoreError(
+      `Constraint${constraint ? ` "${constraint}"` : ''} was violated during ${operation} (${code})`,
+      { operation, retryable: false, outcomeUnknown: false, cause: err, ...extra },
+    );
+  }
+  return new StoreError(`The store failed during ${operation}${code ? ` (${code})` : ''}`, {
+    operation,
+    retryable: false,
+    outcomeUnknown: false,
+    cause: err,
+    ...extra,
+  });
+}

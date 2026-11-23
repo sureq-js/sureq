@@ -49,6 +49,8 @@
     "dist"
   ],
   "scripts": {
+    "gen:migrations": "node scripts/gen-migrations.mjs",
+    "prebuild": "node scripts/gen-migrations.mjs",
     "build": "tsdown",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --exclude tests/conformance.test.ts",

@@ -22,8 +22,11 @@ async function withClient<T>(url: string, run: (client: pg.Client) => Promise<T>
   }
 }
 
-/** Test-only cleanup. */
+const TEST_SCHEMA = /^sq_[a-z0-9_]+_[0-9a-f]{8}$/;
+
+/** Test-only cleanup. Refuses any name freshSchema could not have produced: SUREQ_PG_URL may point at a shared database. */
 export async function dropSchema(url: string, schema: string): Promise<void> {
+  if (!TEST_SCHEMA.test(schema)) throw new Error(`Refusing to drop schema ${JSON.stringify(schema)}: not a freshSchema name`);
   await withClient(url, async (client) => {
     await client.query(`DROP SCHEMA IF EXISTS ${client.escapeIdentifier(schema)} CASCADE`);
   });

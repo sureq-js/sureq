@@ -1,0 +1,65 @@
+import { describe, expect, it } from 'vitest';
+import { InvalidOptionError, StoreError, StoreUnavailableError } from '@sureq/core';
+import { quoteIdent } from '../src/sql/ident.js';
+import { mapPgError } from '../src/errors.js';
+import { dropSchema, freshSchema } from './helpers/pg.js';
+
+describe('quoteIdent', () => {
+  it('quotes, doubles inner quotes and keeps case', () => {
+    expect(quoteIdent('sureq')).toBe('"sureq"');
+    expect(quoteIdent('Sureq-Test')).toBe('"Sureq-Test"');
+    expect(quoteIdent('a"b')).toBe('"a""b"');
+    expect(quoteIdent('x'.repeat(63))).toBe(`"${'x'.repeat(63)}"`);
+  });
+  it('rejects empty, over 63 bytes (not characters) and NUL', () => {
+    expect(() => quoteIdent('')).toThrow(InvalidOptionError);
+    expect(() => quoteIdent('x'.repeat(64))).toThrow(InvalidOptionError);
+    expect(() => quoteIdent('é'.repeat(32))).toThrow(InvalidOptionError);
+    expect(() => quoteIdent('a\0b')).toThrow(InvalidOptionError);
+  });
+});
+
+describe('mapPgError', () => {
+  const pgError = (code: string, extra: Record<string, unknown> = {}) =>
+    Object.assign(new globalThis.Error('syntax error near SELECT secret FROM x'), { code, ...extra });
+
+  it('maps shutdown, connection-class and socket errors to StoreUnavailableError with outcomeUnknown = sent', () => {
+    for (const code of ['57P01', '08006', '08003']) {
+      const e = mapPgError(pgError(code), 'claim', true);
+      expect(e).toBeInstanceOf(StoreUnavailableError);
+      expect((e as StoreUnavailableError).outcomeUnknown).toBe(true);
+    }
+    const sock = mapPgError(pgError('ECONNRESET'), 'claim', false);
+    expect(sock).toBeInstanceOf(StoreUnavailableError);
+    expect((sock as StoreUnavailableError).outcomeUnknown).toBe(false);
+  });
+  it('marks serialization failures and deadlocks retryable', () => {
+    for (const code of ['40001', '40P01']) {
+      const e = mapPgError(pgError(code), 'complete', true) as StoreError;
+      expect(e).toBeInstanceOf(StoreError);
+      expect(e.retryable).toBe(true);
+    }
+  });
+  it('names only the constraint for other 23xxx errors and never leaks the driver message', () => {
+    const e = mapPgError(pgError('23503', { constraint: 'jobs_fk' }), 'add', true) as StoreError;
+    expect(e).toBeInstanceOf(StoreError);
+    expect(e.retryable).toBe(false);
+    expect(e.message).toContain('jobs_fk');
+    expect(e.message).not.toMatch(/secret|SELECT/);
+    const other = mapPgError(pgError('42601'), 'add', true);
+    expect(other.message).not.toMatch(/secret|SELECT/);
+  });
+  it('passes typed SureQ errors through', () => {
+    const own = new StoreError('x', { operation: 'a', retryable: false, outcomeUnknown: false });
+    expect(mapPgError(own, 'b', true)).toBe(own);
+  });
+});
+
+describe('test helpers', () => {
+  it('dropSchema refuses names that freshSchema did not produce', async () => {
+    await expect(dropSchema('postgresql://unused', 'public')).rejects.toThrow(/refus/i);
+    await expect(dropSchema('postgresql://unused', 'sureq')).rejects.toThrow(/refus/i);
+    await expect(dropSchema('postgresql://unused', 'Sureq-Test')).rejects.toThrow(/refus/i);
+    await expect(dropSchema('postgresql://unused', `${freshSchema()}"; DROP`)).rejects.toThrow(/refus/i);
+  });
+});

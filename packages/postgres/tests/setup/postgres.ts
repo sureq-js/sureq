@@ -32,28 +32,31 @@ export default async function setup(project: TestProject): Promise<() => Promise
   }
   const { default: EmbeddedPostgres } = await import('embedded-postgres');
   const dir = await mkdtemp(join(tmpdir(), 'sureq-pg-'));
-  const port = await freePort();
-  const server = new EmbeddedPostgres({
-    databaseDir: join(dir, 'data'),
-    user: 'postgres',
-    password: 'postgres',
-    port,
-    persistent: false,
-    onLog: () => {},
-    onError: () => {},
-  });
+  let server: InstanceType<typeof EmbeddedPostgres> | undefined;
+  let port: number;
   try {
+    port = await freePort();
+    server = new EmbeddedPostgres({
+      databaseDir: join(dir, 'data'),
+      user: 'postgres',
+      password: 'postgres',
+      port,
+      persistent: false,
+      onLog: () => {},
+      onError: () => {},
+    });
     await server.initialise();
     await server.start();
   } catch (error) {
-    await server.stop().catch(() => {});
+    await server?.stop().catch(() => {});
     await rm(dir, { recursive: true, force: true });
     throw error;
   }
+  const started = server;
   project.provide('pgUrl', `postgresql://postgres:postgres@127.0.0.1:${port}/postgres`);
   return async () => {
     try {
-      await server.stop();
+      await started.stop();
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
