@@ -123,7 +123,7 @@ export async function cancel(ctx: AdminContext, scope: Scope, req: CancelRequest
 }
 
 /** The seq a history key `id#<seq>` names, or undefined when `id` is not one. */
-function historySeq(id: string): string | undefined {
+export function historySeq(id: string): string | undefined {
   const m = HISTORY_KEY.exec(id);
   if (!m) return undefined;
   const seq = BigInt(m[2]!);

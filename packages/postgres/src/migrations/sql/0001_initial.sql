@@ -93,6 +93,9 @@ CREATE INDEX jobs_finished ON jobs (namespace, queue, state, finished_at, seq)
   WHERE state IN ('completed', 'failed', 'cancelled') AND NOT superseded;
 CREATE INDEX jobs_retain ON jobs (namespace, queue, retain_until) WHERE retain_until IS NOT NULL AND NOT superseded;
 CREATE INDEX jobs_dead ON jobs (namespace, queue, dead_letter_at, seq) WHERE dead_letter_at IS NOT NULL;
+-- Superseded rows by the id they had before the move to `id#<seq>`: clean deletes those of a job it deletes, and
+-- retention finds the queue's superseded rows here.
+CREATE INDEX jobs_superseded ON jobs (namespace, queue, (left(id, -(length(seq::text) + 1)))) WHERE superseded;
 CREATE INDEX jobs_changed ON jobs (namespace, queue, updated_at);
 
 -- Attempt history. Keyed by token, which never repeats; deleting a job deletes its history.

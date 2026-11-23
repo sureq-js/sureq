@@ -10,7 +10,9 @@ import { JOB_COLUMNS, toJobRecord } from './rows.js';
 import { checkClaim, checkPaused, checkScope } from './validate.js';
 
 // Claim, and the pause flag it reads. A claim is one statement in autocommit: it reads the pause flag and the
-// obliterate marker, looks for an earlier claim with the same `(workerId, claimId)`, locks the best claimable rows with
+// obliterate marker with the `queues` row locked FOR KEY SHARE (so it waits for an obliterate that holds the row and
+// then reads the marker that obliterate committed; see queue.ts), looks for an earlier claim with the same
+// `(workerId, claimId)`, locks the best claimable rows with
 // `FOR UPDATE SKIP LOCKED`, and moves them to active with their tokens, leases and attempt rows, all at one statement
 // clock. Due `delayed` rows are claimable as they are: nothing promotes them first.
 
@@ -81,9 +83,10 @@ function claimStatement(ctx: ClaimContext, scope: Scope, req: ClaimRequest): { s
   const hold = req.hold === true;
 
   const sql = `WITH ${clock},
+    qr AS MATERIALIZED (
+      SELECT paused, obliterating FROM ${ts(ctx.schema, 'queues')} WHERE namespace = $1 AND queue = $2 FOR KEY SHARE),
     q AS MATERIALIZED (
-      SELECT COALESCE(bool_or(paused), false) AS paused, COALESCE(bool_or(obliterating), false) AS obliterating
-      FROM ${ts(ctx.schema, 'queues')} WHERE namespace = $1 AND queue = $2),
+      SELECT COALESCE(bool_or(paused), false) AS paused, COALESCE(bool_or(obliterating), false) AS obliterating FROM qr),
     rec AS MATERIALIZED (
       SELECT ${JOB_COLUMNS}, row_number() OVER (ORDER BY token) AS claim_ord
       FROM ${jobs}

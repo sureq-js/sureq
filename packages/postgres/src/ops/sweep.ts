@@ -121,29 +121,34 @@ function sweepStatement(ctx: FencedContext, scope: Scope, req: SweepRequest): { 
   const cap = recording
     ? `${capCte('dropped', { schema, jobs: 'd', max: arg(historyMax(req.history), 'bigint'), mode: 'close', when: `NOT (j.failed AND ${discard})` })},`
     : '';
-  const set = [
-    `state = CASE WHEN d.failed THEN 'failed' ELSE 'waiting' END`,
-    'attempt = CASE WHEN d.lease_held THEN j.attempt - 1 ELSE j.attempt END',
-    'crash_count = CASE WHEN d.lease_held THEN j.crash_count ELSE j.crash_count + 1 END',
-    // a held job never ran: back at attempt 0 it has not run at all, as a refunded release says
-    'first_run_at = CASE WHEN d.lease_held AND j.attempt = 1 THEN NULL ELSE j.first_run_at END',
-    `run_at = CASE WHEN d.failed THEN j.run_at ELSE ${T} END`,
-    `finished_at = CASE WHEN d.failed THEN ${T} ELSE j.finished_at END`,
-    `error = CASE WHEN d.poison THEN ${arg(encodePayload(req.poisonError), 'bytea')}
-          WHEN d.failed THEN ${arg(encodePayload(req.failError), 'bytea')} ELSE j.error END`,
-    `retain_until = CASE WHEN d.failed THEN ${retain} ELSE j.retain_until END`,
-    // a job this sweep fails gives its key up, so a requeued job of that key may take it; `failing` and `del` run
-    // to their end before `requeued` writes a row, so the key's index entry is free by then
-    `singleton_held = CASE WHEN d.failed THEN false
-      ELSE ${takeHold(schema, 'j', 'o.seq IN (SELECT f.seq FROM d f WHERE f.failed)')} AND ${firstOfKey} END`,
+  const both = [
     CLEAR_LEASE,
     'final_token = NULL, final_kind = NULL, final_state = NULL, final_run_at = NULL',
     `updated_at = ${T}, rev = j.rev + 1, attempts_truncated = ${truncated}`,
   ];
-  if (dead !== false) {
-    set.push(`dead_letter_at = CASE WHEN d.failed THEN ${T} ELSE j.dead_letter_at END`,
-      `dead_letter_reason = CASE WHEN d.failed THEN ${reason} ELSE j.dead_letter_reason END`);
-  }
+  // a failed job's lease was not held (a held lease is always given back), so its attempt and first run stay
+  const failSet = [
+    `state = 'failed'`,
+    'crash_count = j.crash_count + 1',
+    `finished_at = ${T}`,
+    `error = CASE WHEN d.poison THEN ${arg(encodePayload(req.poisonError), 'bytea')} ELSE ${arg(encodePayload(req.failError), 'bytea')} END`,
+    `retain_until = ${retain}`,
+    'singleton_held = false',
+    ...both,
+  ];
+  if (dead !== false) failSet.push(`dead_letter_at = ${T}`, `dead_letter_reason = ${reason}`);
+  const requeueSet = [
+    `state = 'waiting'`,
+    'attempt = CASE WHEN d.lease_held THEN j.attempt - 1 ELSE j.attempt END',
+    'crash_count = CASE WHEN d.lease_held THEN j.crash_count ELSE j.crash_count + 1 END',
+    // a held job never ran: back at attempt 0 it has not run at all, as a refunded release says
+    'first_run_at = CASE WHEN d.lease_held AND j.attempt = 1 THEN NULL ELSE j.first_run_at END',
+    `run_at = ${T}`,
+    // a job this sweep fails gives its key up, so a requeued job of that key may take it; `failing` and `del` run
+    // to their end before `requeued` writes a row, so the key's index entry is free by then
+    `singleton_held = ${takeHold(schema, 'j', 'o.seq IN (SELECT f.seq FROM d f WHERE f.failed)')} AND ${firstOfKey}`,
+    ...both,
+  ];
   const expired = `j.namespace = $1 AND j.queue = $2 AND j.state = 'active' AND j.lease_expires_at <= ${T} AND NOT j.superseded ${format}`;
   const sql = `WITH ${clockCte(params, ctx.clock)},
     q AS MATERIALIZED (
@@ -163,13 +168,14 @@ function sweepStatement(ctx: FencedContext, scope: Scope, req: SweepRequest): { 
       FROM due),
     ${cap}
     failing AS (
-      UPDATE ${jobs} j SET ${set.join(',\n        ')}
+      UPDATE ${jobs} j SET ${failSet.join(',\n        ')}
       FROM d WHERE j.seq = d.seq AND j.token = d.token AND d.failed AND NOT ${discard}
       RETURNING j.seq),
     del AS (DELETE FROM ${jobs} j USING d WHERE j.seq = d.seq AND d.failed AND ${discard} RETURNING j.seq),
     requeued AS (
-      UPDATE ${jobs} j SET ${set.join(',\n        ')}
+      UPDATE ${jobs} j SET ${requeueSet.join(',\n        ')}
       FROM d WHERE j.seq = d.seq AND j.token = d.token AND NOT d.failed
+        -- always true, but it makes failing and del run to their end first, freeing the keys they give up: do not remove
         AND (SELECT count(*) FROM failing) + (SELECT count(*) FROM del) >= 0
       RETURNING j.seq),
     upd AS (SELECT seq FROM failing UNION ALL SELECT seq FROM requeued)${attemptCtes}

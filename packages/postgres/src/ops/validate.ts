@@ -1,7 +1,7 @@
 import { EXT_MAX_BYTES, StoreRequestError } from '@sureq/core';
 import type {
-  CancelRequest, ClaimRequest, CompleteRequest, FailRequest, ListRequest, NewJob, Payload, ReleaseRequest, RenewRequest, Scope,
-  SetProgressRequest, SweepRequest, UpdateRequest,
+  CancelRequest, ClaimRequest, CleanRequest, CompleteRequest, FailRequest, GetAttemptsRequest, ListRequest, NewJob, ObliterateRequest,
+  Payload, RedriveRequest, ReleaseRequest, RenewRequest, Scope, SetProgressRequest, SweepRequest, UpdateRequest,
 } from '@sureq/core';
 
 // Request checks: each throws StoreRequestError before anything is sent to the database. They follow the rules the
@@ -353,4 +353,79 @@ export function checkSweep(scope: unknown, req: unknown, maxClaimLimit: number):
   }
   checkRetention(op, req['retention']);
   checkScope(op, scope);
+}
+
+// The queue-level operations.
+const REDRIVE_KEYS = ['ids', 'filter', 'resetAttempts', 'delayMs', 'priority', 'limit'];
+const CLEAN_KEYS = ['state', 'olderThanMs', 'keepLast', 'retainExpired', 'name', 'excludeNames', 'limit'];
+const CLEANABLE = ['completed', 'failed', 'cancelled', 'waiting', 'delayed'];
+/** The largest page `clean` and `obliterate` may ask for. */
+const MAX_ADMIN_LIMIT = 5000;
+
+/** Exactly one of `ids` (at most `limit`, each a non-empty string) and `filter`; `limit` 1 to 1000. */
+export function checkRedrive(scope: unknown, req: unknown): asserts req is RedriveRequest {
+  const op = 'redrive';
+  checkScope(op, scope);
+  fields(op, 'request', req, REDRIVE_KEYS);
+  int(op, 'limit', req['limit'], 1, MAX_LIST_LIMIT);
+  const { ids, filter } = req;
+  if ((ids === undefined) === (filter === undefined)) bad(op, 'exactly one of ids and filter must be set');
+  if (ids !== undefined) {
+    if (!Array.isArray(ids)) bad(op, 'ids must be an array');
+    for (const id of ids) checkId(op, id);
+    if (ids.length > (req['limit'] as number)) bad(op, 'ids must have at most limit entries');
+  } else {
+    fields(op, 'filter', filter, ['reason', 'olderThanMs']);
+    optional(filter['reason'], () => oneOf(op, 'filter.reason', filter['reason'], DEAD_LETTER_REASONS));
+    optional(filter['olderThanMs'], () => int(op, 'filter.olderThanMs', filter['olderThanMs'], 0));
+  }
+  optional(req['resetAttempts'], () => oneOf(op, 'resetAttempts', req['resetAttempts'], [true, false]));
+  optional(req['delayMs'], () => int(op, 'delayMs', req['delayMs'], 0));
+  optional(req['priority'], () => int(op, 'priority', req['priority'], INT32_MIN, INT32_MAX));
+}
+
+/**
+ * `state` one of the cleanable states, `olderThanMs` >= 0, `limit` 1 to 5000; `keepLast` (>= 0) or `retainExpired`, only
+ * for a finished state; `name` or `excludeNames` (strings).
+ */
+export function checkClean(scope: unknown, req: unknown): asserts req is CleanRequest {
+  const op = 'clean';
+  checkScope(op, scope);
+  fields(op, 'request', req, CLEAN_KEYS);
+  oneOf(op, 'state', req['state'], CLEANABLE);
+  optional(req['olderThanMs'], () => int(op, 'olderThanMs', req['olderThanMs'], 0));
+  optional(req['keepLast'], () => int(op, 'keepLast', req['keepLast'], 0));
+  optional(req['retainExpired'], () => oneOf(op, 'retainExpired', req['retainExpired'], [true, false]));
+  optionalString(op, 'name', req['name']);
+  const excluded = req['excludeNames'];
+  if (excluded !== undefined && (!Array.isArray(excluded) || !excluded.every((n) => typeof n === 'string'))) {
+    bad(op, 'excludeNames must be an array of strings');
+  }
+  if (req['name'] !== undefined && excluded !== undefined) bad(op, 'name and excludeNames cannot both be set');
+  if (req['keepLast'] !== undefined && req['retainExpired'] === true) bad(op, 'keepLast and retainExpired cannot both be set');
+  if ((req['keepLast'] !== undefined || req['retainExpired'] === true) && (req['state'] === 'waiting' || req['state'] === 'delayed')) {
+    bad(op, 'keepLast and retainExpired need a finished state');
+  }
+  int(op, 'limit', req['limit'], 1, MAX_ADMIN_LIMIT);
+}
+
+export function checkObliterate(scope: unknown, req: unknown): asserts req is ObliterateRequest {
+  const op = 'obliterate';
+  checkScope(op, scope);
+  fields(op, 'request', req, ['force', 'limit']);
+  optional(req['force'], () => oneOf(op, 'force', req['force'], [true, false]));
+  int(op, 'limit', req['limit'], 1, MAX_ADMIN_LIMIT);
+}
+
+/** `cursor` is the decimal token of the last record a page returned. */
+export function checkGetAttempts(scope: unknown, req: unknown): asserts req is GetAttemptsRequest {
+  const op = 'getAttempts';
+  checkScope(op, scope);
+  fields(op, 'request', req, ['id', 'limit', 'cursor']);
+  checkId(op, req['id']);
+  optional(req['limit'], () => int(op, 'limit', req['limit'], 1, MAX_LIST_LIMIT));
+  const cursor = req['cursor'];
+  if (cursor !== undefined && (typeof cursor !== 'string' || !/^\d{1,16}$/.test(cursor) || !Number.isSafeInteger(Number(cursor)))) {
+    bad(op, 'cursor must be a decimal token');
+  }
 }

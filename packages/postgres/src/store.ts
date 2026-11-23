@@ -17,8 +17,10 @@ import { verify } from './migrations/runner.js';
 import { add } from './ops/add.js';
 import { cancel, remove, update, type AdminContext } from './ops/admin.js';
 import { claim, isPaused, setPaused } from './ops/claim.js';
+import { clean } from './ops/clean.js';
 import { renew, setProgress } from './ops/fenced.js';
 import { complete, fail, release } from './ops/finish.js';
+import { getAttempts, obliterate, redrive } from './ops/queue.js';
 import { counts, get, list, stats } from './ops/read.js';
 import { sweep } from './ops/sweep.js';
 import { resolveOptions, type PostgresStoreOptions, type PostgresStoreWarning, type ResolvedOptions } from './options.js';
@@ -235,17 +237,21 @@ export class PostgresStore implements Store {
   async stats(scope: Scope, req: Record<string, never>): Promise<StatsResult> {
     return stats(this.#admin('stats'), scope, req);
   }
-  async getAttempts(_scope: Scope, _req: GetAttemptsRequest): Promise<GetAttemptsResult> {
-    return notYet('getAttempts');
+  /** One page of a job's attempt records by token (a live id, or a superseded record's `id#<seq>`). */
+  async getAttempts(scope: Scope, req: GetAttemptsRequest): Promise<GetAttemptsResult> {
+    return getAttempts(this.#admin('getAttempts'), scope, req);
   }
-  async clean(_scope: Scope, _req: CleanRequest): Promise<CleanResult> {
-    return notYet('clean');
+  /** Deletes one page of jobs of one state by age, `retainExpired` or `keepLast`; attempt rows go with them. */
+  async clean(scope: Scope, req: CleanRequest): Promise<CleanResult> {
+    return clean(this.#admin('clean'), scope, req);
   }
-  async obliterate(_scope: Scope, _req: ObliterateRequest): Promise<ObliterateResult> {
-    return notYet('obliterate');
+  /** Deletes the queue a page per call; refused while jobs are active unless `force`. Never resets the sequences. */
+  async obliterate(scope: Scope, req: ObliterateRequest): Promise<ObliterateResult> {
+    return obliterate(this.#admin('obliterate'), scope, req);
   }
-  async redrive(_scope: Scope, _req: RedriveRequest): Promise<RedriveOutcome[]> {
-    return notYet('redrive');
+  /** Moves failed jobs back to waiting or delayed, by ids or a dead-letter filter; one outcome per job. */
+  async redrive(scope: Scope, req: RedriveRequest): Promise<RedriveOutcome[]> {
+    return redrive(this.#admin('redrive'), scope, req);
   }
   /** Writes an active job's progress (or batch progress) with store time. Fenced by `token`. */
   async setProgress(scope: Scope, req: SetProgressRequest): Promise<SetProgressResult> {

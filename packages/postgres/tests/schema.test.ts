@@ -38,7 +38,7 @@ async function migrated(prefix?: string): Promise<string> {
 
 const JOB_INDEXES = [
   'jobs_id_holding', 'jobs_id_lookup', 'jobs_claim_fifo', 'jobs_claim_lifo', 'jobs_delayed', 'jobs_waiting_runat', 'jobs_sweep',
-  'jobs_singleton', 'jobs_state', 'jobs_finished', 'jobs_retain', 'jobs_dead', 'jobs_changed',
+  'jobs_singleton', 'jobs_state', 'jobs_finished', 'jobs_retain', 'jobs_dead', 'jobs_superseded', 'jobs_changed',
 ];
 
 // Column name -> Postgres type (udt_name), one table at a time. Every field of the store records has a column here;
