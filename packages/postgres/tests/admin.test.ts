@@ -377,7 +377,14 @@ describe('pg', () => {
     const { sql } = await recordSql(() => store.counts(sc));
     const client = await pool.connect();
     try {
-      await client.query('VACUUM (ANALYZE) ' + `${s}.jobs`);
+      // A transaction of another test file can hold back the vacuum horizon and leave pages not all-visible; the planner
+      // then prices the index-only scan as heap fetches and may pick another index. Vacuum until every page is visible.
+      for (let i = 0; ; i++) {
+        await client.query('VACUUM (ANALYZE) ' + `${s}.jobs`);
+        const { rows } = await client.query(`SELECT relallvisible >= relpages AS visible FROM pg_class WHERE oid = '${s}.jobs'::regclass`);
+        if (rows[0]?.['visible'] === true || i >= 50) break;
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
       await client.query('SET enable_seqscan = off');
       await client.query('SET enable_bitmapscan = off');
       const plan = (await client.query(`EXPLAIN ${sql[0]}`, [sc.namespace, sc.queue, time])).rows.map((r) => r['QUERY PLAN']).join('\n');

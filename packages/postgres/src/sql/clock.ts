@@ -5,11 +5,15 @@
  * the transaction, not of the statement.
  *
  * With a test clock its value is appended to `params` and read from there instead of the database.
+ *
+ * `after` names a CTE that runs to its end before the clock is read. A write that first locks its row reads the clock
+ * once it holds the lock, so a wait on the lock counts and the statement is judged at the instant it acts.
  */
-export function clockCte(params: unknown[], clock?: () => number): string {
-  if (!clock) return 'c AS MATERIALIZED (SELECT clock_timestamp() AS t)';
+export function clockCte(params: unknown[], clock?: () => number, after?: string): string {
+  const from = after ? ` FROM (SELECT count(*) FROM ${after}) gate` : '';
+  if (!clock) return `c AS MATERIALIZED (SELECT clock_timestamp() AS t${from})`;
   params.push(clock());
-  return `c AS MATERIALIZED (SELECT to_timestamp($${params.length} / 1000.0) AS t)`;
+  return `c AS MATERIALIZED (SELECT to_timestamp($${params.length} / 1000.0) AS t${from})`;
 }
 
 /**

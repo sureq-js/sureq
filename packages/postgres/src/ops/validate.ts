@@ -1,5 +1,8 @@
 import { EXT_MAX_BYTES, StoreRequestError } from '@sureq/core';
-import type { CancelRequest, ClaimRequest, ListRequest, NewJob, Payload, Scope, UpdateRequest } from '@sureq/core';
+import type {
+  CancelRequest, ClaimRequest, CompleteRequest, FailRequest, ListRequest, NewJob, Payload, ReleaseRequest, RenewRequest, Scope,
+  SetProgressRequest, UpdateRequest,
+} from '@sureq/core';
 
 // Request checks: each throws StoreRequestError before anything is sent to the database. They follow the rules the
 // memory store applies, which core does not export.
@@ -205,20 +208,26 @@ export function checkCancel(scope: unknown, req: unknown): asserts req is Cancel
   checkScope(op, scope);
   fields(op, 'request', req, CANCEL_KEYS);
   checkId(op, req['id']);
-  const history = req['history'];
-  if (history !== undefined && history !== false) {
-    fields(op, 'history', history, ['max', 'pausedMs']);
-    optional(history['max'], () => int(op, 'history.max', history['max'], 1));
-    optional(history['pausedMs'], () => int(op, 'history.pausedMs', history['pausedMs'], 0));
-  }
-  const retention = req['retention'];
-  if (retention !== undefined) {
-    fields(op, 'retention', retention, ['discard', 'retainMs']);
-    optional(retention['discard'], () => oneOf(op, 'retention.discard', retention['discard'], [true]));
-    optional(retention['retainMs'], () => int(op, 'retention.retainMs', retention['retainMs'], 0));
-    if (retention['discard'] !== undefined && retention['retainMs'] !== undefined) {
-      bad(op, 'retention.discard and retention.retainMs cannot both be set');
-    }
+  checkHistory(op, req['history']);
+  checkRetention(op, req['retention']);
+}
+
+/** `history` of a closer: absent, `false`, or `{ max?: integer >= 1, pausedMs?: integer >= 0 }`. */
+function checkHistory(op: string, history: unknown): void {
+  if (history === undefined || history === false) return;
+  fields(op, 'history', history, ['max', 'pausedMs']);
+  optional(history['max'], () => int(op, 'history.max', history['max'], 1));
+  optional(history['pausedMs'], () => int(op, 'history.pausedMs', history['pausedMs'], 0));
+}
+
+/** `retention` of a finishing write: absent, or `discard: true` or `retainMs` (>= 0), not both. */
+function checkRetention(op: string, retention: unknown): void {
+  if (retention === undefined) return;
+  fields(op, 'retention', retention, ['discard', 'retainMs']);
+  optional(retention['discard'], () => oneOf(op, 'retention.discard', retention['discard'], [true]));
+  optional(retention['retainMs'], () => int(op, 'retention.retainMs', retention['retainMs'], 0));
+  if (retention['discard'] !== undefined && retention['retainMs'] !== undefined) {
+    bad(op, 'retention.discard and retention.retainMs cannot both be set');
   }
 }
 
@@ -255,4 +264,73 @@ export function checkClaim(scope: unknown, req: unknown, maxClaimLimit: number):
 export function checkPaused(scope: unknown, paused: unknown): asserts paused is boolean {
   checkScope('setPaused', scope);
   if (typeof paused !== 'boolean') bad('setPaused', 'paused must be a boolean');
+}
+
+// The fenced writes: `{ id, token }` plus each method's own fields.
+const COMPLETE_KEYS = ['id', 'token', 'result', 'history', 'retention'];
+const FAIL_KEYS = ['id', 'token', 'error', 'retryInMs', 'history', 'deadLetter', 'retention'];
+const RENEW_KEYS = ['id', 'token', 'leaseMs', 'started', 'batchId'];
+const RELEASE_KEYS = ['id', 'token', 'delayMs', 'refundAttempt', 'handlerStarted', 'reason', 'history'];
+const SET_PROGRESS_KEYS = ['id', 'token', 'progress', 'field'];
+/** Every reason a release may name. */
+const RELEASE_REASONS = ['shutdown', 'pause', 'gate', 'rate-limit', 'snooze', 'data-version'];
+/** The dead-letter reasons a fail may send; the store derives the others. */
+const FAIL_REASONS = ['exhausted', 'unrecoverable', 'retryRejected'];
+
+function checkFenced(op: string, scope: unknown, req: unknown, allowed: readonly string[]): asserts req is Fields {
+  checkScope(op, scope);
+  fields(op, 'request', req, allowed);
+  checkId(op, req['id']);
+  int(op, 'token', req['token'], 0);
+}
+
+export function checkComplete(scope: unknown, req: unknown): asserts req is CompleteRequest {
+  const op = 'complete';
+  checkFenced(op, scope, req, COMPLETE_KEYS);
+  payload(op, 'result', req['result'], true);
+  checkHistory(op, req['history']);
+  checkRetention(op, req['retention']);
+}
+
+export function checkFail(scope: unknown, req: unknown): asserts req is FailRequest {
+  const op = 'fail';
+  checkFenced(op, scope, req, FAIL_KEYS);
+  payload(op, 'error', req['error'], false);
+  optional(req['retryInMs'], () => int(op, 'retryInMs', req['retryInMs'], 0));
+  checkHistory(op, req['history']);
+  const dead = req['deadLetter'];
+  if (dead !== undefined && dead !== false) {
+    fields(op, 'deadLetter', dead, ['reason', 'keepMs']);
+    optional(dead['reason'], () => oneOf(op, 'deadLetter.reason', dead['reason'], FAIL_REASONS));
+    optional(dead['keepMs'], () => int(op, 'deadLetter.keepMs', dead['keepMs'], 0));
+  }
+  checkRetention(op, req['retention']);
+}
+
+export function checkRenew(scope: unknown, req: unknown): asserts req is RenewRequest {
+  const op = 'renew';
+  checkFenced(op, scope, req, RENEW_KEYS);
+  int(op, 'leaseMs', req['leaseMs'], 1);
+  optional(req['started'], () => oneOf(op, 'started', req['started'], [true, false]));
+  if (req['batchId'] !== undefined) {
+    checkId(op, req['batchId'], undefined, 'batchId');
+    if (req['started'] !== true) bad(op, 'batchId needs started: true');
+  }
+}
+
+export function checkSetProgress(scope: unknown, req: unknown): asserts req is SetProgressRequest {
+  const op = 'setProgress';
+  checkFenced(op, scope, req, SET_PROGRESS_KEYS);
+  payload(op, 'progress', req['progress'], false);
+  optional(req['field'], () => oneOf(op, 'field', req['field'], ['progress', 'batchProgress']));
+}
+
+export function checkRelease(scope: unknown, req: unknown): asserts req is ReleaseRequest {
+  const op = 'release';
+  checkFenced(op, scope, req, RELEASE_KEYS);
+  optional(req['delayMs'], () => int(op, 'delayMs', req['delayMs'], 0));
+  oneOf(op, 'refundAttempt', req['refundAttempt'], [true, false]);
+  oneOf(op, 'handlerStarted', req['handlerStarted'], [true, false]);
+  optional(req['reason'], () => oneOf(op, 'reason', req['reason'], RELEASE_REASONS));
+  checkHistory(op, req['history']);
 }

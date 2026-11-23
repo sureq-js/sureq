@@ -17,6 +17,8 @@ import { verify } from './migrations/runner.js';
 import { add } from './ops/add.js';
 import { cancel, remove, update, type AdminContext } from './ops/admin.js';
 import { claim, isPaused, setPaused } from './ops/claim.js';
+import { renew, setProgress } from './ops/fenced.js';
+import { complete, fail, release } from './ops/finish.js';
 import { counts, get, list, stats } from './ops/read.js';
 import { resolveOptions, type PostgresStoreOptions, type PostgresStoreWarning, type ResolvedOptions } from './options.js';
 import { clockCte, epochMs } from './sql/clock.js';
@@ -171,17 +173,21 @@ export class PostgresStore implements Store {
   async claim(scope: Scope, req: ClaimRequest): Promise<ClaimResult> {
     return claim({ ...this.#admin('claim'), maxClaimLimit: this.capabilities.limits.maxClaimLimit }, scope, req);
   }
-  async renew(_scope: Scope, _req: RenewRequest): Promise<RenewResult> {
-    return notYet('renew');
+  /** Extends a live lease to `leaseMs` from store time; `started` clears a hold. Fenced by `token`. */
+  async renew(scope: Scope, req: RenewRequest): Promise<RenewResult> {
+    return renew(this.#admin('renew'), scope, req);
   }
-  async complete(_scope: Scope, _req: CompleteRequest): Promise<CompleteResult> {
-    return notYet('complete');
+  /** Finishes an active job as completed; a repeat with the same token answers the first outcome. Fenced by `token`. */
+  async complete(scope: Scope, req: CompleteRequest): Promise<CompleteResult> {
+    return complete(this.#admin('complete'), scope, req);
   }
-  async fail(_scope: Scope, _req: FailRequest): Promise<FailResult> {
-    return notYet('fail');
+  /** Records a failed attempt: a retry, or a final failure (a dead letter unless told otherwise). Fenced by `token`. */
+  async fail(scope: Scope, req: FailRequest): Promise<FailResult> {
+    return fail(this.#admin('fail'), scope, req);
   }
-  async release(_scope: Scope, _req: ReleaseRequest): Promise<ReleaseResult> {
-    return notYet('release');
+  /** Gives an active job back to waiting or delayed without finishing it. Fenced by `token`. */
+  async release(scope: Scope, req: ReleaseRequest): Promise<ReleaseResult> {
+    return release(this.#admin('release'), scope, req);
   }
   async sweep(_scope: Scope, _req: SweepRequest): Promise<SweepResult> {
     return notYet('sweep');
@@ -234,8 +240,9 @@ export class PostgresStore implements Store {
   async redrive(_scope: Scope, _req: RedriveRequest): Promise<RedriveOutcome[]> {
     return notYet('redrive');
   }
-  async setProgress(_scope: Scope, _req: SetProgressRequest): Promise<SetProgressResult> {
-    return notYet('setProgress');
+  /** Writes an active job's progress (or batch progress) with store time. Fenced by `token`. */
+  async setProgress(scope: Scope, req: SetProgressRequest): Promise<SetProgressResult> {
+    return setProgress(this.#admin('setProgress'), scope, req);
   }
   async registerWorker(_ns: NamespaceScope, _req: RegisterWorkerRequest): Promise<RegisterWorkerResult> {
     return notYet('registerWorker');

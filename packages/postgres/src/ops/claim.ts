@@ -113,7 +113,7 @@ function claimStatement(ctx: ClaimContext, scope: Scope, req: ClaimRequest): { s
         final_token = NULL, final_kind = NULL, final_state = NULL, final_run_at = NULL, progress = NULL, progress_at = NULL,
         batch_progress = NULL, batch_progress_at = NULL, singleton_held = false, updated_at = ${T}, rev = j.rev + 1,
         attempts_truncated = ${truncated}
-      FROM pj WHERE j.seq = pj.pj_seq
+      FROM pj WHERE j.seq = pj.pj_seq AND j.state IN ('waiting', 'delayed') AND j.lease_owner IS NULL
       RETURNING ${JOB_COLUMNS}, pj.pj_ord AS claim_ord)${writes},
     held AS MATERIALIZED (
       SELECT (SELECT paused AND NOT obliterating AND NOT too_far AND NOT recovered FROM g)

@@ -32,7 +32,7 @@ function bad(op: string, message: string): never {
 }
 
 /** Builds a statement's parameter list; `arg` appends a value and returns its placeholder. */
-function paramsOf(...first: unknown[]): { params: unknown[]; arg: (v: unknown, type?: string) => string } {
+export function paramsOf(...first: unknown[]): { params: unknown[]; arg: (v: unknown, type?: string) => string } {
   const params = [...first];
   return {
     params,
