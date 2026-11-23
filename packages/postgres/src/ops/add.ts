@@ -96,7 +96,8 @@ interface Progress {
 
 type FastResult = { status: 'done'; outcomes: AddOutcome[] } | { status: 'conflict' } | { status: 'no-queue-row' };
 
-const isConflict = (error: unknown): boolean => {
+/** A unique-index conflict with a holder a concurrent add committed: the whole add (or fire) can be tried again. */
+export const isHolderConflict = (error: unknown): boolean => {
   const e = error as { code?: unknown; constraint?: unknown };
   return e.code === '23505' && (e.constraint === 'jobs_id_holding' || e.constraint === 'jobs_singleton');
 };
@@ -148,7 +149,7 @@ async function addFast(ctx: AddContext, scope: Scope, jobs: readonly NewJob[], e
     rows = (await query(ctx.pool, sql, params)).rows;
   } catch (error) {
     // a holder committed by a concurrent add after this statement's snapshot: nothing was written
-    if (isConflict(error)) return { status: 'conflict' };
+    if (isHolderConflict(error)) return { status: 'conflict' };
     throw error;
   }
   const head = rows[0];
@@ -186,7 +187,7 @@ async function addSlow(ctx: AddContext, scope: Scope, jobs: readonly NewJob[], a
     } catch {
       broken = true;
     }
-    if (isConflict(error)) throw new Retry();
+    if (isHolderConflict(error)) throw new Retry();
     throw error;
   } finally {
     client.release(broken);
@@ -219,13 +220,37 @@ function answer({ plan }: Planned, jobs: readonly NewJob[]): AddOutcome[] {
 
 type Queryable = Pick<pg.Pool, 'query'> | pg.PoolClient;
 
+/** What planning and writing an add inside a transaction needs. */
+type TxContext = Pick<AddContext, 'schema' | 'clock' | 'finalsTtlMs'>;
+
+/**
+ * Inserts jobs with \`onDuplicate: 'ignore'\` inside the caller's transaction on \`client\`, all or nothing, as \`add\`
+ * does: the queue row \`FOR SHARE\` with its obliterate marker, the rows the inputs meet \`FOR UPDATE\`, then the planned
+ * writes. A row it inserts is stamped with \`scheduleKey\` and \`scheduledFor\`. Returns, per input, the id that now holds
+ * it. A unique-index conflict with a concurrent add is thrown as it is (\`isHolderConflict\`); the caller rolls back and
+ * tries again.
+ */
+export async function insertScheduled(
+  ctx: TxContext,
+  client: pg.PoolClient,
+  scope: Scope,
+  jobs: readonly NewJob[],
+  stamp: { scheduleKey: string; scheduledFor: number },
+): Promise<string[]> {
+  const ignoring = jobs.map((job) => ({ ...job, onDuplicate: 'ignore' as const }));
+  const { plan, now } = await readAndPlan(ctx, client, scope, ignoring, true, true);
+  for (const sim of plan.inserts) Object.assign(sim.rec, stamp);
+  if (needsWrite({ plan, now })) await writePlan(ctx, client, scope, plan, now);
+  return answer({ plan, now }, ignoring).map((o) => (o.status === 'not-applied' ? '' : o.job.id));
+}
+
 /**
  * Reads every row of the scope with one of the inputs' ids or holding one of their keys, with store time and the
  * obliterate marker, and plans the add over them. `lock`: inside the transaction, the rows `FOR UPDATE` and the queue
  * row `FOR SHARE` (an obliterate waits for this add, a later add sees its marker); a missing queue row is inserted.
  */
 async function readAndPlan(
-  ctx: AddContext,
+  ctx: TxContext,
   db: Queryable,
   scope: Scope,
   jobs: readonly NewJob[],
@@ -270,7 +295,7 @@ async function readAndPlan(
 }
 
 /** Writes a plan in dependency order: give up keys, give up ids, replace, insert. Each step is one statement. */
-async function writePlan(ctx: AddContext, client: pg.PoolClient, scope: Scope, plan: AddPlan, now: number): Promise<void> {
+async function writePlan(ctx: TxContext, client: pg.PoolClient, scope: Scope, plan: AddPlan, now: number): Promise<void> {
   const { schema } = ctx;
   if (plan.release.length > 0) {
     await client.query(`UPDATE ${ts(schema, 'jobs')} SET singleton_held = false WHERE seq = ANY($1::bigint[])`, [plan.release]);

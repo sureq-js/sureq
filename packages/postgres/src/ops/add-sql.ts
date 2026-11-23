@@ -20,7 +20,7 @@ const INPUT = [
   ['first', 'boolean'], ['run_at_ms', 'bigint'], ['delay_ms', 'bigint'], ['max_attempts', 'int'], ['backoff', 'bytea'],
   ['timeout', 'bytea'], ['idempotency_key', 'text'], ['unique_while', 'text'], ['singleton_key', 'text'],
   ['singleton_held', 'boolean'], ['rev', 'bigint'], ['keep', 'bytea'], ['tags', 'jsonb'], ['context', 'bytea'],
-  ['codec', 'jsonb'], ['meta', 'bytea'], ['ext', 'jsonb'], ['missed_ticks', 'int'],
+  ['codec', 'jsonb'], ['meta', 'bytea'], ['ext', 'jsonb'], ['missed_ticks', 'int'], ['schedule_key', 'text'], ['scheduled_for_ms', 'bigint'],
 ] as const;
 type InputColumn = (typeof INPUT)[number][0];
 type InputRow = Record<InputColumn, unknown>;
@@ -54,6 +54,8 @@ export function inputRow(job: NewJob, rec?: JobRecord): InputRow {
     meta: encodePayloadOrNull(r ? r.meta : job.meta),
     ext: json(r ? r.ext : job.ext),
     missed_ticks: r ? r.missedTicks : (job.missedTicks ?? null),
+    schedule_key: r ? r.scheduleKey : null,
+    scheduled_for_ms: r ? r.scheduledFor : null,
   };
 }
 
@@ -78,12 +80,12 @@ export function insertCte(schema: string, scope: [string, string], t: string, ga
   return `ins AS (
     INSERT INTO ${ts(schema, 'jobs')} (seq, namespace, queue, id, format_version, name, data, data_version, state, priority, run_at,
       max_attempts, backoff, timeout, idempotency_key, unique_while, singleton_key, singleton_held, rev, created_at, updated_at,
-      keep, tags, context, codec, meta, ext, missed_ticks)
+      keep, tags, context, codec, meta, ext, missed_ticks, schedule_key, scheduled_for)
     SELECT CASE WHEN v.first THEN nextval(${regclass(schema, 'seq_low')}) ELSE nextval(${regclass(schema, 'seq_next')}) END,
       ${scope[0]}, ${scope[1]}, v.id, v.format_version, v.name, v.data, v.data_version,
       CASE WHEN v.run_at > ${t} THEN 'delayed' ELSE 'waiting' END, v.priority, v.run_at, v.max_attempts, v.backoff, v.timeout,
       v.idempotency_key, v.unique_while, v.singleton_key, v.singleton_held, v.rev, ${t}, ${t}, v.keep, ${jsonList('v.tags')},
-      v.context, ${jsonList('v.codec')}, v.meta, v.ext, v.missed_ticks
+      v.context, ${jsonList('v.codec')}, v.meta, v.ext, v.missed_ticks, v.schedule_key, ${fromMs('v.scheduled_for_ms')}
     FROM (SELECT u.*, ${runAt} AS run_at FROM u WHERE ${gate} ORDER BY u.ord) v
     RETURNING ${JOB_COLUMNS})`;
 }

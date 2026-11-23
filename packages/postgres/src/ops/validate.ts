@@ -16,8 +16,8 @@ const NEW_JOB_KEYS = [
 const DEFAULTED = ['priority', 'maxAttempts', 'backoff'];
 const ADD_OPTS_KEYS = ['atomic'];
 // The 32-bit integer columns.
-const INT32_MIN = -2147483648;
-const INT32_MAX = 2147483647;
+export const INT32_MIN = -2147483648;
+export const INT32_MAX = 2147483647;
 
 /** `id#<seq>`: the key a superseded record moves to. */
 export const HISTORY_KEY = /#-?\d+$/;
@@ -25,31 +25,31 @@ export const HISTORY_KEY = /#-?\d+$/;
 const encoder = new TextEncoder();
 type Fields = Record<string, unknown>;
 
-function bad(op: string, message: string): never {
+export function bad(op: string, message: string): never {
   throw new StoreRequestError(message, { operation: op });
 }
 
 /** A plain object whose keys are all in `allowed`; a key set to `undefined` counts as absent. */
-function fields(op: string, what: string, v: unknown, allowed: readonly string[]): asserts v is Fields {
+export function fields(op: string, what: string, v: unknown, allowed: readonly string[]): asserts v is Fields {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) bad(op, `${what} must be an object`);
   for (const [key, value] of Object.entries(v)) if (value !== undefined && !allowed.includes(key)) bad(op, `unknown field ${what}.${key}`);
 }
 
-function int(op: string, name: string, v: unknown, min = Number.MIN_SAFE_INTEGER, max = Number.MAX_SAFE_INTEGER): void {
+export function int(op: string, name: string, v: unknown, min = Number.MIN_SAFE_INTEGER, max = Number.MAX_SAFE_INTEGER): void {
   if (!Number.isSafeInteger(v) || (v as number) < min || (v as number) > max) bad(op, `${name} must be an integer from ${min} to ${max}`);
 }
 
 const isPayload = (v: unknown): v is Payload => typeof v === 'string' || v instanceof Uint8Array;
 
-function payload(op: string, name: string, v: unknown, nullable: boolean): void {
+export function payload(op: string, name: string, v: unknown, nullable: boolean): void {
   if (!isPayload(v) && !(nullable && v === null)) bad(op, `${name} must be a string or Uint8Array${nullable ? ' or null' : ''}`);
 }
 
-function oneOf(op: string, name: string, v: unknown, allowed: readonly unknown[]): void {
+export function oneOf(op: string, name: string, v: unknown, allowed: readonly unknown[]): void {
   if (!allowed.includes(v)) bad(op, `${name} must be one of ${allowed.join(', ')}`);
 }
 
-function optional(v: unknown, check: () => void): void {
+export function optional(v: unknown, check: () => void): void {
   if (v !== undefined) check();
 }
 
@@ -61,7 +61,7 @@ function stringList(op: string, name: string, v: unknown): void {
   if (v !== null && (!Array.isArray(v) || !v.every((x) => typeof x === 'string'))) bad(op, `${name} must be an array of strings or null`);
 }
 
-function isJson(v: unknown, depth = 0): boolean {
+export function isJson(v: unknown, depth = 0): boolean {
   if (depth > 64) return false;
   if (v === null || typeof v === 'string' || typeof v === 'boolean') return true;
   if (typeof v === 'number') return Number.isFinite(v);
@@ -92,13 +92,17 @@ function checkReserved(op: string, job: Fields): void {
   optional(job['missedTicks'], () => {
     if (job['missedTicks'] !== null) int(op, 'missedTicks', job['missedTicks'], 0, INT32_MAX);
   });
-  const ext = job['ext'];
+  checkExt(op, job['ext']);
+}
+
+/** `ext`: left out, null, or a JSON object of at most `EXT_MAX_BYTES` UTF-8 bytes. */
+export function checkExt(op: string, ext: unknown): void {
   if (ext === undefined || ext === null) return;
   if (typeof ext !== 'object' || Array.isArray(ext) || !isJson(ext)) bad(op, 'ext must be a JSON object or null');
   if (encoder.encode(JSON.stringify(ext)).length > EXT_MAX_BYTES) bad(op, `ext must be at most ${EXT_MAX_BYTES} UTF-8 bytes of JSON`);
 }
 
-function checkNewJob(op: string, job: unknown, maxIdBytes: number): void {
+export function checkNewJob(op: string, job: unknown, maxIdBytes: number): void {
   fields(op, 'job', job, NEW_JOB_KEYS);
   checkId(op, job['id'], maxIdBytes);
   if (HISTORY_KEY.test(job['id'] as string)) bad(op, 'id must not end in "#" and digits');

@@ -8,8 +8,9 @@ import { NOW_MS, T } from './fenced.js';
 import { checkClean } from './validate.js';
 
 // `clean`: one page per call, one statement in autocommit. The statement picks the page by the request's mode, locks
-// the picked rows with FOR UPDATE SKIP LOCKED and checks each again under its lock (a job a claim or another write holds
-// or has just moved is left out), then deletes them; attempt rows go by cascade.
+// the picked rows with FOR UPDATE SKIP LOCKED and checks each again under its lock, its state and, for `retainExpired`,
+// its expiry (a job a claim or another write holds or has just moved is left out), then deletes them; attempt rows go
+// by cascade.
 //
 // Superseded records (`id#<seq>`) are treated as the memory store treats its history records: deleting a live job also
 // deletes the superseded records of its id that are not dead letters; `retainExpired` expires those records by their
@@ -20,8 +21,14 @@ const FINISHED = new Set(['completed', 'failed', 'cancelled']);
 /** The id a superseded row had before it moved to `id#<seq>`; the expression `jobs_superseded` indexes. */
 const OLD_ID = (x: string): string => `left(${x}.id, -(length(${x}.seq::text) + 1))`;
 
-/** The page's candidates as `(seq, superseded, ex)` in the order they go, at most `lim` of them. */
-function candidates(req: CleanRequest, x: { jobs: string; arg: (v: unknown, type?: string) => string; lim: string }): string {
+/**
+ * The page's candidates as `(seq, superseded, ex)` in the order they go, at most `lim` of them, and the mode's own
+ * condition on a candidate row `j` beyond its state, which the row must still meet once it is locked.
+ */
+function candidates(
+  req: CleanRequest,
+  x: { jobs: string; arg: (v: unknown, type?: string) => string; lim: string },
+): { sql: string; recheck: string } {
   const { jobs, arg, lim } = x;
   const state = req.state;
   // bound only where a mode reads it: a parameter no statement uses has no type
@@ -62,18 +69,23 @@ function candidates(req: CleanRequest, x: { jobs: string; arg: (v: unknown, type
         scoped('x'), 'NOT x.superseded', `x.state = ${stateArg}`, legacy('x'), `${finishedAt('x')} + ${older()} <= ${NOW_MS}`,
       ], 'ex, x.seq'));
     }
-    return `SELECT u.seq, u.superseded, u.ex FROM (${parts.join(' UNION ALL ')}) u ORDER BY u.ex, u.seq LIMIT ${lim}`;
+    // a live row matches by its retain_until or the legacy rule, a superseded one by either: both are `ex` passing now
+    return {
+      sql: `SELECT u.seq, u.superseded, u.ex FROM (${parts.join(' UNION ALL ')}) u ORDER BY u.ex, u.seq LIMIT ${lim}`,
+      recheck: `${ex('j')} <= ${NOW_MS}`,
+    };
   }
 
   if (req.keepLast !== undefined) {
     // past the newest keepLast by finished_at then seq (never a dead letter or a retained job), oldest first
-    return `SELECT k.seq, false AS superseded, k.fin AS ex FROM (
+    const sql = `SELECT k.seq, false AS superseded, k.fin AS ex FROM (
         SELECT x.seq, ${epochMs('x.finished_at')} AS fin FROM ${jobs} x
         WHERE ${scoped('x')} AND NOT x.superseded AND x.state = ${stateArg} AND ${named('x')} AND x.dead_letter_at IS NULL
           AND x.unique_while <> 'retained'
         ORDER BY x.finished_at DESC, x.seq DESC OFFSET ${arg(req.keepLast, 'bigint')}) k
       WHERE ${NOW_MS} - k.fin >= ${older()}
       ORDER BY k.fin, k.seq LIMIT ${lim}`;
+    return { sql, recheck: 'true' };
   }
 
   // the age mode, by seq: finished jobs by finished_at, waiting and delayed jobs by created_at
@@ -90,7 +102,7 @@ function candidates(req: CleanRequest, x: { jobs: string; arg: (v: unknown, type
       scoped('x'), 'x.superseded', `x.state = 'failed'`, 'x.dead_letter_at IS NOT NULL', named('x'), `${NOW_MS} - ${ref} >= ${older()}`,
     ], 'x.seq'));
   }
-  return `SELECT u.seq, u.superseded, u.ex FROM (${parts.join(' UNION ALL ')}) u ORDER BY u.seq LIMIT ${lim}`;
+  return { sql: `SELECT u.seq, u.superseded, u.ex FROM (${parts.join(' UNION ALL ')}) u ORDER BY u.seq LIMIT ${lim}`, recheck: 'true' };
 }
 
 /** The state a picked row must still be in once it is locked. */
@@ -112,13 +124,14 @@ export async function clean(ctx: AdminContext, scope: Scope, req: CleanRequest):
   const limit = arg(req.limit, 'int');
   const lim = arg(req.limit + 1, 'int');
   const ttl = arg(ctx.finalsTtlMs);
+  const picked = candidates(req, { jobs, arg, lim });
   const sql = `WITH ${clock},
-    m AS MATERIALIZED (${candidates(req, { jobs, arg, lim })}),
+    m AS MATERIALIZED (${picked.sql}),
     pick AS MATERIALIZED (SELECT seq, superseded FROM m ORDER BY ex, seq LIMIT ${limit}),
     lk AS MATERIALIZED (
       SELECT j.seq, j.id, j.superseded, j.final_token, j.final_kind, j.final_state, j.final_run_at, j.finished_at
       FROM ${jobs} j JOIN pick p ON p.seq = j.seq
-      WHERE j.superseded = p.superseded AND ${stillMatches(req.state, 'j')}
+      WHERE j.superseded = p.superseded AND ${stillMatches(req.state, 'j')} AND ${picked.recheck}
       FOR UPDATE OF j SKIP LOCKED),
     sib AS MATERIALIZED (
       SELECT h.seq FROM ${jobs} h JOIN lk ON NOT lk.superseded AND ${OLD_ID('h')} = lk.id

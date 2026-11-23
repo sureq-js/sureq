@@ -21,6 +21,13 @@ import { clean } from './ops/clean.js';
 import { renew, setProgress } from './ops/fenced.js';
 import { complete, fail, release } from './ops/finish.js';
 import { getAttempts, obliterate, redrive } from './ops/queue.js';
+import {
+  ensureNamespaceMeta, getNamespaceMeta, heartbeatWorker, listWorkers, purgeWorkers, registerWorker, unregisterWorker,
+} from './ops/registry.js';
+import { fireSchedule } from './ops/schedule-fire.js';
+import {
+  deleteSchedule, getSchedule, listDueSchedules, listSchedules, putSchedule, type ScheduleContext,
+} from './ops/schedules.js';
 import { counts, get, list, stats } from './ops/read.js';
 import { sweep } from './ops/sweep.js';
 import { resolveOptions, type PostgresStoreOptions, type PostgresStoreWarning, type ResolvedOptions } from './options.js';
@@ -257,44 +264,60 @@ export class PostgresStore implements Store {
   async setProgress(scope: Scope, req: SetProgressRequest): Promise<SetProgressResult> {
     return setProgress(this.#admin('setProgress'), scope, req);
   }
-  async registerWorker(_ns: NamespaceScope, _req: RegisterWorkerRequest): Promise<RegisterWorkerResult> {
-    return notYet('registerWorker');
+  /** Creates or replaces a worker's registry record at store time; a re-register keeps the first `startedAt`. */
+  async registerWorker(ns: NamespaceScope, req: RegisterWorkerRequest): Promise<RegisterWorkerResult> {
+    return registerWorker(this.#admin('registerWorker'), ns, req);
   }
-  async heartbeatWorker(_ns: NamespaceScope, _req: HeartbeatWorkerRequest): Promise<{ ok: boolean }> {
-    return notYet('heartbeatWorker');
+  /** Refreshes a worker's record at store time; `ok: false` when it is gone. */
+  async heartbeatWorker(ns: NamespaceScope, req: HeartbeatWorkerRequest): Promise<{ ok: boolean }> {
+    return heartbeatWorker(this.#admin('heartbeatWorker'), ns, req);
   }
-  async unregisterWorker(_ns: NamespaceScope, _req: { workerId: string }): Promise<void> {
-    return notYet('unregisterWorker');
+  /** Deletes a worker's registry record. */
+  async unregisterWorker(ns: NamespaceScope, req: { workerId: string }): Promise<void> {
+    return unregisterWorker(this.#admin('unregisterWorker'), ns, req);
   }
-  async listWorkers(_ns: NamespaceScope, _req: { queue?: string }): Promise<ListWorkersResult> {
-    return notYet('listWorkers');
+  /** The namespace's worker records (only those serving `queue` when given) and store time. */
+  async listWorkers(ns: NamespaceScope, req: { queue?: string }): Promise<ListWorkersResult> {
+    return listWorkers(this.#admin('listWorkers'), ns, req);
   }
-  async purgeWorkers(_ns: NamespaceScope, _req: { staleIntervals: number; limit: number }): Promise<{ removed: number }> {
-    return notYet('purgeWorkers');
+  /** Deletes up to `limit` records not heard from for `staleIntervals` of their own heartbeat interval. */
+  async purgeWorkers(ns: NamespaceScope, req: { staleIntervals: number; limit: number }): Promise<{ removed: number }> {
+    return purgeWorkers(this.#admin('purgeWorkers'), ns, req);
   }
-  async ensureNamespaceMeta(_ns: NamespaceScope, _req: EnsureNamespaceMetaRequest): Promise<EnsureNamespaceMetaResult> {
-    return notYet('ensureNamespaceMeta');
+  /** Creates the namespace's format record, or raises a readable older one to `current`; never lowers it. */
+  async ensureNamespaceMeta(ns: NamespaceScope, req: EnsureNamespaceMetaRequest): Promise<EnsureNamespaceMetaResult> {
+    return ensureNamespaceMeta(this.#admin('ensureNamespaceMeta'), ns, req);
   }
-  async getNamespaceMeta(_ns: NamespaceScope): Promise<StoreMeta | null> {
-    return notYet('getNamespaceMeta');
+  /** The namespace's format record, or null when none exists. */
+  async getNamespaceMeta(ns: NamespaceScope): Promise<StoreMeta | null> {
+    return getNamespaceMeta(this.#admin('getNamespaceMeta'), ns);
   }
-  async putSchedule(_scope: Scope, _req: PutScheduleRequest): Promise<PutScheduleResult> {
-    return notYet('putSchedule');
+  /** Creates (`expectedRev: null`) or replaces (matching `rev`) a schedule; `firstJob` is inserted with it. */
+  async putSchedule(scope: Scope, req: PutScheduleRequest): Promise<PutScheduleResult> {
+    return putSchedule(this.#schedules('putSchedule'), scope, req);
   }
-  async getSchedule(_scope: Scope, _req: { key: string }): Promise<ScheduleRecord | null> {
-    return notYet('getSchedule');
+  /** One schedule by key, or null. */
+  async getSchedule(scope: Scope, req: { key: string }): Promise<ScheduleRecord | null> {
+    return getSchedule(this.#schedules('getSchedule'), scope, req);
   }
-  async listSchedules(_scope: Scope, _req: ListSchedulesRequest): Promise<ListSchedulesResult> {
-    return notYet('listSchedules');
+  /** One page of the queue's schedules in key order. */
+  async listSchedules(scope: Scope, req: ListSchedulesRequest): Promise<ListSchedulesResult> {
+    return listSchedules(this.#schedules('listSchedules'), scope, req);
   }
-  async deleteSchedule(_scope: Scope, _req: DeleteScheduleRequest): Promise<DeleteScheduleResult> {
-    return notYet('deleteSchedule');
+  /** Deletes a schedule, only at `expectedRev` when given. */
+  async deleteSchedule(scope: Scope, req: DeleteScheduleRequest): Promise<DeleteScheduleResult> {
+    return deleteSchedule(this.#schedules('deleteSchedule'), scope, req);
   }
-  async listDueSchedules(_scope: Scope, _req: { limit: number }): Promise<ListDueSchedulesResult> {
-    return notYet('listDueSchedules');
+  /** Schedules due at store time (not paused or ended), earliest first, and the next due time. */
+  async listDueSchedules(scope: Scope, req: { limit: number }): Promise<ListDueSchedulesResult> {
+    return listDueSchedules(this.#schedules('listDueSchedules'), scope, req);
   }
-  async fireSchedule(_scope: Scope, _req: FireScheduleRequest | FireScheduleBatchRequest): Promise<FireScheduleResult> {
-    return notYet('fireSchedule');
+  /** Fires one tick: the overlap rules, the job inserts and the schedule write in one transaction. */
+  async fireSchedule(scope: Scope, req: FireScheduleRequest | FireScheduleBatchRequest): Promise<FireScheduleResult> {
+    return fireSchedule(this.#schedules('fireSchedule'), scope, req);
+  }
+  #schedules(operation: string): ScheduleContext {
+    return { ...this.#admin(operation), maxIdBytes: this.capabilities.limits.maxIdBytes };
   }
   async subscribe(_scope: Scope, _onWake: () => void): Promise<() => Promise<void>> {
     return notYet('subscribe');

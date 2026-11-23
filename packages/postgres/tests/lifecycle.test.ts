@@ -220,10 +220,9 @@ describe('lifecycle', () => {
     const store = new PostgresStore({ pool, schema, listen: false });
     await store.open();
     try {
-      const error = await caught(() => store.getNamespaceMeta({ namespace: 'n' }));
+      const error = await caught(() => store.subscribe({ namespace: 'n', queue: 'q' }, () => {}));
       expect(error).toBeInstanceOf(StoreRequestError);
-      expect((error as Error).message).toBe('getNamespaceMeta is not implemented yet');
-      expect(await caught(() => store.getSchedule({ namespace: 'n', queue: 'q' }, { key: 'k' }))).toBeInstanceOf(StoreRequestError);
+      expect((error as Error).message).toBe('subscribe is not implemented yet');
     } finally {
       await store.close();
     }
