@@ -576,6 +576,7 @@ export interface HeartbeatWorkerRequest {
 // @beta
 export type HistoryOption = false | {
     max?: number;
+    pausedMs?: number;
 };
 
 // @public
@@ -1536,7 +1537,8 @@ export interface ReleaseRequest {
     handlerStarted: boolean;
     history?: HistoryOption;
     id: string;
-    reason?: 'shutdown' | 'pause';
+    // Warning: (ae-forgotten-export) The symbol "ReleaseReason" needs to be exported by the entry point producer.d.ts
+    reason?: ReleaseReason;
     refundAttempt: boolean;
     token: number;
 }
@@ -1919,6 +1921,8 @@ export interface StoredAttempt {
     jobId: string;
     lastRenewAt: StoreTime;
     outcome: AttemptOutcome;
+    pausedMs: number | null;
+    reason: ReleaseReason | null;
     startedAt: StoreTime;
     token: number;
     waitMs: number;
@@ -2109,6 +2113,7 @@ export interface UpdateRequest {
         priority?: number;
         delayMs?: number;
         runAt?: StoreTime;
+        dataVersion?: number | null;
     };
 }
 

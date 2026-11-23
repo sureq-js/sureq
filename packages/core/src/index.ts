@@ -69,7 +69,7 @@ export type {
   Store, Scope, StoreTime, Payload, JobRecord, NewJob, AddOutcome, ClaimRequest, ClaimResult, ClaimBlocked, FencedRejection,
   RenewRequest, RenewResult, CompleteResult, FailRequest, FailResult, ReleaseRequest, ReleaseResult, SweepRequest, SweptJob,
   SweepResult, CancelResult, RemoveResult, UpdateRequest, UpdateResult, ListRequest, JobCounts,
-  NamespaceScope, HistoryOption, ClaimHistoryOption, RetentionDirective, DeadLetterReason, DeadLetterInfo, CleanableState,
+  NamespaceScope, HistoryOption, ReleaseReason, ClaimHistoryOption, RetentionDirective, DeadLetterReason, DeadLetterInfo, CleanableState,
   WorkerStatus, OverlapPolicy, StoredProgress, CompleteRequest, CancelRequest, StatsResult, AttemptOutcome, StoredAttempt,
   GetAttemptsRequest, GetAttemptsResult, CleanRequest, CleanResult, ObliterateRequest, ObliterateResult, RedriveRequest,
   RedriveOutcome, SetProgressRequest, SetProgressResult, RegisterWorkerRequest, RegisterWorkerResult, WorkerRecord,

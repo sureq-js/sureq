@@ -21,13 +21,15 @@ const DEFAULTED = ['priority', 'maxAttempts', 'backoff'];
 const ADD_OPTS_KEYS = ['atomic'];
 const LIST_KEYS = ['state', 'offset', 'limit', 'orderBy', 'order', 'deadLetter', 'name'];
 const UPDATE_KEYS = ['id', 'expectedRev', 'patch'];
-const PATCH_KEYS = ['data', 'priority', 'delayMs', 'runAt'];
+const PATCH_KEYS = ['data', 'priority', 'delayMs', 'runAt', 'dataVersion'];
 const CLAIM_KEYS = ['workerId', 'limit', 'leaseMs', 'leaseMsByName', 'names', 'order', 'claimId', 'hold', 'maxFormat', 'history'];
 const COMPLETE_KEYS = ['id', 'token', 'result', 'history', 'retention'];
 const FAIL_KEYS = ['id', 'token', 'error', 'retryInMs', 'history', 'deadLetter', 'retention'];
 const RENEW_KEYS = ['id', 'token', 'leaseMs', 'started', 'batchId'];
 const SWEEP_KEYS = ['limit', 'maxCrashes', 'failError', 'poisonError', 'maxFormat', 'history', 'deadLetter', 'retention'];
 const ENSURE_META_KEYS = ['current', 'minReadable', 'maxReadable', 'sureqVersion'];
+/** Every reason a release may name. */
+const RELEASE_REASONS = ['shutdown', 'pause', 'gate', 'rate-limit', 'snooze', 'data-version'];
 const RELEASE_KEYS = ['id', 'token', 'delayMs', 'refundAttempt', 'handlerStarted', 'reason', 'history'];
 const CANCEL_KEYS = ['id', 'history', 'retention'];
 const GET_ATTEMPTS_KEYS = ['id', 'limit', 'cursor'];
@@ -259,6 +261,7 @@ export function checkUpdate(req: unknown): asserts req is UpdateRequest {
   optional(patch['priority'], () => int(op, 'priority', patch['priority']));
   optional(patch['delayMs'], () => checkDuration(op, 'delayMs', patch['delayMs'], 0));
   optional(patch['runAt'], () => int(op, 'runAt', patch['runAt'], 0));
+  if (patch['dataVersion'] !== undefined && patch['dataVersion'] !== null) int(op, 'dataVersion', patch['dataVersion']);
   if (patch['delayMs'] !== undefined && patch['runAt'] !== undefined) bad(op, 'delayMs and runAt cannot both be set');
 }
 
@@ -287,11 +290,12 @@ function checkRetention(op: StoreOp, v: unknown): void {
   if (v['discard'] !== undefined && v['retainMs'] !== undefined) bad(op, 'retention.discard and retention.retainMs cannot both be set');
 }
 
-/** `history`: absent, `false`, or `{ max?: integer >= 1 }`; on claim also `host?: string | null`. */
+/** `history`: absent, `false`, or `{ max?: integer >= 1, pausedMs?: integer >= 0 }`; on claim `host?: string | null` instead of `pausedMs`. */
 export function checkHistory(op: StoreOp, v: unknown, claim: boolean): void {
   if (v === undefined || v === false) return;
-  fields(op, 'history', v, claim ? ['max', 'host'] : ['max']);
+  fields(op, 'history', v, claim ? ['max', 'host'] : ['max', 'pausedMs']);
   optional(v['max'], () => int(op, 'history.max', v['max'], 1));
+  optional(v['pausedMs'], () => int(op, 'history.pausedMs', v['pausedMs'], 0));
   optionalString(op, 'history.host', v['host']);
 }
 
@@ -377,7 +381,7 @@ export function checkRelease(req: unknown): asserts req is ReleaseRequest {
   optional(req['delayMs'], () => checkDuration(op, 'delayMs', req['delayMs'], 0));
   oneOf(op, 'refundAttempt', req['refundAttempt'], [true, false]);
   oneOf(op, 'handlerStarted', req['handlerStarted'], [true, false]);
-  optional(req['reason'], () => oneOf(op, 'reason', req['reason'], ['shutdown', 'pause']));
+  optional(req['reason'], () => oneOf(op, 'reason', req['reason'], RELEASE_REASONS));
   checkHistory(op, req['history'], false);
 }
 

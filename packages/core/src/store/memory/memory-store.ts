@@ -984,11 +984,12 @@ export class MemoryStore implements Store {
     const delayMs = req.delayMs ?? 0;
     checkSafe('release', now + delayMs, 'delayMs puts runAt');
     const state = delayMs > 0 ? 'delayed' : 'waiting';
-    this.#close(data, rec, req.token, now, { outcome: 'released', endedBy: 'shutdown', error: null }, req.history);
+    this.#close(data, rec, req.token, now, { outcome: 'released', endedBy: 'shutdown', error: null, ...(req.reason === undefined ? {} : { reason: req.reason }) }, req.history);
     this.#setLease(data, rec, null);
     this.#moveTo(data, rec, state);
     rec.runAt = now + delayMs;
     if (req.refundAttempt) rec.attempt -= 1;
+    if (req.reason === 'snooze') rec.snoozeCount += 1;
     rec.lastFinal = { token: req.token, kind: 'release', state, runAt: rec.runAt };
     rec.rev += 1;
     this.#index(data, rec);
@@ -1110,6 +1111,7 @@ export class MemoryStore implements Store {
     this.#unindex(data, rec);
     if (patch.data !== undefined) rec.data = structuredClone(patch.data);
     if (patch.priority !== undefined) rec.priority = patch.priority;
+    if (patch.dataVersion !== undefined) rec.dataVersion = patch.dataVersion;
     if (runAt !== undefined) {
       rec.runAt = runAt;
       const to = runAt > now ? 'delayed' : 'waiting';

@@ -338,7 +338,7 @@ class TemplateStore implements Omit<Store, PendingOp> {
    */
   async release(scope: Scope, req: ReleaseRequest): Promise<ReleaseResult> {
     check('release', 'request', req, {
-      ...FENCED, delayMs: int(0), refundAttempt: bool, handlerStarted: bool, reason: oneOf('shutdown', 'pause'), history: historyOf(false),
+      ...FENCED, delayMs: int(0), refundAttempt: bool, handlerStarted: bool, reason: oneOf('shutdown', 'pause', 'gate', 'rate-limit', 'snooze', 'data-version'), history: historyOf(false),
     }, ['id', 'token', 'refundAttempt', 'handlerStarted']);
     return this.#run('release', scope, (tx, now) => {
       const verdict = this.#fenced(tx, scope, req, now, 'release');
@@ -348,11 +348,12 @@ class TemplateStore implements Omit<Store, PendingOp> {
       const delayMs = req.delayMs ?? 0;
       safeAt('release', now + delayMs, 'delayMs puts runAt');
       const state = delayMs > 0 ? 'delayed' : 'waiting';
-      closeAttempt(tx, scope, rec, req.token, now, { outcome: 'released', endedBy: 'shutdown', error: null }, req.history);
+      closeAttempt(tx, scope, rec, req.token, now, { outcome: 'released', endedBy: 'shutdown', error: null, ...(req.reason === undefined ? {} : { reason: req.reason }) }, req.history);
       rec.lease = null;
       rec.state = state;
       rec.runAt = now + delayMs;
       if (req.refundAttempt) rec.attempt -= 1;
+      if (req.reason === 'snooze') rec.snoozeCount += 1;
       rec.lastFinal = { token: req.token, kind: 'release', state, runAt: rec.runAt };
       rec.rev += 1;
       takeOrSkipKey(tx, scope, rec);
@@ -454,7 +455,7 @@ class TemplateStore implements Omit<Store, PendingOp> {
    */
   async update(scope: Scope, req: UpdateRequest): Promise<UpdateResult> {
     check('update', 'request', req, { id: text, expectedRev: int(1), patch: isObj }, ['id', 'expectedRev', 'patch']);
-    check('update', 'patch', req.patch, { data: payload, priority: int(Number.MIN_SAFE_INTEGER), delayMs: int(0), runAt: int(0) });
+    check('update', 'patch', req.patch, { data: payload, priority: int(Number.MIN_SAFE_INTEGER), delayMs: int(0), runAt: int(0), dataVersion: (v) => v === null || int(Number.MIN_SAFE_INTEGER)(v) });
     if (Object.keys(req.patch).length === 0) bad('update', 'patch must set at least one field');
     if (req.patch.delayMs !== undefined && req.patch.runAt !== undefined) bad('update', 'delayMs and runAt cannot both be set');
     return this.#run('update', scope, (tx, now) => {
@@ -467,6 +468,7 @@ class TemplateStore implements Omit<Store, PendingOp> {
       if (runAt !== undefined) safeAt('update', runAt, 'delayMs puts runAt');
       if (patch.data !== undefined) rec.data = patch.data;
       if (patch.priority !== undefined) rec.priority = patch.priority;
+      if (patch.dataVersion !== undefined) rec.dataVersion = patch.dataVersion;
       if (runAt !== undefined) {
         rec.runAt = runAt;
         rec.state = runAt > now ? 'delayed' : 'waiting';

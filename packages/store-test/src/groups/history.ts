@@ -25,7 +25,7 @@ export const historyGroup: ConformanceGroup = {
       const { waitMs, ...rest } = row;
       assert.deepEqual(rest, {
         formatVersion: 1, jobId: added!.id, outcome: 'running', attempt: 1, cycle: 0, token: job.token, workerId: 'w1', host: 'h1',
-        startedAt: res.now, lastRenewAt: res.now, finishedAt: null, durationMs: null, error: null, endedBy: null, batchId: null, heldMs: null,
+        startedAt: res.now, lastRenewAt: res.now, finishedAt: null, durationMs: null, error: null, endedBy: null, reason: null, pausedMs: null, batchId: null, heldMs: null,
       });
       assert.equal(waitMs, res.now - added!.runAt);
       if (env.clock) assert.equal(waitMs, 200);

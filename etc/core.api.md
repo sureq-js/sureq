@@ -643,6 +643,7 @@ export interface HeartbeatWorkerRequest {
 // @beta
 export type HistoryOption = false | {
     max?: number;
+    pausedMs?: number;
 };
 
 // @public
@@ -1747,12 +1748,15 @@ export interface RegisterWorkerResult {
 }
 
 // @beta
+export type ReleaseReason = 'shutdown' | 'pause' | 'gate' | 'rate-limit' | 'snooze' | 'data-version';
+
+// @beta
 export interface ReleaseRequest {
     delayMs?: number;
     handlerStarted: boolean;
     history?: HistoryOption;
     id: string;
-    reason?: 'shutdown' | 'pause';
+    reason?: ReleaseReason;
     refundAttempt: boolean;
     token: number;
 }
@@ -2138,6 +2142,8 @@ export interface StoredAttempt {
     jobId: string;
     lastRenewAt: StoreTime;
     outcome: AttemptOutcome;
+    pausedMs: number | null;
+    reason: ReleaseReason | null;
     startedAt: StoreTime;
     token: number;
     waitMs: number;
@@ -2340,6 +2346,7 @@ export interface UpdateRequest {
         priority?: number;
         delayMs?: number;
         runAt?: StoreTime;
+        dataVersion?: number | null;
     };
 }
 

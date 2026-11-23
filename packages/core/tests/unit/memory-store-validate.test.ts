@@ -123,8 +123,11 @@ describe('memory store request validation', () => {
     rejects(() => checkNamespace('getNamespaceMeta', { namespace: 'n', queue: 'q' }), 'getNamespaceMeta');
   });
 
-  it('contract: dataVersion is not a patchable field', () => {
-    rejects(update({ patch: { dataVersion: 2 } }), 'update');
+  it('contract: dataVersion in a patch is an integer or null', () => {
+    expect(update({ patch: { dataVersion: 2 } })).not.toThrow();
+    expect(update({ patch: { dataVersion: null } })).not.toThrow();
+    rejects(update({ patch: { dataVersion: 1.5 } }), 'update');
+    rejects(update({ patch: { dataVersion: '2' } }), 'update');
   });
 
   it('memstore: id limit counts UTF-8 bytes', () => {

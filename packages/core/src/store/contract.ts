@@ -921,10 +921,10 @@ export interface ReleaseRequest {
   */
   handlerStarted: boolean;
   /**
-  * Why the job was given back, for the attempt record.
+  * Why the job was given back, recorded on the attempt record; only `snooze` adds to the job's `snoozeCount`.
   * @beta
   */
-  reason?: 'shutdown' | 'pause';
+  reason?: ReleaseReason;
   /**
   * How to close the attempt record; false writes none.
   * @beta
@@ -1094,7 +1094,7 @@ export interface UpdateRequest {
   * The fields to change.
   * @beta
   */
-  patch: { data?: Payload; priority?: number; delayMs?: number; runAt?: StoreTime };
+  patch: { data?: Payload; priority?: number; delayMs?: number; runAt?: StoreTime; dataVersion?: number | null };
 }
 /**
  * The updated job, or why it was not changed.
@@ -1150,10 +1150,15 @@ export interface ListRequest {
 export type JobCounts = Record<JobState, number> & { blocked: number };
 
 /**
- * Attempt history on a write: false writes no record; `max` caps records per job.
+ * Why a job was given back by a release.
  * @beta
  */
-export type HistoryOption = false | { max?: number };
+export type ReleaseReason = 'shutdown' | 'pause' | 'gate' | 'rate-limit' | 'snooze' | 'data-version';
+/**
+ * Attempt history on a write: false writes no record; `max` caps records per job; `pausedMs` is the time the attempt spent paused.
+ * @beta
+ */
+export type HistoryOption = false | { max?: number; pausedMs?: number };
 /**
  * Attempt history on claim, which also names the host of the record it opens.
  * @beta
@@ -1345,6 +1350,16 @@ export interface StoredAttempt {
   * @beta
   */
   endedBy: 'worker' | 'sweeper' | 'cancel' | 'shutdown' | null;
+  /**
+  * The reason of the release that closed it, or null.
+  * @beta
+  */
+  reason: ReleaseReason | null;
+  /**
+  * How long it spent paused, or null when the closer did not say.
+  * @beta
+  */
+  pausedMs: number | null;
   /**
   * Claim time, then the time of every successful renew.
   * @beta

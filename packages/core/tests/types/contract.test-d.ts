@@ -114,13 +114,11 @@ describe('contract', () => {
   it('contract: later-release members are not declared', () => {
     const base = { workerId: 'w', limit: 1, leaseMs: 1, claimId: 'c' };
     const job: NewJob = { id: 'a', data: 'x', formatVersion: 1, maxAttempts: 1 };
-    // @ts-expect-error only shutdown and pause are declared
     const c: ReleaseRequest = { id: 'a', token: 1, refundAttempt: false, handlerStarted: false, reason: 'gate' };
     // @ts-expect-error only paused is declared
     const d: ClaimBlocked = { reason: 'gate' };
     // @ts-expect-error flow-failed is not declared
     const e: CompleteResult = { ok: false, reason: 'flow-failed', now: 1 };
-    // @ts-expect-error dataVersion is not patchable
     const g: UpdateRequest = { id: 'a', expectedRev: 1, patch: { dataVersion: 1 } };
     // @ts-expect-error ids is not a list filter
     const h: ListRequest = { state: 'waiting', offset: 0, limit: 1, order: 'asc', ids: ['a'] };
