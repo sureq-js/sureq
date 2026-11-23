@@ -266,7 +266,7 @@ export interface Store {
   * Insert a schedule's job for its due tick and advance the schedule in one atomic step.
   * @beta
   */
-  fireSchedule(scope: Scope, req: FireScheduleRequest): Promise<FireScheduleResult>;
+  fireSchedule(scope: Scope, req: FireScheduleRequest | FireScheduleBatchRequest): Promise<FireScheduleResult>;
   /**
   * Optional wake-up channel; resolves to an unsubscribe function.
   * @beta
@@ -2069,22 +2069,48 @@ export interface FireScheduleRequest {
   * The next tick to store, in tick mode.
   * @beta
   */
-  nextRunAt?: StoreTime | null;
+  nextRunAt?: StoreTime;
   /**
-  * The job to insert; send this or `jobs`, not both.
+  * The job to insert.
   * @beta
   */
-  job?: NewJob;
+  job: NewJob;
+}
+/**
+ * Fire one schedule tick with any number of jobs; `[]` only moves the schedule on. `nextRunAt: null` ends the schedule.
+ * @beta
+ */
+export interface FireScheduleBatchRequest {
   /**
-  * The jobs to insert, all or nothing and each ignored on a duplicate id; empty only moves the schedule on. Send this or `job`.
+  * The schedule key.
   * @beta
   */
-  jobs?: NewJob[];
+  key: string;
+  /**
+  * The revision the caller read; a different one is a `conflict`.
+  * @beta
+  */
+  expectedRev: number;
+  /**
+  * `'tick'` fires the due tick and moves `nextRunAt` on; `'backlog'` fires a tick queued under the `queue` overlap policy.
+  * @beta
+  */
+  mode: 'tick' | 'backlog';
+  /**
+  * The jobs to insert, all or nothing and each ignored on a duplicate id; empty only moves the schedule on.
+  * @beta
+  */
+  jobs: NewJob[];
   /**
   * Skip the overlap check for this fire.
   * @beta
   */
   bypassOverlap?: boolean;
+  /**
+  * The next tick to store, in tick mode; null ends the schedule when the fire inserts jobs or advances it.
+  * @beta
+  */
+  nextRunAt?: StoreTime | null;
   /**
   * Why the schedule ends; sent when `nextRunAt` is null, and only then.
   * @beta
@@ -2092,7 +2118,7 @@ export interface FireScheduleRequest {
   endedReason?: 'endAt' | 'limit';
 }
 /**
- * What a fire did.
+ * What a fire did; `jobIds` lists every job a batch fire inserted or found (`jobId` is the first), and current stores always write it.
  * @beta
  */
 export type FireScheduleResult =

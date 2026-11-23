@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { StoreUnavailableError } from '../../src/errors/catalog.js';
 import { Queue } from '../../src/queue/queue.js';
-import type { FireScheduleRequest, Scope, Store } from '../../src/store/contract.js';
+import type { FireScheduleBatchRequest, FireScheduleRequest, Scope, Store } from '../../src/store/contract.js';
 import { MemoryStore } from '../../src/store/memory/memory-store.js';
 import { useFakeTime } from '../helpers/fake-time.js';
 import { silent } from '../helpers/harness.js';
@@ -29,7 +29,7 @@ describe('many pods', () => {
     const viewD = freezable(store);
     let first = true;
     const d = pod(spyStore(viewD, {
-      fireSchedule: async (s: Scope, r: FireScheduleRequest) => {
+      fireSchedule: async (s: Scope, r: FireScheduleRequest | FireScheduleBatchRequest) => {
         const res = await viewD.fireSchedule(s, r);
         if (!first) return res;
         first = false;

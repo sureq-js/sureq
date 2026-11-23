@@ -15,7 +15,7 @@ import {
   CapabilityError, defineCapabilities, STORE_CONTRACT_VERSION,
   type AddOutcome, type CancelRequest, type CancelResult, type CleanRequest, type CleanResult, type ObliterateRequest, type ObliterateResult, type ClaimRequest, type ClaimResult, type CompleteRequest, type CompleteResult,
   type DeleteScheduleRequest, type DeleteScheduleResult, type EnsureNamespaceMetaRequest, type EnsureNamespaceMetaResult, type FailRequest,
-  type FailResult, type FireScheduleRequest, type FireScheduleResult, type GetAttemptsRequest, type GetAttemptsResult, type JobCounts,
+  type FailResult, type FireScheduleBatchRequest, type FireScheduleRequest, type FireScheduleResult, type GetAttemptsRequest, type GetAttemptsResult, type JobCounts,
   type JobRecord, type JobState, type ListDueSchedulesResult, type ListRequest, type ListSchedulesRequest, type ListSchedulesResult,
   type HeartbeatWorkerRequest, type ListWorkersResult, type NamespaceScope, type NewJob, type PutScheduleRequest, type PutScheduleResult,
   type RedriveOutcome, type RedriveRequest, type RegisterWorkerRequest, type RegisterWorkerResult, type ReleaseRequest, type ReleaseResult,
@@ -549,7 +549,7 @@ class TemplateStore implements Omit<Store, PendingOp> {
   async ensureNamespaceMeta(ns: NamespaceScope, req: EnsureNamespaceMetaRequest): Promise<EnsureNamespaceMetaResult> { this.#ready('ensureNamespaceMeta'); return ensureNamespaceMeta(this.#backend, () => this.#ready('ensureNamespaceMeta'), ns, req); }
   async getNamespaceMeta(ns: NamespaceScope): Promise<StoreMeta | null> { this.#ready('getNamespaceMeta'); return getNamespaceMeta(this.#backend, () => this.#ready('getNamespaceMeta'), ns); }
   async listDueSchedules(scope: Scope, req: { limit: number }): Promise<ListDueSchedulesResult> { return this.#run('listDueSchedules', scope, listDueSchedules(scope, req)); }
-  async fireSchedule(scope: Scope, req: FireScheduleRequest): Promise<FireScheduleResult> {
+  async fireSchedule(scope: Scope, req: FireScheduleRequest | FireScheduleBatchRequest): Promise<FireScheduleResult> {
     return this.#run('fireSchedule', scope, fireSchedule(scope, req, this.capabilities.limits.maxIdBytes, (tx, job, now) => this.#addOne(tx, scope, job, now)));
   }
 

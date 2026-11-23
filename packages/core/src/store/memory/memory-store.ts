@@ -4,7 +4,7 @@ import { defineCapabilities } from '../capabilities.js';
 import {
   STORE_CONTRACT_VERSION, type AddOutcome, type Store, type CancelRequest, type CancelResult, type ClaimRequest, type ClaimResult,
   type CleanRequest, type CleanResult, type CompleteRequest, type DeadLetterReason, type CompleteResult, type DeleteScheduleRequest, type DeleteScheduleResult,
-  type EnsureNamespaceMetaRequest, type EnsureNamespaceMetaResult, type FailRequest, type FailResult, type FireScheduleRequest,
+  type EnsureNamespaceMetaRequest, type EnsureNamespaceMetaResult, type FailRequest, type FailResult, type FireScheduleBatchRequest, type FireScheduleRequest,
   type FireScheduleResult, type GetAttemptsRequest, type GetAttemptsResult, type HeartbeatWorkerRequest, type JobCounts, type JobRecord,
   type JobState, type ListDueSchedulesResult, type RetentionDirective, type ListRequest, type ListSchedulesRequest, type ListSchedulesResult,
   type ListWorkersResult, type NamespaceScope, type NewJob, type ObliterateRequest, type ObliterateResult, type PutScheduleRequest,
@@ -435,11 +435,11 @@ export class MemoryStore implements Store {
    * One tick in one critical section: the overlap read, the job insert and the schedule write.
    * @beta
    */
-  async fireSchedule(scope: Scope, req: FireScheduleRequest): Promise<FireScheduleResult> {
+  async fireSchedule(scope: Scope, req: FireScheduleRequest | FireScheduleBatchRequest): Promise<FireScheduleResult> {
     return this.#run('fireSchedule', () => {
       checkFire(req, this.capabilities.limits);
       const { now, data } = this.#begin('fireSchedule', scope);
-      for (const job of req.jobs ?? [req.job!]) checkSafe('fireSchedule', job.runAt ?? now + (job.delayMs ?? 0), 'job runAt');
+      for (const job of 'jobs' in req ? req.jobs : [req.job]) checkSafe('fireSchedule', job.runAt ?? now + (job.delayMs ?? 0), 'job runAt');
       const ctx = this.#scheduleJobs(scope, data, req.key, now);
       const res = fire(data.schedules, req, now, ctx);
       if (ctx.added()) this.#wake(data);

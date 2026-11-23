@@ -3,7 +3,7 @@ import { InvalidOptionError, StoreRequestError, StoreUnavailableError } from '..
 import type { ErrorEvent } from '../../src/events/types.js';
 import { Queue } from '../../src/queue/queue.js';
 import type { QueueOptions } from '../../src/queue/options.js';
-import type { FireScheduleRequest, FireScheduleResult, Scope, Store } from '../../src/store/contract.js';
+import type { FireScheduleBatchRequest, FireScheduleRequest, FireScheduleResult, Scope, Store } from '../../src/store/contract.js';
 import { MemoryStore } from '../../src/store/memory/memory-store.js';
 import { useFakeTime } from '../helpers/fake-time.js';
 import { silent } from '../helpers/harness.js';
@@ -219,12 +219,12 @@ describe('scheduler loop', () => {
     let aFired = () => {};
     const aGate = new Promise<void>((r) => (aFired = r));
     const answers: FireScheduleResult[] = [];
-    const sa = spyStore(store, { fireSchedule: async (s: Scope, r: FireScheduleRequest) => {
+    const sa = spyStore(store, { fireSchedule: async (s: Scope, r: FireScheduleRequest | FireScheduleBatchRequest) => {
       const res = await store.fireSchedule(s, r);
       aFired();
       return res;
     } });
-    const sb = spyStore(store, { fireSchedule: async (s: Scope, r: FireScheduleRequest) => {
+    const sb = spyStore(store, { fireSchedule: async (s: Scope, r: FireScheduleRequest | FireScheduleBatchRequest) => {
       await aGate;
       const res = await store.fireSchedule(s, r);
       answers.push(res);
@@ -265,7 +265,7 @@ describe('scheduler loop', () => {
     const { pod, fired, clock, store } = setup();
     let open = () => {};
     const gate = new Promise<void>((r) => (open = r));
-    const spy = spyStore(store, { fireSchedule: async (s: Scope, r: FireScheduleRequest) => {
+    const spy = spyStore(store, { fireSchedule: async (s: Scope, r: FireScheduleRequest | FireScheduleBatchRequest) => {
       await gate;
       return store.fireSchedule(s, r);
     } });
@@ -293,7 +293,7 @@ describe('scheduler loop', () => {
     let release = () => {};
     const hung = new Promise<void>((r) => (release = r));
     cleanups.push(() => release());
-    const spy = spyStore(store, { fireSchedule: async (s: Scope, r: FireScheduleRequest) => (await hung, store.fireSchedule(s, r)) });
+    const spy = spyStore(store, { fireSchedule: async (s: Scope, r: FireScheduleRequest | FireScheduleBatchRequest) => (await hung, store.fireSchedule(s, r)) });
     const q = pod({ store: spy.store });
     await q.upsertSchedule('k', every());
     clock.t += 1000;

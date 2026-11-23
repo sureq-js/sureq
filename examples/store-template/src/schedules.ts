@@ -2,7 +2,7 @@
 // its request first, then returns the body store.ts runs inside its one transaction with the one clock read.
 // The store never reads `template.data` or `template.opts`; core owns what a schedule means.
 import type {
-  AddOutcome, DeleteScheduleRequest, DeleteScheduleResult, FireScheduleRequest, FireScheduleResult, JobState, ListDueSchedulesResult,
+  AddOutcome, DeleteScheduleRequest, DeleteScheduleResult, FireScheduleBatchRequest, FireScheduleRequest, FireScheduleResult, JobState, ListDueSchedulesResult,
   ListSchedulesRequest, ListSchedulesResult, NewJob, PutScheduleRequest, PutScheduleResult, ScheduleRecord, Scope,
 } from '@sureq/core';
 import type { Tx } from './backend.js';
@@ -139,18 +139,22 @@ const UNFINISHED: readonly (JobState | undefined)[] = ['waiting', 'delayed', 'ac
  * WHY: a job with the fired id that already exists still counts: the tick is `fired` with that id.
  */
 export function fireSchedule(
-  scope: Scope, req: FireScheduleRequest, maxIdBytes: number, addOne: (tx: Tx, job: NewJob, now: number) => AddOutcome,
+  scope: Scope, req: FireScheduleRequest | FireScheduleBatchRequest, maxIdBytes: number, addOne: (tx: Tx, job: NewJob, now: number) => AddOutcome,
 ): Body<FireScheduleResult> {
   const op = 'fireSchedule';
   check(op, 'request', req, {
     key: KEY, expectedRev: int(1), mode: oneOf('tick', 'backlog'), nextRunAt: nullOr(int(1)), job: isObj, jobs: Array.isArray, bypassOverlap: bool,
     endedReason: oneOf('endAt', 'limit'),
   }, ['key', 'expectedRev', 'mode']);
+  const raw = req as { nextRunAt?: number | null; endedReason?: unknown; bypassOverlap?: unknown; job?: unknown; jobs?: unknown };
   const tick = req.mode === 'tick';
-  if (tick !== (req.nextRunAt !== undefined)) bad(op, 'nextRunAt is sent in tick mode only, and always there');
-  if ((req.nextRunAt === null) !== (req.endedReason !== undefined)) bad(op, 'endedReason is sent when nextRunAt is null, and only then');
-  if ((req.job === undefined) === (req.jobs === undefined)) bad(op, 'send exactly one of job and jobs');
-  const jobs = req.jobs ?? [req.job!];
+  if (tick !== (raw.nextRunAt !== undefined)) bad(op, 'nextRunAt is sent in tick mode only, and always there');
+  if ((raw.nextRunAt === null) !== (raw.endedReason !== undefined)) bad(op, 'endedReason is sent when nextRunAt is null, and only then');
+  if ((raw.job === undefined) === (raw.jobs === undefined)) bad(op, 'send exactly one of job and jobs');
+  const batch = 'jobs' in req;
+  // WHY: the single-job form is the original request; only the batch form ends a schedule or bypasses the overlap policy.
+  if (!batch && (raw.nextRunAt === null || raw.bypassOverlap !== undefined || raw.endedReason !== undefined)) bad(op, 'nextRunAt null, bypassOverlap and endedReason are sent with jobs');
+  const jobs = batch ? req.jobs : [req.job];
   for (const job of jobs) {
     checkJob(op, job, maxIdBytes);
     // WHY: a fired job never holds a singleton key, so a tick can never be refused for one.
@@ -165,24 +169,26 @@ export function fireSchedule(
     if (tick && now < rec.nextRunAt) return { outcome: 'early' };
     const scheduledFor = tick ? rec.nextRunAt : rec.queuedTicks[0];
     if (scheduledFor === undefined) return bad(op, 'backlog mode needs a queued tick');
-    if (req.job && req.job.id !== `sched:${req.key}:${scheduledFor}`) bad(op, `job.id must be sched:${req.key}:${scheduledFor}`);
+    if (!batch && req.job.id !== `sched:${req.key}:${scheduledFor}`) bad(op, `job.id must be sched:${req.key}:${scheduledFor}`);
     const unfinished = rec.lastJobId !== null && UNFINISHED.includes(tx.get(scope, rec.lastJobId)?.state);
     const write = (patch: Partial<ScheduleRecord>): ScheduleRecord => {
       const next = { ...rec, ...patch, rev: rec.rev + 1, updatedAt: now };
       tx.putSchedule(scope, next);
       return next;
     };
-    // WHY: a null `nextRunAt` ends the schedule: `endedReason` is set, `nextRunAt` stays, and it is never due again.
-    const moved = (): Partial<ScheduleRecord> => (req.nextRunAt === null ? { endedReason: req.endedReason! } : { nextRunAt: req.nextRunAt! });
+    // WHY: a null `nextRunAt` ends the schedule when the fire inserts jobs or advances it: `endedReason` is set, `nextRunAt` stays, and it is never due again; a skipped or queued fire leaves it running, so no queued tick is stranded.
+    const ends = req.nextRunAt === null;
+    const moved = (): Partial<ScheduleRecord> => (ends ? {} : { nextRunAt: req.nextRunAt! });
+    const ended = (): Partial<ScheduleRecord> => (ends ? { endedReason: (req as FireScheduleBatchRequest).endedReason! } : {});
     // WHY: `bypassOverlap`, or no job at all, skips the overlap policy for this fire.
-    const checked = jobs.length > 0 && req.bypassOverlap !== true;
+    const checked = jobs.length > 0 && !(batch && req.bypassOverlap === true);
     if (!tick && checked && unfinished) return { outcome: 'busy' };
     if (tick && checked && rec.overlap === 'skip' && unfinished) return { outcome: 'skipped', reason: 'overlap', schedule: write(moved()) };
     if (tick && checked && rec.overlap === 'queue' && (unfinished || rec.queuedTicks.length > 0)) {
       if (rec.queuedTicks.length >= rec.maxQueued) return { outcome: 'skipped', reason: 'backlog-full', schedule: write(moved()) };
       return { outcome: 'queued', schedule: write({ ...moved(), queuedTicks: [...rec.queuedTicks, scheduledFor] }) };
     }
-    const advance = tick ? moved() : { queuedTicks: rec.queuedTicks.slice(1) };
+    const advance = tick ? { ...moved(), ...ended() } : { queuedTicks: rec.queuedTicks.slice(1) };
     if (jobs.length === 0) return { outcome: 'advanced', schedule: write(advance) };
     // WHY: `ignore` on a duplicate id whatever the request says, so a repeat never replaces a job; all jobs go in or none.
     const ids = jobs.map((job) => {

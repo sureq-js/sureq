@@ -2,7 +2,7 @@ import { describe, expectTypeOf, it } from 'vitest';
 import { Queue, STORE_CONTRACT_VERSION, SUPPORTED_CONTRACT_VERSIONS } from '../../src/index.js';
 import type {
   AddOutcome, CancelResult, ClaimBlocked, ClaimRequest, ClaimResult, CompleteRequest, CompleteResult, DeadLetterInfo,
-  DeleteScheduleResult, FailRequest, FailResult, FireScheduleResult, GetAttemptsResult, JobCounts, JobRecord,
+  DeleteScheduleResult, FailRequest, FailResult, FireScheduleBatchRequest, FireScheduleRequest, FireScheduleResult, GetAttemptsResult, JobCounts, JobRecord,
   JobState, ListRequest, ListWorkersResult, NamespaceScope, NewJob, Payload, PutScheduleResult, RedriveOutcome,
   ReleaseRequest, ReleaseResult, RemoveResult, RenewRequest, RenewResult, ScheduleRecord, Scope, StatsResult, Store,
   StoreCapabilities, StoreMeta, StoreTime, SweepRequest, SweepResult, UpdateRequest, UpdateResult,
@@ -111,6 +111,25 @@ describe('contract', () => {
     expectTypeOf<RenewRequest['batchId']>().toEqualTypeOf<string | undefined>();
   });
 
+  it('contract: fire requests and results keep the single-job form and add the batch form', () => {
+    const job: NewJob = { id: 'a', data: 'x', formatVersion: 1, maxAttempts: 1 };
+    const single: FireScheduleRequest = { key: 'k', expectedRev: 1, mode: 'tick', nextRunAt: 5, job };
+    const id: string = single.job.id;
+    const at: number | undefined = single.nextRunAt;
+    const batch: FireScheduleBatchRequest = { key: 'k', expectedRev: 1, mode: 'tick', jobs: [job], nextRunAt: null, endedReason: 'limit', bypassOverlap: true };
+    const advanced: FireScheduleResult = { outcome: 'advanced', schedule: {} as ScheduleRecord };
+    const fired: FireScheduleResult = { outcome: 'fired', jobId: 'a', schedule: {} as ScheduleRecord };
+    // @ts-expect-error the single-job form takes no bypassOverlap
+    const noBypass: FireScheduleRequest = { ...single, bypassOverlap: true };
+    // @ts-expect-error the single-job form cannot end a schedule
+    const noEnd: FireScheduleRequest = { ...single, nextRunAt: null };
+    // @ts-expect-error the batch form needs jobs
+    const noJobs: FireScheduleBatchRequest = { key: 'k', expectedRev: 1, mode: 'tick', job };
+    expectTypeOf<Parameters<Store['fireSchedule']>[1]>().toEqualTypeOf<FireScheduleRequest | FireScheduleBatchRequest>();
+    expectTypeOf<Extract<FireScheduleResult, { outcome: 'advanced' }>['schedule']>().toEqualTypeOf<ScheduleRecord>();
+    void [id, at, batch, advanced, fired, noBypass, noEnd, noJobs];
+  });
+
   it('contract: later-release members are not declared', () => {
     const base = { workerId: 'w', limit: 1, leaseMs: 1, claimId: 'c' };
     const c: ReleaseRequest = { id: 'a', token: 1, refundAttempt: false, handlerStarted: false, reason: 'gate' };
@@ -127,11 +146,9 @@ describe('contract', () => {
     const j: FailRequest = { id: 'a', token: 1, error: 'x', deadlineError: 'x' };
     // @ts-expect-error metrics is not declared
     const k: CompleteRequest = { id: 'a', token: 1, result: null, metrics: {} };
-    // @ts-expect-error advanced is not an outcome
-    const n: FireScheduleResult = { outcome: 'advanced' };
     // @ts-expect-error constraints is not declared
     const o: ClaimRequest = { ...base, constraints: {} };
-    void [c, d, e, g, h, i, j, k, n, o];
+    void [c, d, e, g, h, i, j, k, o];
   });
 
   it('contract: handlerStarted is required on ReleaseRequest', () => {

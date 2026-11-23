@@ -1,7 +1,7 @@
 import { StoreRequestError } from '../../errors/catalog.js';
 import type { StoreCapabilities } from '../capabilities.js';
 import type {
-  CancelRequest, ClaimRequest, CleanRequest, CompleteRequest, DeleteScheduleRequest, EnsureNamespaceMetaRequest, FailRequest, FireScheduleRequest, GetAttemptsRequest,
+  CancelRequest, ClaimRequest, CleanRequest, CompleteRequest, DeleteScheduleRequest, EnsureNamespaceMetaRequest, FailRequest, FireScheduleBatchRequest, FireScheduleRequest, GetAttemptsRequest,
   HeartbeatWorkerRequest, ListRequest, ListSchedulesRequest, NamespaceScope, NewJob, ObliterateRequest, Payload, PutScheduleRequest, RedriveRequest,
   RegisterWorkerRequest, ReleaseRequest, RenewRequest, Scope, SetProgressRequest, SweepRequest, UpdateRequest,
 } from '../contract.js';
@@ -499,7 +499,7 @@ export function checkListDue(req: unknown): asserts req is { limit: number } {
   int('listDueSchedules', 'limit', req['limit'], 1, MAX_LIST_LIMIT);
 }
 
-export function checkFire(req: unknown, limits: StoreCapabilities['limits']): asserts req is FireScheduleRequest {
+export function checkFire(req: unknown, limits: StoreCapabilities['limits']): asserts req is FireScheduleRequest | FireScheduleBatchRequest {
   const op = 'fireSchedule';
   fields(op, 'request', req, ['key', 'expectedRev', 'mode', 'nextRunAt', 'job', 'jobs', 'bypassOverlap', 'endedReason']);
   checkId(op, req['key'], MAX_SCHEDULE_KEY_BYTES, 'key');
@@ -508,6 +508,10 @@ export function checkFire(req: unknown, limits: StoreCapabilities['limits']): as
   if (req['mode'] === 'tick') {
     if (req['nextRunAt'] !== null) int(op, 'nextRunAt', req['nextRunAt'], 1);
   } else if (req['nextRunAt'] !== undefined) bad(op, 'nextRunAt is only sent in tick mode');
+  if (req['job'] !== undefined) {
+    if (req['nextRunAt'] === null) bad(op, 'nextRunAt null is only sent with jobs');
+    for (const name of ['jobs', 'bypassOverlap', 'endedReason']) if (req[name] !== undefined) bad(op, `${name} is only sent with jobs, not job`);
+  }
   optional(req['bypassOverlap'], () => oneOf(op, 'bypassOverlap', req['bypassOverlap'], [true, false]));
   if (req['nextRunAt'] === null) oneOf(op, 'endedReason', req['endedReason'], ['endAt', 'limit']);
   else if (req['endedReason'] !== undefined) bad(op, 'endedReason is only sent when nextRunAt is null');

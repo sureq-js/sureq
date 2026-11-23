@@ -461,15 +461,23 @@ export type FilterVerdict = true | false | string | {
 };
 
 // @beta
-export interface FireScheduleRequest {
+export interface FireScheduleBatchRequest {
     bypassOverlap?: boolean;
     endedReason?: 'endAt' | 'limit';
     expectedRev: number;
-    job?: NewJob;
-    jobs?: NewJob[];
+    jobs: NewJob[];
     key: string;
     mode: 'tick' | 'backlog';
     nextRunAt?: StoreTime | null;
+}
+
+// @beta
+export interface FireScheduleRequest {
+    expectedRev: number;
+    job: NewJob;
+    key: string;
+    mode: 'tick' | 'backlog';
+    nextRunAt?: StoreTime;
 }
 
 // @beta
@@ -1839,7 +1847,7 @@ export interface Store {
     deleteSchedule(scope: Scope, req: DeleteScheduleRequest): Promise<DeleteScheduleResult>;
     ensureNamespaceMeta(ns: NamespaceScope, req: EnsureNamespaceMetaRequest): Promise<EnsureNamespaceMetaResult>;
     fail(scope: Scope, req: FailRequest): Promise<FailResult>;
-    fireSchedule(scope: Scope, req: FireScheduleRequest): Promise<FireScheduleResult>;
+    fireSchedule(scope: Scope, req: FireScheduleRequest | FireScheduleBatchRequest): Promise<FireScheduleResult>;
     get(scope: Scope, id: string): Promise<JobRecord | null>;
     getAttempts(scope: Scope, req: GetAttemptsRequest): Promise<GetAttemptsResult>;
     getNamespaceMeta(ns: NamespaceScope): Promise<StoreMeta | null>;

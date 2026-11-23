@@ -75,7 +75,7 @@ export type {
   RedriveOutcome, SetProgressRequest, SetProgressResult, RegisterWorkerRequest, RegisterWorkerResult, WorkerRecord,
   HeartbeatWorkerRequest, ListWorkersResult, EnsureNamespaceMetaRequest, EnsureNamespaceMetaResult, StoreMeta, ScheduleRecord,
   NewSchedule, PutScheduleRequest, PutScheduleResult, ListSchedulesRequest, ListSchedulesResult, DeleteScheduleRequest,
-  DeleteScheduleResult, ListDueSchedulesResult, FireScheduleRequest, FireScheduleResult,
+  DeleteScheduleResult, ListDueSchedulesResult, FireScheduleRequest, FireScheduleBatchRequest, FireScheduleResult,
 } from './store/contract.js';
 export { defineCapabilities } from './store/capabilities.js';
 export type { StoreCapabilities, CapabilitiesInput } from './store/capabilities.js';
