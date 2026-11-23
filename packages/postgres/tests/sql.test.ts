@@ -33,6 +33,26 @@ describe('mapPgError', () => {
     expect(sock).toBeInstanceOf(StoreUnavailableError);
     expect((sock as StoreUnavailableError).outcomeUnknown).toBe(false);
   });
+  it('maps node-pg codeless connection-loss errors to StoreUnavailableError', () => {
+    const messages = [
+      'Connection terminated',
+      'Connection terminated unexpectedly',
+      'Connection terminated due to connection timeout',
+      'timeout expired',
+      'timeout exceeded when trying to connect',
+      'Client has encountered a connection error and is not queryable',
+      'Client was closed and is not queryable',
+    ];
+    for (const message of messages) {
+      for (const sent of [true, false]) {
+        const e = mapPgError(new globalThis.Error(message), 'claim', sent);
+        expect(e).toBeInstanceOf(StoreUnavailableError);
+        expect((e as StoreUnavailableError).outcomeUnknown).toBe(sent);
+        expect(e.message).not.toContain(message);
+      }
+    }
+    expect(mapPgError(new globalThis.Error('something else'), 'claim', true)).not.toBeInstanceOf(StoreUnavailableError);
+  });
   it('marks serialization failures and deadlocks retryable', () => {
     for (const code of ['40001', '40P01']) {
       const e = mapPgError(pgError(code), 'complete', true) as StoreError;

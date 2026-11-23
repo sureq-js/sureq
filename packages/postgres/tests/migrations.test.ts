@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
-import { MigrationChecksumError, MigrationLockTimeoutError, StoreError, StoreFormatError } from '@sureq/core';
+import { MigrationChecksumError, MigrationLockTimeoutError, StoreError, StoreFormatError, StoreUnavailableError } from '@sureq/core';
 import { migrate, status, verify } from '../src/migrations/runner.js';
 import { parseMigration, type Migration } from '../src/migrations/files.js';
 import { dropSchema, freshSchema, pgUrl } from './helpers/pg.js';
@@ -254,5 +254,39 @@ describe('migrations', () => {
         await cleanup.end();
       }
     }
+  });
+
+  it('migrations: dryRun output for a first no-transaction file bootstraps in its own transaction', async () => {
+    const schema = schemaName();
+    const migrations = fixtureSet('notx');
+    const sql = (await migrate({ pool, schema, migrations, dryRun: true })).sql ?? [];
+    expect(sql[0]).toMatch(/^SET search_path TO [^\n]+;\nBEGIN;\nCREATE SCHEMA IF NOT EXISTS/);
+    expect(sql[0]).toMatch(/COMMIT;$/);
+    expect(sql[1]).toContain('runs outside a transaction');
+    expect(sql[1]).not.toContain('BEGIN;');
+    expect(await rows(`SELECT 1 FROM pg_namespace WHERE nspname = $1`, [schema])).toEqual([]);
+  });
+
+  it('migrations: an unreachable database gives StoreUnavailableError from migrate, status and verify', async () => {
+    const connectionString = 'postgresql://postgres:postgres@127.0.0.1:1/postgres';
+    const migrations = fixtureSet('basic');
+    const runs = [
+      migrate({ connectionString, migrations }),
+      migrate({ connectionString, migrations, dryRun: true }),
+      status({ connectionString, migrations }),
+      verify({ connectionString }),
+    ];
+    for (const run of runs) {
+      const error = await run.then(() => undefined, (e: unknown) => e);
+      expect(error).toBeInstanceOf(StoreUnavailableError);
+      expect((error as StoreUnavailableError).outcomeUnknown).toBe(false);
+    }
+  });
+
+  it('migrations: an unknown or misspelt sureq directive is rejected', () => {
+    for (const header of ['-- sureq: breaking', '-- sureq:breakng', '--sureq:Breaking', '-- sureq:no-transactions']) {
+      expect(() => parseMigration('0001_a.sql', `${header}\nSELECT 1;\n`)).toThrow(/directive/);
+    }
+    expect(parseMigration('0001_a.sql', '--  sureq:breaking  \nSELECT 1;\n').additive).toBe(false);
   });
 });

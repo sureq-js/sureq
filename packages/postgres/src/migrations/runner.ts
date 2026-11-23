@@ -128,9 +128,15 @@ function resolveLockTimeout(opts: MigrateOptions): number {
   return ms;
 }
 
-function planDryRun(schema: string, pending: readonly Migration[], needBootstrap: boolean): string[] {
+function planDryRun(schema: string, pending: readonly Migration[], bootstrapNeeded: boolean): string[] {
+  let needBootstrap = bootstrapNeeded;
   const out: string[] = [];
   const steps: string[] = [];
+  // Same as a real run: the bootstrap shares the first transaction, or has its own when the first file runs outside one.
+  if (needBootstrap && pending[0]?.transactional === false) {
+    steps.push(`BEGIN;\n${bootstrapSql(schema)}\nCOMMIT;`);
+    needBootstrap = false;
+  }
   pending.forEach((m, i) => {
     const boot = i === 0 && needBootstrap ? `${bootstrapSql(schema)}\n` : '';
     const body = `${boot}${m.sql.endsWith('\n') ? m.sql : `${m.sql}\n`}${insertSql(schema, m)}`;
@@ -150,8 +156,8 @@ export async function migrate(opts: MigrateOptions & InternalMigrationOptions): 
   const lockTimeoutMs = resolveLockTimeout(opts);
 
   if (opts.dryRun) {
-    return withLease(opts, async (client) => {
-      try {
+    try {
+      return await withLease(opts, async (client) => {
         const exists = await tableExists(client, schema);
         const applied = await readApplied(client, schema);
         assertChecksums(applied, migrations);
@@ -163,13 +169,18 @@ export async function migrate(opts: MigrateOptions & InternalMigrationOptions): 
           current: applied.at(-1)?.version ?? 0,
           sql: planDryRun(schema, pending, !exists),
         };
-      } catch (error) {
-        throw mapPgError(error, 'migrate', false);
-      }
-    });
+      });
+    } catch (error) {
+      throw mapPgError(error, 'migrate', false);
+    }
   }
 
-  const held = await lease(opts);
+  let held: Awaited<ReturnType<typeof lease>>;
+  try {
+    held = await lease(opts);
+  } catch (error) {
+    throw mapPgError(error, 'migrate', false);
+  }
   let locked = false;
   let broken = false;
   try {
@@ -252,8 +263,8 @@ export async function status(opts: StatusOptions & InternalMigrationOptions): Pr
   const schema = opts.schema ?? DEFAULT_SCHEMA;
   quoteIdent(schema);
   const migrations = opts.migrations ?? SHIPPED;
-  return withLease(opts, async (client) => {
-    try {
+  try {
+    return await withLease(opts, async (client) => {
       const applied = await readApplied(client, schema);
       const have = new Set(applied.map((r) => r.version));
       return {
@@ -262,10 +273,10 @@ export async function status(opts: StatusOptions & InternalMigrationOptions): Pr
         pending: migrations.filter((m) => !have.has(m.version)).map((m) => m.version),
         checksumOk: checksumsMatch(applied, migrations),
       };
-    } catch (error) {
-      throw mapPgError(error, 'status', false);
-    }
-  });
+    });
+  } catch (error) {
+    throw mapPgError(error, 'status', false);
+  }
 }
 
 /** The startup check: one SELECT, no locks, no DDL. */

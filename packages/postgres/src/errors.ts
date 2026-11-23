@@ -2,6 +2,22 @@ import { StoreError, StoreUnavailableError, isSureQError } from '@sureq/core';
 
 const SOCKET_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'ENOTFOUND', 'EAI_AGAIN', 'ECONNABORTED']);
 
+// node-pg raises these without a `code`: lost connections and connection timeouts. Matched by exact message only to
+// choose the error class; the text is never copied into the SureQ error.
+const CONNECTION_LOSS_MESSAGES = new Set([
+  'Connection terminated',
+  'Connection terminated unexpectedly',
+  'Connection terminated due to connection timeout',
+  'timeout expired',
+  'timeout exceeded when trying to connect',
+  'Client has encountered a connection error and is not queryable',
+  'Client was closed and is not queryable',
+]);
+
+function isConnectionLoss(err: unknown): boolean {
+  return err instanceof globalThis.Error && CONNECTION_LOSS_MESSAGES.has(err.message);
+}
+
 function field(err: unknown, key: string): string | undefined {
   if (typeof err !== 'object' || err === null) return undefined;
   const value = (err as Record<string, unknown>)[key];
@@ -17,7 +33,7 @@ export function mapPgError(err: unknown, operation: string, sent: boolean, detai
   if (isSureQError(err)) return err as Error;
   const code = field(err, 'code');
   const extra = details ? { details } : {};
-  if (code !== undefined && (code === '57P01' || code.startsWith('08') || SOCKET_CODES.has(code))) {
+  if ((code !== undefined && (code === '57P01' || code.startsWith('08') || SOCKET_CODES.has(code))) || isConnectionLoss(err)) {
     return new StoreUnavailableError(`The store is unavailable during ${operation} (${code})`, {
       operation,
       retryable: true,

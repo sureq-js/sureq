@@ -13,7 +13,8 @@ export interface Migration {
 }
 
 const FILE_NAME = /^(\d{4})_([a-z0-9_]+)\.sql$/;
-const DIRECTIVE = /^--\s*sureq:(\S+)\s*$/;
+const DIRECTIVE_PREFIX = /^--\s*sureq:/;
+const DIRECTIVE = /^--\s*sureq:(no-transaction|breaking|additive)\s*$/;
 
 function bad(path: string, message: string): never {
   throw new InvalidOptionError('@sureq/postgres migrations', [{ path, code: 'invalid_value', message }]);
@@ -30,12 +31,12 @@ export function parseMigration(fileName: string, text: string): Migration {
   for (const line of text.split(/\r?\n/)) {
     if (line.trim() === '') continue;
     if (!line.startsWith('--')) break;
+    if (!DIRECTIVE_PREFIX.test(line)) continue;
     const directive = DIRECTIVE.exec(line)?.[1];
-    if (directive === undefined) continue;
     if (directive === 'no-transaction') transactional = false;
     else if (directive === 'breaking') breaking = true;
     else if (directive === 'additive') additive = true;
-    else bad(fileName, `Unknown directive sureq:${directive}`);
+    else bad(fileName, `Unknown or malformed directive "${line.trim()}"; use exactly sureq:no-transaction, sureq:breaking or sureq:additive`);
   }
   if (breaking && additive) bad(fileName, 'A migration cannot be both sureq:breaking and sureq:additive');
   return {
