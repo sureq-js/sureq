@@ -1351,15 +1351,15 @@ export interface StoredAttempt {
   */
   endedBy: 'worker' | 'sweeper' | 'cancel' | 'shutdown' | null;
   /**
-  * The reason of the release that closed it, or null.
+  * The reason of the release that closed it; null or absent when none.
   * @beta
   */
-  reason: ReleaseReason | null;
+  reason?: ReleaseReason | null;
   /**
-  * How long it spent paused, or null when the closer did not say.
+  * How long it spent paused; null or absent when the closer did not say.
   * @beta
   */
-  pausedMs: number | null;
+  pausedMs?: number | null;
   /**
   * Claim time, then the time of every successful renew.
   * @beta

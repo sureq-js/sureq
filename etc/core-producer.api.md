@@ -1532,12 +1532,14 @@ export interface RegisterWorkerResult {
 }
 
 // @beta
+export type ReleaseReason = 'shutdown' | 'pause' | 'gate' | 'rate-limit' | 'snooze' | 'data-version';
+
+// @beta
 export interface ReleaseRequest {
     delayMs?: number;
     handlerStarted: boolean;
     history?: HistoryOption;
     id: string;
-    // Warning: (ae-forgotten-export) The symbol "ReleaseReason" needs to be exported by the entry point producer.d.ts
     reason?: ReleaseReason;
     refundAttempt: boolean;
     token: number;
@@ -1921,8 +1923,8 @@ export interface StoredAttempt {
     jobId: string;
     lastRenewAt: StoreTime;
     outcome: AttemptOutcome;
-    pausedMs: number | null;
-    reason: ReleaseReason | null;
+    pausedMs?: number | null;
+    reason?: ReleaseReason | null;
     startedAt: StoreTime;
     token: number;
     waitMs: number;

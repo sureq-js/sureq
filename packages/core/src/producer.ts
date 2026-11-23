@@ -78,5 +78,5 @@ export type {
   SetProgressRequest, SetProgressResult, RegisterWorkerRequest, RegisterWorkerResult, HeartbeatWorkerRequest, ListWorkersResult,
   EnsureNamespaceMetaRequest, EnsureNamespaceMetaResult, PutScheduleRequest, PutScheduleResult, ListSchedulesRequest,
   ListSchedulesResult, DeleteScheduleRequest, DeleteScheduleResult, ListDueSchedulesResult, FireScheduleRequest, FireScheduleResult,
-  ClaimBlocked, ClaimHistoryOption, FencedRejection, HistoryOption, NewSchedule, RetentionDirective, StoredAttempt, SweptJob, WorkerRecord,
+  ClaimBlocked, ClaimHistoryOption, FencedRejection, HistoryOption, ReleaseReason, NewSchedule, RetentionDirective, StoredAttempt, SweptJob, WorkerRecord,
 } from './store/contract.js';

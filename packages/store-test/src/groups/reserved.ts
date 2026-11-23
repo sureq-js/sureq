@@ -176,9 +176,23 @@ export const reservedGroup: ConformanceGroup = {
       assert.ok((await env.store.complete(s, { id: job.id, token, result: null, history: { pausedMs: 250 } })).ok);
       const [row] = (await env.store.getAttempts(s, { id: job.id })).attempts;
       assert.equal(row!.pausedMs, 250);
-      const again = await claimed(env, s);
-      assert.ok((await env.store.fail(s, { id: again.job.id, token: again.token, error: 'e', history: { pausedMs: 7 } })).ok);
-      assert.equal((await env.store.getAttempts(s, { id: again.job.id })).attempts[0]!.pausedMs, 7);
+      const pausedOf = async (id: string): Promise<number | null | undefined> => (await env.store.getAttempts(s, { id })).attempts.at(-1)!.pausedMs;
+      const failing = await claimed(env, s);
+      assert.ok((await env.store.fail(s, { id: failing.job.id, token: failing.token, error: 'e', history: { pausedMs: 7 } })).ok);
+      assert.equal(await pausedOf(failing.job.id), 7);
+      const releasing = await claimed(env, s);
+      assert.ok((await env.store.release(s, { id: releasing.job.id, token: releasing.token, refundAttempt: true, handlerStarted: false, history: { pausedMs: 11 } })).ok);
+      assert.equal(await pausedOf(releasing.job.id), 11);
+      await env.store.cancel(s, { id: releasing.job.id });
+      const cancelling = await claimed(env, s);
+      assert.ok((await env.store.cancel(s, { id: cancelling.job.id, history: { pausedMs: 13 } })).ok);
+      assert.equal(await pausedOf(cancelling.job.id), 13);
+      const sweeping = await claimed(env, s);
+      await env.elapse(env.leaseMs + 1);
+      await env.store.sweep(s, sweepReq({ history: { pausedMs: 17 } }));
+      assert.equal(await pausedOf(sweeping.job.id), 17);
+      await rejectsRequest(env.store.cancel(s, { id: sweeping.job.id, history: { pausedMs: -1 } }));
+      await rejectsRequest(env.store.sweep(s, sweepReq({ history: { pausedMs: -1 } })));
     });
   },
 };

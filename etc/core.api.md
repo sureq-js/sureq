@@ -2142,8 +2142,8 @@ export interface StoredAttempt {
     jobId: string;
     lastRenewAt: StoreTime;
     outcome: AttemptOutcome;
-    pausedMs: number | null;
-    reason: ReleaseReason | null;
+    pausedMs?: number | null;
+    reason?: ReleaseReason | null;
     startedAt: StoreTime;
     token: number;
     waitMs: number;
