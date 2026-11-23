@@ -1899,6 +1899,46 @@ export interface ScheduleRecord {
   * @beta
   */
   updatedAt: StoreTime;
+  /**
+  * What to do with ticks missed while nothing fired. Kept as given; a missing value reads as null.
+  * @beta
+  */
+  missed?: 'skip' | 'runOnce' | 'catchUp' | null;
+  /**
+  * How late a tick may fire, in ms. Kept as given; a missing value reads as null.
+  * @beta
+  */
+  tolerance?: number | null;
+  /**
+  * Limits on catching up missed ticks. Kept as given; a missing value reads as null.
+  * @beta
+  */
+  catchUp?: { max?: number; window?: number } | null;
+  /**
+  * No tick fires before this, in store time. Kept as given; a missing value reads as null.
+  * @beta
+  */
+  startAt?: StoreTime | null;
+  /**
+  * No tick fires after this, in store time. Kept as given; a missing value reads as null.
+  * @beta
+  */
+  endAt?: StoreTime | null;
+  /**
+  * The most jobs it may insert. Kept as given; a missing value reads as null.
+  * @beta
+  */
+  limit?: number | null;
+  /**
+  * Why it ended, set by a fire that stores no next tick; an ended schedule is never due. A missing value reads as null.
+  * @beta
+  */
+  endedReason?: 'endAt' | 'limit' | null;
+  /**
+  * Free-form JSON the store keeps and returns unchanged. A missing value reads as null.
+  * @beta
+  */
+  ext?: Record<string, JsonValue> | null;
 }
 /**
  * A schedule to write; the store fills scope, revision and timestamps.
@@ -1920,6 +1960,11 @@ export interface PutScheduleRequest {
   * @beta
   */
   expectedRev: number | null;
+  /**
+  * A job to insert with the record, in the same step; only with `expectedRev: null`.
+  * @beta
+  */
+  firstJob?: NewJob;
 }
 /**
  * The written schedule, or why it was not written.
@@ -2024,19 +2069,35 @@ export interface FireScheduleRequest {
   * The next tick to store, in tick mode.
   * @beta
   */
-  nextRunAt?: StoreTime;
+  nextRunAt?: StoreTime | null;
   /**
-  * The job to insert.
+  * The job to insert; send this or `jobs`, not both.
   * @beta
   */
-  job: NewJob;
+  job?: NewJob;
+  /**
+  * The jobs to insert, all or nothing and each ignored on a duplicate id; empty only moves the schedule on. Send this or `job`.
+  * @beta
+  */
+  jobs?: NewJob[];
+  /**
+  * Skip the overlap check for this fire.
+  * @beta
+  */
+  bypassOverlap?: boolean;
+  /**
+  * Why the schedule ends; sent when `nextRunAt` is null, and only then.
+  * @beta
+  */
+  endedReason?: 'endAt' | 'limit';
 }
 /**
  * What a fire did.
  * @beta
  */
 export type FireScheduleResult =
-  | { outcome: 'fired'; jobId: string; schedule: ScheduleRecord }
+  | { outcome: 'fired'; jobId: string; jobIds?: string[]; schedule: ScheduleRecord }
+  | { outcome: 'advanced'; schedule: ScheduleRecord }
   | { outcome: 'skipped'; reason: 'overlap' | 'backlog-full'; schedule: ScheduleRecord }
   | { outcome: 'queued'; schedule: ScheduleRecord }
   | { outcome: 'busy' }

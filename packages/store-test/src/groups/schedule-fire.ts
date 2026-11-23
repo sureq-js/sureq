@@ -99,7 +99,7 @@ export function registerScheduleFire(t: GroupApi): void {
     const now = await env.store.now();
     const rec = await put(env, s, { nextRunAt: now - 1000 });
     const req = tick(rec, now + 60_000);
-    await rejectsRequest(env.store.fireSchedule(s, { ...req, job: { ...req.job, maxAttempts: 0 } }), 'maxAttempts 0');
+    await rejectsRequest(env.store.fireSchedule(s, { ...req, job: { ...req.job!, maxAttempts: 0 } }), 'maxAttempts 0');
     await rejectsRequest(env.store.fireSchedule(s, { ...req, job: fireJob('k', now) }), 'a job id for another tick');
     await rejectsRequest(env.store.fireSchedule(s, { ...req, job: fireJob('other', rec.nextRunAt) }), 'a job id for another key');
     await rejectsRequest(env.store.fireSchedule(s, { ...req, mode: 'backlog' }), 'nextRunAt in backlog mode');

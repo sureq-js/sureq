@@ -43,6 +43,7 @@ const MAX_LIST_LIMIT = 1000;
 const SCHEDULE_KEYS = [
   'formatVersion', 'key', 'kind', 'cron', 'tz', 'everyMs', 'anchorAt', 'template', 'overlap', 'maxQueued', 'paused', 'nextRunAt',
   'lastFiredFor', 'lastJobId', 'queuedTicks', 'runCount', 'definitionHash', 'definitionVersion',
+  'missed', 'tolerance', 'catchUp', 'startAt', 'endAt', 'limit', 'endedReason', 'ext',
 ];
 const MAX_SCHEDULE_KEY_BYTES = 200;
 const HISTORY_KEY = /#-?\d+$/;
@@ -124,7 +125,10 @@ function checkReserved(op: StoreOp, job: Fields): void {
   optional(job['missedTicks'], () => {
     if (job['missedTicks'] !== null) int(op, 'missedTicks', job['missedTicks'], 0);
   });
-  const ext = job['ext'];
+  checkExt(op, job['ext']);
+}
+
+function checkExt(op: StoreOp, ext: unknown): void {
   if (ext === undefined || ext === null) return;
   if (typeof ext !== 'object' || Array.isArray(ext) || !isJson(ext)) bad(op, 'ext must be a JSON object or null');
   if (encoder.encode(JSON.stringify(ext)).length > EXT_MAX_BYTES) bad(op, `ext must be at most ${EXT_MAX_BYTES} UTF-8 bytes of JSON`);
@@ -423,10 +427,14 @@ function nullable(v: unknown, check: () => void): void {
   if (v !== null) check();
 }
 
-export function checkPutSchedule(req: unknown): asserts req is PutScheduleRequest {
+export function checkPutSchedule(req: unknown, limits: StoreCapabilities['limits']): asserts req is PutScheduleRequest {
   const op = 'putSchedule';
-  fields(op, 'request', req, ['schedule', 'expectedRev']);
+  fields(op, 'request', req, ['schedule', 'expectedRev', 'firstJob']);
   nullable(req['expectedRev'], () => int(op, 'expectedRev', req['expectedRev'], 1));
+  if (req['firstJob'] !== undefined) {
+    if (req['expectedRev'] !== null) bad(op, 'firstJob is only sent with expectedRev null');
+    checkNewJob(req['firstJob'], limits.maxIdBytes, op);
+  }
   const s = req['schedule'];
   fields(op, 'schedule', s, SCHEDULE_KEYS);
   checkId(op, s['key'], MAX_SCHEDULE_KEY_BYTES, 'key');
@@ -452,6 +460,25 @@ export function checkPutSchedule(req: unknown): asserts req is PutScheduleReques
   int(op, 'runCount', s['runCount'], 0);
   checkId(op, s['definitionHash'], undefined, 'definitionHash');
   int(op, 'definitionVersion', s['definitionVersion'], 0);
+  checkScheduleReserved(op, s);
+}
+
+/** The reserved schedule fields: shapes only, the store never reads them. */
+function checkScheduleReserved(op: StoreOp, s: Fields): void {
+  const opt = (name: string, check: () => void): void => optional(s[name], () => nullable(s[name], check));
+  opt('missed', () => oneOf(op, 'missed', s['missed'], ['skip', 'runOnce', 'catchUp']));
+  opt('tolerance', () => int(op, 'tolerance', s['tolerance'], 0));
+  opt('catchUp', () => {
+    fields(op, 'catchUp', s['catchUp'], ['max', 'window']);
+    const c = s['catchUp'] as Fields;
+    optional(c['max'], () => int(op, 'catchUp.max', c['max'], 0));
+    optional(c['window'], () => int(op, 'catchUp.window', c['window'], 0));
+  });
+  opt('startAt', () => int(op, 'startAt', s['startAt'], 0));
+  opt('endAt', () => int(op, 'endAt', s['endAt'], 0));
+  opt('limit', () => int(op, 'limit', s['limit'], 0));
+  opt('endedReason', () => oneOf(op, 'endedReason', s['endedReason'], ['endAt', 'limit']));
+  checkExt(op, s['ext']);
 }
 
 export function checkListSchedules(req: unknown): asserts req is ListSchedulesRequest {
@@ -474,15 +501,23 @@ export function checkListDue(req: unknown): asserts req is { limit: number } {
 
 export function checkFire(req: unknown, limits: StoreCapabilities['limits']): asserts req is FireScheduleRequest {
   const op = 'fireSchedule';
-  fields(op, 'request', req, ['key', 'expectedRev', 'mode', 'nextRunAt', 'job']);
+  fields(op, 'request', req, ['key', 'expectedRev', 'mode', 'nextRunAt', 'job', 'jobs', 'bypassOverlap', 'endedReason']);
   checkId(op, req['key'], MAX_SCHEDULE_KEY_BYTES, 'key');
   int(op, 'expectedRev', req['expectedRev'], 1);
   oneOf(op, 'mode', req['mode'], ['tick', 'backlog']);
-  if (req['mode'] === 'tick') int(op, 'nextRunAt', req['nextRunAt'], 1);
-  else if (req['nextRunAt'] !== undefined) bad(op, 'nextRunAt is only sent in tick mode');
-  checkNewJob(req['job'], limits.maxIdBytes, op);
-  const job = req['job'] as Fields;
-  if (job['singletonKey'] !== undefined && job['singletonKey'] !== null) bad(op, 'a fired job takes no singletonKey');
+  if (req['mode'] === 'tick') {
+    if (req['nextRunAt'] !== null) int(op, 'nextRunAt', req['nextRunAt'], 1);
+  } else if (req['nextRunAt'] !== undefined) bad(op, 'nextRunAt is only sent in tick mode');
+  optional(req['bypassOverlap'], () => oneOf(op, 'bypassOverlap', req['bypassOverlap'], [true, false]));
+  if (req['nextRunAt'] === null) oneOf(op, 'endedReason', req['endedReason'], ['endAt', 'limit']);
+  else if (req['endedReason'] !== undefined) bad(op, 'endedReason is only sent when nextRunAt is null');
+  if ((req['job'] === undefined) === (req['jobs'] === undefined)) bad(op, 'send exactly one of job and jobs');
+  const jobs = req['jobs'] === undefined ? [req['job']] : req['jobs'];
+  if (!Array.isArray(jobs)) bad(op, 'jobs must be an array');
+  for (const j of jobs) {
+    checkNewJob(j, limits.maxIdBytes, op);
+    if ((j as Fields)['singletonKey'] !== undefined && (j as Fields)['singletonKey'] !== null) bad(op, 'a fired job takes no singletonKey');
+  }
 }
 
 const REGISTER_WORKER_KEYS = [

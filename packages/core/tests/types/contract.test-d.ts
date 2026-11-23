@@ -2,8 +2,8 @@ import { describe, expectTypeOf, it } from 'vitest';
 import { Queue, STORE_CONTRACT_VERSION, SUPPORTED_CONTRACT_VERSIONS } from '../../src/index.js';
 import type {
   AddOutcome, CancelResult, ClaimBlocked, ClaimRequest, ClaimResult, CompleteRequest, CompleteResult, DeadLetterInfo,
-  DeleteScheduleResult, FailRequest, FailResult, FireScheduleRequest, FireScheduleResult, GetAttemptsResult, JobCounts, JobRecord,
-  JobState, ListRequest, ListWorkersResult, NamespaceScope, NewJob, Payload, PutScheduleRequest, PutScheduleResult, RedriveOutcome,
+  DeleteScheduleResult, FailRequest, FailResult, FireScheduleResult, GetAttemptsResult, JobCounts, JobRecord,
+  JobState, ListRequest, ListWorkersResult, NamespaceScope, NewJob, Payload, PutScheduleResult, RedriveOutcome,
   ReleaseRequest, ReleaseResult, RemoveResult, RenewRequest, RenewResult, ScheduleRecord, Scope, StatsResult, Store,
   StoreCapabilities, StoreMeta, StoreTime, SweepRequest, SweepResult, UpdateRequest, UpdateResult,
 } from '../../src/index.js';
@@ -113,7 +113,6 @@ describe('contract', () => {
 
   it('contract: later-release members are not declared', () => {
     const base = { workerId: 'w', limit: 1, leaseMs: 1, claimId: 'c' };
-    const job: NewJob = { id: 'a', data: 'x', formatVersion: 1, maxAttempts: 1 };
     const c: ReleaseRequest = { id: 'a', token: 1, refundAttempt: false, handlerStarted: false, reason: 'gate' };
     // @ts-expect-error only paused is declared
     const d: ClaimBlocked = { reason: 'gate' };
@@ -128,15 +127,11 @@ describe('contract', () => {
     const j: FailRequest = { id: 'a', token: 1, error: 'x', deadlineError: 'x' };
     // @ts-expect-error metrics is not declared
     const k: CompleteRequest = { id: 'a', token: 1, result: null, metrics: {} };
-    // @ts-expect-error firstJob is not declared
-    const l: PutScheduleRequest = { schedule: {} as PutScheduleRequest['schedule'], expectedRev: null, firstJob: job };
-    // @ts-expect-error jobs is not declared
-    const m: FireScheduleRequest = { key: 'k', expectedRev: 1, mode: 'backlog', job, jobs: [job] };
     // @ts-expect-error advanced is not an outcome
     const n: FireScheduleResult = { outcome: 'advanced' };
     // @ts-expect-error constraints is not declared
     const o: ClaimRequest = { ...base, constraints: {} };
-    void [c, d, e, g, h, i, j, k, l, m, n, o];
+    void [c, d, e, g, h, i, j, k, n, o];
   });
 
   it('contract: handlerStarted is required on ReleaseRequest', () => {

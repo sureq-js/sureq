@@ -540,7 +540,7 @@ class TemplateStore implements Omit<Store, PendingOp> {
   async stats(scope: Scope, req: Record<string, never>): Promise<StatsResult> { return this.#run('stats', scope, stats(scope, req)); }
   async clean(scope: Scope, req: CleanRequest): Promise<CleanResult> { checkClean(req); return this.#run('clean', scope, (tx, now) => cleanTx(tx, scope, req, now)); }
   async obliterate(scope: Scope, req: ObliterateRequest): Promise<ObliterateResult> { checkObliterate(req); return this.#run('obliterate', scope, (tx, now) => obliterateTx(tx, scope, req, now)); }
-  async putSchedule(scope: Scope, req: PutScheduleRequest): Promise<PutScheduleResult> { return this.#run('putSchedule', scope, putSchedule(scope, req)); }
+  async putSchedule(scope: Scope, req: PutScheduleRequest): Promise<PutScheduleResult> { return this.#run('putSchedule', scope, putSchedule(scope, req, this.capabilities.limits.maxIdBytes, (tx, job, now) => this.#addOne(tx, scope, job, now))); }
   async getSchedule(scope: Scope, req: { key: string }): Promise<ScheduleRecord | null> { return this.#run('getSchedule', scope, getSchedule(scope, req)); }
   async listSchedules(scope: Scope, req: ListSchedulesRequest): Promise<ListSchedulesResult> { return this.#run('listSchedules', scope, listSchedules(scope, req)); }
   async deleteSchedule(scope: Scope, req: DeleteScheduleRequest): Promise<DeleteScheduleResult> { return this.#run('deleteSchedule', scope, deleteSchedule(scope, req)); }

@@ -11,12 +11,19 @@ export type ScheduleTable = Map<string, ScheduleRecord>;
 /** A copy of a schedule for the caller, after its format version is checked. */
 const out = (rec: ScheduleRecord): ScheduleRecord => structuredClone(parseRecord<ScheduleRecord>('schedule', rec));
 
+/** What the reserved schedule fields read as when the caller left them out. */
+const RESERVED_NULL = { missed: null, tolerance: null, catchUp: null, startAt: null, endAt: null, limit: null, endedReason: null, ext: null };
+
 /** Create (`expectedRev: null`) or replace (matching `rev`) a schedule; the store stamps scope, `rev` and the timestamps. */
-export function putSchedule(table: ScheduleTable, scope: Scope, req: PutScheduleRequest, now: number): PutScheduleResult {
+export function putSchedule(
+  table: ScheduleTable, scope: Scope, req: PutScheduleRequest, now: number, ctx: Pick<FireContext, 'insert'>,
+): PutScheduleResult {
   const stored = table.get(req.schedule.key);
   if (req.expectedRev === null && stored) return { ok: false, reason: 'exists' };
   if (req.expectedRev !== null && stored?.rev !== req.expectedRev) return { ok: false, reason: 'conflict' };
+  if (req.firstJob) ctx.insert(req.firstJob, req.schedule.nextRunAt);
   const rec: ScheduleRecord = {
+    ...RESERVED_NULL,
     ...structuredClone(req.schedule),
     namespace: scope.namespace,
     queue: scope.queue,
@@ -49,13 +56,13 @@ export function deleteSchedule(table: ScheduleTable, req: DeleteScheduleRequest)
   return { deleted: true };
 }
 
-/** Due schedules by store time: not paused and (`nextRunAt <= now` or a queued tick), by `nextRunAt` then key. */
+/** Due schedules by store time: not paused, not ended and (`nextRunAt <= now` or a queued tick), by `nextRunAt` then key. */
 export function listDue(table: ScheduleTable, limit: number, now: number): ListDueSchedulesResult {
   // ponytail: scans every schedule of the scope per call; a heap by nextRunAt when a memory user has many thousands
   let nextDueAt: number | null = null;
   const due: ScheduleRecord[] = [];
   for (const rec of table.values()) {
-    if (rec.paused) continue;
+    if (rec.paused || (rec.endedReason ?? null) !== null) continue;
     if (nextDueAt === null || rec.nextRunAt < nextDueAt) nextDueAt = rec.nextRunAt;
     if (rec.nextRunAt <= now || rec.queuedTicks.length > 0) due.push(rec);
   }
@@ -72,32 +79,38 @@ export interface FireContext {
 
 const UNFINISHED: readonly (JobState | undefined)[] = ['waiting', 'delayed', 'active'];
 
-/** One schedule tick, all or nothing: gone, conflict, paused, early, then the overlap policy, then the insert. */
+/**
+ * One schedule tick, all or nothing: gone (also once ended), conflict, paused, early, then the overlap policy, then the inserts.
+ * An empty `jobs` list moves the schedule on without a job; `nextRunAt: null` ends it.
+ */
 export function fire(table: ScheduleTable, req: FireScheduleRequest, now: number, ctx: FireContext): FireScheduleResult {
   const rec = table.get(req.key);
-  if (!rec) return { outcome: 'gone' };
+  if (!rec || (rec.endedReason ?? null) !== null) return { outcome: 'gone' };
   if (rec.rev !== req.expectedRev) return { outcome: 'conflict' };
   if (rec.paused) return { outcome: 'paused' };
   const tick = req.mode === 'tick';
   if (tick && now < rec.nextRunAt) return { outcome: 'early' };
   const scheduledFor = tick ? rec.nextRunAt : rec.queuedTicks[0];
   if (scheduledFor === undefined) bad('fireSchedule', 'backlog mode needs a queued tick');
-  if (req.job.id !== `sched:${req.key}:${scheduledFor}`) bad('fireSchedule', `job.id must be sched:${req.key}:${scheduledFor}`);
+  const jobs = req.jobs ?? [req.job!];
+  if (req.job && req.job.id !== `sched:${req.key}:${scheduledFor}`) bad('fireSchedule', `job.id must be sched:${req.key}:${scheduledFor}`);
   const unfinished = rec.lastJobId !== null && UNFINISHED.includes(ctx.stateOf(rec.lastJobId));
   const write = (patch: Partial<ScheduleRecord>): ScheduleRecord => {
     Object.assign(rec, patch, { rev: rec.rev + 1, updatedAt: now });
     return structuredClone(rec);
   };
-  if (!tick && unfinished) return { outcome: 'busy' };
-  if (tick && rec.overlap === 'skip' && unfinished) return { outcome: 'skipped', reason: 'overlap', schedule: write({ nextRunAt: req.nextRunAt! }) };
-  if (tick && rec.overlap === 'queue' && (unfinished || rec.queuedTicks.length > 0)) {
-    if (rec.queuedTicks.length >= rec.maxQueued) return { outcome: 'skipped', reason: 'backlog-full', schedule: write({ nextRunAt: req.nextRunAt! }) };
-    return { outcome: 'queued', schedule: write({ nextRunAt: req.nextRunAt!, queuedTicks: [...rec.queuedTicks, scheduledFor] }) };
+  // the tick's own move: the next tick, or the end of the schedule (its `nextRunAt` stays as it was)
+  const moved = (): Partial<ScheduleRecord> => (req.nextRunAt === null ? { endedReason: req.endedReason! } : { nextRunAt: req.nextRunAt! });
+  const checked = jobs.length > 0 && req.bypassOverlap !== true;
+  if (!tick && checked && unfinished) return { outcome: 'busy' };
+  if (tick && checked && rec.overlap === 'skip' && unfinished) return { outcome: 'skipped', reason: 'overlap', schedule: write(moved()) };
+  if (tick && checked && rec.overlap === 'queue' && (unfinished || rec.queuedTicks.length > 0)) {
+    if (rec.queuedTicks.length >= rec.maxQueued) return { outcome: 'skipped', reason: 'backlog-full', schedule: write(moved()) };
+    return { outcome: 'queued', schedule: write({ ...moved(), queuedTicks: [...rec.queuedTicks, scheduledFor] }) };
   }
-  const jobId = ctx.insert(req.job, scheduledFor);
-  const schedule = write({
-    lastFiredFor: scheduledFor, lastJobId: jobId, runCount: rec.runCount + 1,
-    ...(tick ? { nextRunAt: req.nextRunAt! } : { queuedTicks: rec.queuedTicks.slice(1) }),
-  });
-  return { outcome: 'fired', jobId, schedule };
+  const advance = tick ? moved() : { queuedTicks: rec.queuedTicks.slice(1) };
+  if (jobs.length === 0) return { outcome: 'advanced', schedule: write(advance) };
+  const jobIds = jobs.map((job) => ctx.insert(job, scheduledFor));
+  const schedule = write({ lastFiredFor: scheduledFor, lastJobId: jobIds[0]!, runCount: rec.runCount + jobIds.length, ...advance });
+  return { outcome: 'fired', jobId: jobIds[0]!, jobIds, schedule };
 }

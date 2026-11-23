@@ -28,7 +28,7 @@ import {
   checkListWorkers, checkPurgeWorkers,
 } from './validate.js';
 import { heartbeatWorker, listWorkers, purgeWorkers, registerWorker, type WorkerTable } from './workers.js';
-import { deleteSchedule, fire, getSchedule, listDue, listSchedules, putSchedule, type ScheduleTable } from './schedules.js';
+import { deleteSchedule, fire, type FireContext, getSchedule, listDue, listSchedules, putSchedule, type ScheduleTable } from './schedules.js';
 
 /** Waiting jobs of one job name: one ordered bucket (by `seq`) per priority level. */
 interface NameIndex {
@@ -333,10 +333,31 @@ export class MemoryStore implements Store {
    */
   async putSchedule(scope: Scope, req: PutScheduleRequest): Promise<PutScheduleResult> {
     return this.#run('putSchedule', () => {
-      checkPutSchedule(req);
+      checkPutSchedule(req, this.capabilities.limits);
       const { now, data } = this.#begin('putSchedule', scope);
-      return putSchedule(data.schedules, scope, req, now);
+      if (req.firstJob) checkSafe('putSchedule', req.firstJob.runAt ?? now + (req.firstJob.delayMs ?? 0), 'job runAt');
+      const ctx = this.#scheduleJobs(scope, data, req.schedule.key, now);
+      const res = putSchedule(data.schedules, scope, req, now, ctx);
+      if (ctx.added()) this.#wake(data);
+      return res;
     });
+  }
+
+  /** The job side of a schedule write: inserts with `ignore` semantics and stamps the schedule fields on a new job. */
+  #scheduleJobs(scope: Scope, data: ScopeData, key: string, now: number): FireContext & { added(): boolean } {
+    let added = false;
+    return {
+      insert: (job, scheduledFor) => {
+        const o = this.#addOne(scope, data, { ...job, onDuplicate: 'ignore' }, now, []) as Exclude<AddOutcome, { status: 'not-applied' }>;
+        if (o.status === 'added') {
+          added = true;
+          Object.assign(data.records.get(o.job.id)!, { scheduleKey: key, scheduledFor });
+        }
+        return o.job.id;
+      },
+      stateOf: (id) => data.records.get(id)?.state,
+      added: () => added,
+    };
   }
 
   /**
@@ -418,20 +439,10 @@ export class MemoryStore implements Store {
     return this.#run('fireSchedule', () => {
       checkFire(req, this.capabilities.limits);
       const { now, data } = this.#begin('fireSchedule', scope);
-      checkSafe('fireSchedule', req.job.runAt ?? now + (req.job.delayMs ?? 0), 'job runAt');
-      let added = false;
-      const res = fire(data.schedules, req, now, {
-        insert: (job, scheduledFor) => {
-          const o = this.#addOne(scope, data, { ...job, onDuplicate: 'ignore' }, now, []) as Exclude<AddOutcome, { status: 'not-applied' }>;
-          if (o.status === 'added') {
-            added = true;
-            Object.assign(data.records.get(o.job.id)!, { scheduleKey: req.key, scheduledFor });
-          }
-          return o.job.id;
-        },
-        stateOf: (id) => data.records.get(id)?.state,
-      });
-      if (added) this.#wake(data);
+      for (const job of req.jobs ?? [req.job!]) checkSafe('fireSchedule', job.runAt ?? now + (job.delayMs ?? 0), 'job runAt');
+      const ctx = this.#scheduleJobs(scope, data, req.key, now);
+      const res = fire(data.schedules, req, now, ctx);
+      if (ctx.added()) this.#wake(data);
       return res;
     });
   }

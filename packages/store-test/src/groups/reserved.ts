@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { EXT_MAX_BYTES, type JobRecord, type NewJob, type ReleaseRequest } from '@sureq/core';
+import { EXT_MAX_BYTES, type FireScheduleRequest, type JobRecord, type NewJob, type NewSchedule, type ReleaseRequest } from '@sureq/core';
 import type { ConformanceGroup } from './types.js';
-import { claimed, get, oneJob, rejectsRequest, sweepReq } from './util.js';
+import { claimed, fireJob, get, oneJob, rejectsRequest, scheduleInput, sweepReq } from './util.js';
 
 const REASONS = ['shutdown', 'pause', 'gate', 'rate-limit', 'snooze', 'data-version'] as const;
 
@@ -194,5 +194,121 @@ export const reservedGroup: ConformanceGroup = {
       await rejectsRequest(env.store.cancel(s, { id: sweeping.job.id, history: { pausedMs: -1 } }));
       await rejectsRequest(env.store.sweep(s, sweepReq({ history: { pausedMs: -1 } })));
     });
+
+    const SCHED = ['missed', 'tolerance', 'catchUp', 'startAt', 'endAt', 'limit', 'endedReason', 'ext'] as const;
+
+    t.test('reserved: schedule fields and ext round-trip through putSchedule and getSchedule', async (env) => {
+      const s = env.scope();
+      const given: Pick<NewSchedule, (typeof SCHED)[number]> = {
+        missed: 'catchUp', tolerance: 5000, catchUp: { max: 3, window: 60_000 }, startAt: 1000, endAt: 9_000_000, limit: 7, endedReason: null,
+        ext: { a: 1, b: [true, null, 's'] },
+      };
+      const res = await env.store.putSchedule(s, { schedule: scheduleInput('k', { ...given }), expectedRev: null });
+      assert.ok(res.ok);
+      const want = SCHED.map((k) => given[k]);
+      assert.deepEqual(SCHED.map((k) => res.schedule[k]), want);
+      const got = await env.store.getSchedule(s, { key: 'k' });
+      assert.deepEqual(SCHED.map((k) => got![k]), want);
+      const listed = (await env.store.listSchedules(s, { limit: 10 })).schedules[0]!;
+      assert.deepEqual(SCHED.map((k) => listed[k]), want);
+      await env.store.putSchedule(s, { schedule: scheduleInput('plain'), expectedRev: null });
+      const plain = await env.store.getSchedule(s, { key: 'plain' });
+      assert.deepEqual(SCHED.map((k) => plain![k]), SCHED.map(() => null));
+      await rejectsRequest(env.store.putSchedule(s, { schedule: scheduleInput('x', { missed: 'nope' as never }), expectedRev: null }));
+      await rejectsRequest(env.store.putSchedule(s, { schedule: scheduleInput('x', { tolerance: -1 }), expectedRev: null }));
+      await rejectsRequest(env.store.putSchedule(s, { schedule: scheduleInput('x', { catchUp: { max: -1 } }), expectedRev: null }));
+      await rejectsRequest(env.store.putSchedule(s, { schedule: scheduleInput('x', { endedReason: 'other' as never }), expectedRev: null }));
+      await rejectsRequest(env.store.putSchedule(s, { schedule: scheduleInput('x', { ext: [] as never }), expectedRev: null }));
+    });
+
+    t.test('reserved: putSchedule with firstJob inserts record and job together; with expectedRev set it is a StoreRequestError', async (env) => {
+      const s = env.scope();
+      const first = fireJob('k', 60_000);
+      const res = await env.store.putSchedule(s, { schedule: scheduleInput('k'), expectedRev: null, firstJob: first });
+      assert.ok(res.ok);
+      const job = await get(env, s, first.id);
+      assert.deepEqual([job.state, job.scheduleKey, job.scheduledFor], ['waiting', 'k', 60_000]);
+      const again = await env.store.putSchedule(s, { schedule: scheduleInput('k'), expectedRev: null, firstJob: fireJob('k', 120_000) });
+      assert.deepEqual(again, { ok: false, reason: 'exists' });
+      assert.equal(await env.store.get(s, 'sched:k:120000'), null);
+      await rejectsRequest(env.store.putSchedule(s, { schedule: scheduleInput('k'), expectedRev: res.schedule.rev, firstJob: fireJob('k', 180_000) }));
+    });
+
+    const fireReq = (rec: { key: string; rev: number }, over: Partial<FireScheduleRequest>): FireScheduleRequest =>
+      ({ key: rec.key, expectedRev: rec.rev, mode: 'tick', nextRunAt: 120_000, ...over }) as FireScheduleRequest;
+
+    t.test('reserved: fireSchedule with jobs inserts all of them and returns their ids', async (env) => {
+      const s = env.scope();
+      const put = await env.store.putSchedule(s, { schedule: scheduleInput('k', { overlap: 'allow' }), expectedRev: null });
+      assert.ok(put.ok);
+      await env.elapse(60_000);
+      const jobs = [fireJob('k', 60_000), { ...fireJob('k', 60_000), id: 'extra' }];
+      const res = await env.store.fireSchedule(s, fireReq(put.schedule, { jobs }));
+      assert.equal(res.outcome, 'fired');
+      if (res.outcome !== 'fired') return;
+      assert.deepEqual(res.jobIds, ['sched:k:60000', 'extra']);
+      assert.equal(res.jobId, res.jobIds[0]);
+      assert.equal(res.schedule.lastJobId, 'sched:k:60000');
+      assert.equal((await get(env, s, 'extra')).state, 'waiting');
+      const single = await env.store.getSchedule(s, { key: 'k' });
+      const one = await env.store.fireSchedule(s, fireReq(single!, { job: fireJob('k', 120_000), nextRunAt: 180_000 }));
+      assert.ok(one.outcome === 'fired' && one.jobIds?.length === 1 && one.jobIds[0] === one.jobId);
+    }, { fakeClock: true });
+
+    t.test('reserved: fireSchedule with an empty jobs list advances the schedule without a job', async (env) => {
+      const s = env.scope();
+      const put = await env.store.putSchedule(s, { schedule: scheduleInput('k'), expectedRev: null });
+      assert.ok(put.ok);
+      await env.elapse(60_000);
+      const res = await env.store.fireSchedule(s, fireReq(put.schedule, { jobs: [] }));
+      assert.equal(res.outcome, 'advanced');
+      if (res.outcome !== 'advanced') return;
+      assert.deepEqual([res.schedule.nextRunAt, res.schedule.rev, res.schedule.runCount, res.schedule.lastJobId], [120_000, put.schedule.rev + 1, 0, null]);
+      assert.deepEqual(await env.store.getSchedule(s, { key: 'k' }), res.schedule);
+      assert.equal((await env.store.counts(s)).waiting, 0);
+    }, { fakeClock: true });
+
+    t.test('reserved: fireSchedule with nextRunAt null ends the schedule and records endedReason', async (env) => {
+      const s = env.scope();
+      const put = await env.store.putSchedule(s, { schedule: scheduleInput('k'), expectedRev: null });
+      assert.ok(put.ok);
+      await env.elapse(60_000);
+      await rejectsRequest(env.store.fireSchedule(s, fireReq(put.schedule, { job: fireJob('k', 60_000), nextRunAt: null })));
+      await rejectsRequest(env.store.fireSchedule(s, fireReq(put.schedule, { job: fireJob('k', 60_000), endedReason: 'limit' })));
+      const res = await env.store.fireSchedule(s, fireReq(put.schedule, { job: fireJob('k', 60_000), nextRunAt: null, endedReason: 'limit' }));
+      assert.equal(res.outcome, 'fired');
+      if (res.outcome !== 'fired') return;
+      assert.equal(res.schedule.endedReason, 'limit');
+      assert.equal((await env.store.getSchedule(s, { key: 'k' }))!.endedReason, 'limit');
+      await env.elapse(10 * 60_000);
+      assert.deepEqual((await env.store.listDueSchedules(s, { limit: 10 })).due, []);
+      assert.deepEqual(await env.store.fireSchedule(s, fireReq(res.schedule, { job: fireJob('k', 60_000), nextRunAt: 180_000 })), { outcome: 'gone' });
+    }, { fakeClock: true });
+
+    t.test('reserved: fireSchedule with both job and jobs is a StoreRequestError', async (env) => {
+      const s = env.scope();
+      const put = await env.store.putSchedule(s, { schedule: scheduleInput('k'), expectedRev: null });
+      assert.ok(put.ok);
+      await env.elapse(60_000);
+      const job = fireJob('k', 60_000);
+      await rejectsRequest(env.store.fireSchedule(s, fireReq(put.schedule, { job, jobs: [job] })));
+      await rejectsRequest(env.store.fireSchedule(s, fireReq(put.schedule, {})));
+      await rejectsRequest(env.store.fireSchedule(s, fireReq(put.schedule, { job, bypassOverlap: 'yes' as never })));
+    }, { fakeClock: true });
+
+    t.test('reserved: bypassOverlap fires while the previous job is still active', async (env) => {
+      const s = env.scope();
+      const put = await env.store.putSchedule(s, { schedule: scheduleInput('k', { overlap: 'skip' }), expectedRev: null });
+      assert.ok(put.ok);
+      await env.elapse(60_000);
+      const first = await env.store.fireSchedule(s, fireReq(put.schedule, { job: fireJob('k', 60_000) }));
+      assert.ok(first.outcome === 'fired');
+      await env.elapse(60_000);
+      const skipped = await env.store.fireSchedule(s, fireReq(first.schedule, { job: fireJob('k', 120_000), nextRunAt: 180_000 }));
+      assert.equal(skipped.outcome, 'skipped');
+      if (skipped.outcome !== 'skipped') return;
+      const forced = await env.store.fireSchedule(s, fireReq(skipped.schedule, { job: fireJob('k', 180_000), nextRunAt: 240_000, bypassOverlap: true }));
+      assert.equal(forced.outcome, 'fired');
+    }, { fakeClock: true });
   },
 };

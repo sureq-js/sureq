@@ -462,17 +462,24 @@ export type FilterVerdict = true | false | string | {
 
 // @beta
 export interface FireScheduleRequest {
+    bypassOverlap?: boolean;
+    endedReason?: 'endAt' | 'limit';
     expectedRev: number;
-    job: NewJob;
+    job?: NewJob;
+    jobs?: NewJob[];
     key: string;
     mode: 'tick' | 'backlog';
-    nextRunAt?: StoreTime;
+    nextRunAt?: StoreTime | null;
 }
 
 // @beta
 export type FireScheduleResult = {
     outcome: 'fired';
     jobId: string;
+    jobIds?: string[];
+    schedule: ScheduleRecord;
+} | {
+    outcome: 'advanced';
     schedule: ScheduleRecord;
 } | {
     outcome: 'skipped';
@@ -1098,6 +1105,7 @@ export type ProgressObject = Record<string, unknown>;
 // @beta
 export interface PutScheduleRequest {
     expectedRev: number | null;
+    firstJob?: NewJob;
     schedule: NewSchedule;
 }
 
@@ -1678,17 +1686,26 @@ export class ScheduleNotFoundError extends SureQError {
 // @beta
 export interface ScheduleRecord {
     anchorAt?: StoreTime;
+    catchUp?: {
+        max?: number;
+        window?: number;
+    } | null;
     createdAt: StoreTime;
     cron?: string;
     definitionHash: string;
     definitionVersion: number;
+    endAt?: StoreTime | null;
+    endedReason?: 'endAt' | 'limit' | null;
     everyMs?: number;
+    ext?: Record<string, JsonValue> | null;
     formatVersion: number;
     key: string;
     kind: 'cron' | 'every';
     lastFiredFor: StoreTime | null;
     lastJobId: string | null;
+    limit?: number | null;
     maxQueued: number;
+    missed?: 'skip' | 'runOnce' | 'catchUp' | null;
     namespace: string;
     nextRunAt: StoreTime;
     overlap: OverlapPolicy;
@@ -1697,11 +1714,13 @@ export interface ScheduleRecord {
     queuedTicks: StoreTime[];
     rev: number;
     runCount: number;
+    startAt?: StoreTime | null;
     template: {
         name: string | null;
         data: Payload;
         opts: Record<string, unknown>;
     };
+    tolerance?: number | null;
     tz?: string;
     updatedAt: StoreTime;
 }
