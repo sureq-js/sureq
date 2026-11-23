@@ -3,6 +3,7 @@ import type { CancelRequest, CancelResult, JobState, RemoveResult, Scope, Update
 import { mapPgError } from '../errors.js';
 import { clockCte, epochMs } from '../sql/clock.js';
 import { finalsInsert, fromMs, ts } from './add-sql.js';
+import { capCte, closeAttemptCte, closeOpenAttemptCte, droppedCount, historyMax, trimCte } from './attempts.js';
 import type { ReadContext } from './read.js';
 import { encodePayload, jobColumnsAt, toJobRecord } from './rows.js';
 import { checkCancel, checkIdRequest, checkUpdate } from './validate.js';
@@ -18,8 +19,6 @@ export interface AdminContext extends ReadContext {
 
 const T = '(SELECT t FROM c)';
 const NOW_MS = epochMs(T);
-/** Attempt rows kept per job when a request does not name a cap. */
-const DEFAULT_MAX_ATTEMPT_ROWS = 50;
 /** `id#<seq>`: the key a superseded record is reached by. */
 const HISTORY_KEY = /^(.*)#(-?\d{1,19})$/;
 const INT64_MIN = -(2n ** 63n);
@@ -64,18 +63,26 @@ export async function cancel(ctx: AdminContext, scope: Scope, req: CancelRequest
   const clock = clockCte(params, ctx.clock);
   const history = req.history;
   const mode = history === false ? 'none' : history === undefined ? 'open' : 'cap';
-  const max = arg(history ? (history.max ?? DEFAULT_MAX_ATTEMPT_ROWS) : DEFAULT_MAX_ATTEMPT_ROWS, 'bigint');
-  const pausedMs = arg(history ? (history.pausedMs ?? null) : null, 'bigint');
+  const max = arg(historyMax(history), 'bigint');
   const retainMs = arg(req.retention?.retainMs ?? null, 'bigint');
   const discard = arg(req.retention?.discard === true, 'boolean');
   const ttl = arg(ctx.finalsTtlMs);
   const jobs = ts(ctx.schema, 'jobs');
-  const attempts = ts(ctx.schema, 'attempts');
   const live = `cur.state IN ('waiting', 'delayed', 'active')`;
   const inRange = `(${retainMs} IS NULL OR ${NOW_MS} + ${retainMs} <= ${Number.MAX_SAFE_INTEGER})`;
   // Deleted by `discard`, unless it is a dead letter (which keeps its own life).
-  const deletes = `${discard} AND cur.dead_letter_at IS NULL`;
-  const capping = `cur.raw_state = 'active' AND '${mode}' = 'cap'`;
+  const deletes = (alias: string): string => `${discard} AND ${alias}.dead_letter_at IS NULL`;
+  const scopeArgs: [string, string] = ['$1', '$2'];
+  const end = { outcome: `'cancelled'`, endedBy: `'cancel'`, error: 'NULL::bytea', reason: 'NULL::text' };
+  // The attempt rows of an active job that stays: `history: {…}` closes (or adds) its row and caps; absent closes only
+  // an open row; `false` touches none.
+  const attemptCtes =
+    history
+      ? `${closeAttemptCte('closed', { schema: ctx.schema, source: 'shutting', scope: scopeArgs, t: T, end, pausedMs: arg(history.pausedMs ?? null, 'bigint'), dropped: 'dropped' })},
+    ${trimCte('trimmed', ctx.schema, 'dropped')}`
+      : mode === 'open'
+        ? closeOpenAttemptCte('closed', { schema: ctx.schema, source: 'shutting', t: T, end })
+        : '';
   const sql = `WITH ${clock},
     cur AS MATERIALIZED (
       SELECT seq, id, state AS raw_state, ${effective('state')} AS state, token, attempt, redrive_count, format_version,
@@ -83,50 +90,28 @@ export async function cancel(ctx: AdminContext, scope: Scope, req: CancelRequest
       FROM ${jobs} lk WHERE namespace = $1 AND queue = $2 AND id = $3 AND NOT superseded
       ORDER BY seq DESC LIMIT 1 FOR UPDATE OF lk),
     go AS MATERIALIZED (SELECT cur.* FROM cur WHERE ${live} AND ${inRange}),
-    -- the attempt rows the cap drops: the oldest closed ones past the cap, counting the row this cancel closes or adds
-    keep AS MATERIALIZED (
-      SELECT count(*) AS total, count(*) FILTER (WHERE a.token = cur.token) AS own
-      FROM go cur JOIN ${attempts} a ON a.job_seq = cur.seq),
-    dropped AS MATERIALIZED (
-      SELECT a.token FROM go cur JOIN ${attempts} a ON a.job_seq = cur.seq
-      WHERE ${capping} AND a.token <> cur.token AND a.outcome <> 'running'
-      ORDER BY a.token
-      LIMIT (SELECT GREATEST(0, total + CASE WHEN own = 0 THEN 1 ELSE 0 END - ${max}) FROM keep)),
+    ${capCte('dropped', {
+      schema: ctx.schema,
+      jobs: 'go',
+      max,
+      mode: 'close',
+      when: `${mode === 'cap'} AND j.raw_state = 'active' AND NOT (${deletes('j')})`,
+    })},
     upd AS (
       UPDATE ${jobs} j SET state = 'cancelled', cancel_reason = 'user', lease_owner = NULL, lease_expires_at = NULL,
         lease_claim_id = NULL, lease_held = false, singleton_held = false, finished_at = ${T}, updated_at = ${T},
-        rev = j.rev + 1, attempts_truncated = j.attempts_truncated + (SELECT count(*) FROM dropped),
+        rev = j.rev + 1, attempts_truncated = j.attempts_truncated + ${droppedCount('dropped', 'j.seq')},
         retain_until = CASE WHEN j.dead_letter_at IS NOT NULL THEN j.retain_until
           WHEN ${retainMs} IS NULL THEN NULL ELSE ${fromMs(`(${NOW_MS} + ${retainMs})`)} END
-      FROM go cur WHERE j.seq = cur.seq AND NOT (${deletes})
+      FROM go cur WHERE j.seq = cur.seq AND NOT (${deletes('cur')})
       RETURNING j.seq),
     del AS (
-      DELETE FROM ${jobs} j USING go cur WHERE j.seq = cur.seq AND ${deletes}
+      DELETE FROM ${jobs} j USING go cur WHERE j.seq = cur.seq AND ${deletes('cur')}
       RETURNING j.namespace, j.queue, cur.id AS old_id, j.seq, cur.final_token, cur.final_kind, cur.final_state,
         cur.final_run_at, ${T} AS finished_at),
     fin AS (${finalsInsert(ctx.schema, 'del', T, ttl)}),
-    shut AS (
-      UPDATE ${attempts} a SET outcome = 'cancelled', ended_by = 'cancel', error = NULL, reason = NULL, finished_at = ${T},
-        duration_ms = ${NOW_MS} - ${epochMs('a.started_at')}
-      FROM go cur JOIN upd ON upd.seq = cur.seq
-      WHERE '${mode}' = 'open' AND cur.raw_state = 'active' AND a.job_seq = cur.seq AND a.token = cur.token
-        AND a.outcome = 'running'),
-    closed AS (
-      INSERT INTO ${attempts} AS a (job_seq, token, namespace, queue, job_id, format_version, attempt, cycle, worker_id, host,
-        started_at, finished_at, duration_ms, wait_ms, batch_id, held_ms, outcome, ended_by, error, reason, paused_ms, last_renew_at)
-      SELECT cur.seq, cur.token, $1, $2, cur.id, cur.format_version, cur.attempt, cur.redrive_count,
-        COALESCE(cur.lease_owner, cur.worker_id, ''), NULL, COALESCE(cur.started_at, ${T}), ${T},
-        ${NOW_MS} - ${epochMs(`COALESCE(cur.started_at, ${T})`)},
-        GREATEST(0, ${epochMs(`COALESCE(cur.started_at, ${T})`)} - ${epochMs('cur.run_at')}), NULL, NULL, 'cancelled', 'cancel',
-        NULL, NULL, ${pausedMs}, COALESCE(cur.started_at, ${T})
-      FROM go cur JOIN upd ON upd.seq = cur.seq
-      WHERE ${capping}
-      ON CONFLICT (job_seq, token) DO UPDATE SET outcome = 'cancelled', ended_by = 'cancel', error = NULL, reason = NULL,
-        finished_at = ${T}, duration_ms = ${NOW_MS} - ${epochMs('a.started_at')}, paused_ms = COALESCE(${pausedMs}, a.paused_ms)
-      WHERE a.outcome = 'running'),
-    trimmed AS (
-      DELETE FROM ${attempts} a USING go cur JOIN upd ON upd.seq = cur.seq
-      WHERE a.job_seq = cur.seq AND a.token IN (SELECT token FROM dropped))
+    shutting AS (SELECT cur.* FROM go cur JOIN upd ON upd.seq = cur.seq WHERE cur.raw_state = 'active')${attemptCtes ? `,
+    ${attemptCtes}` : ''}
     SELECT (SELECT state FROM cur) AS state, EXISTS (SELECT 1 FROM go) AS done`;
   const row = await one(ctx, 'cancel', sql, params);
   const state = row['state'] as JobState | null | undefined;

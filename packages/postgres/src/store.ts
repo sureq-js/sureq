@@ -16,6 +16,7 @@ import { mapPgError } from './errors.js';
 import { verify } from './migrations/runner.js';
 import { add } from './ops/add.js';
 import { cancel, remove, update, type AdminContext } from './ops/admin.js';
+import { claim, isPaused, setPaused } from './ops/claim.js';
 import { counts, get, list, stats } from './ops/read.js';
 import { resolveOptions, type PostgresStoreOptions, type PostgresStoreWarning, type ResolvedOptions } from './options.js';
 import { clockCte, epochMs } from './sql/clock.js';
@@ -162,8 +163,13 @@ export class PostgresStore implements Store {
     const maxIdBytes = this.capabilities.limits.maxIdBytes;
     return add({ pool, schema, clock, finalsTtlMs, maxIdBytes, ensured: this.#ensured }, scope, jobs, opts);
   }
-  async claim(_scope: Scope, _req: ClaimRequest): Promise<ClaimResult> {
-    return notYet('claim');
+  /**
+   * Claims up to `limit` effective waiting jobs (due delayed ones included) by priority then `seq`, in one statement
+   * with `FOR UPDATE SKIP LOCKED`. A repeat with the same `workerId` and `claimId` returns that claim's live jobs with
+   * `recovered: true`; a paused queue claims nothing.
+   */
+  async claim(scope: Scope, req: ClaimRequest): Promise<ClaimResult> {
+    return claim({ ...this.#admin('claim'), maxClaimLimit: this.capabilities.limits.maxClaimLimit }, scope, req);
   }
   async renew(_scope: Scope, _req: RenewRequest): Promise<RenewResult> {
     return notYet('renew');
@@ -204,11 +210,13 @@ export class PostgresStore implements Store {
   async counts(scope: Scope): Promise<JobCounts> {
     return counts(this.#admin('counts'), scope);
   }
-  async setPaused(_scope: Scope, _paused: boolean): Promise<{ changed: boolean }> {
-    return notYet('setPaused');
+  /** Sets the queue's pause flag; `changed` is false when it already had that value. */
+  async setPaused(scope: Scope, paused: boolean): Promise<{ changed: boolean }> {
+    return setPaused(this.#admin('setPaused'), scope, paused);
   }
-  async isPaused(_scope: Scope): Promise<boolean> {
-    return notYet('isPaused');
+  /** The queue's pause flag. */
+  async isPaused(scope: Scope): Promise<boolean> {
+    return isPaused(this.#admin('isPaused'), scope);
   }
   /** Counts, the oldest claimable waiting `runAt` (null while paused), the dead letters and store time, from one statement. */
   async stats(scope: Scope, req: Record<string, never>): Promise<StatsResult> {

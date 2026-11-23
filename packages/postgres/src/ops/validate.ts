@@ -1,5 +1,5 @@
 import { EXT_MAX_BYTES, StoreRequestError } from '@sureq/core';
-import type { CancelRequest, ListRequest, NewJob, Payload, Scope, UpdateRequest } from '@sureq/core';
+import type { CancelRequest, ClaimRequest, ListRequest, NewJob, Payload, Scope, UpdateRequest } from '@sureq/core';
 
 // Request checks: each throws StoreRequestError before anything is sent to the database. They follow the rules the
 // memory store applies, which core does not export.
@@ -220,4 +220,39 @@ export function checkCancel(scope: unknown, req: unknown): asserts req is Cancel
       bad(op, 'retention.discard and retention.retainMs cannot both be set');
     }
   }
+}
+
+const CLAIM_KEYS = ['workerId', 'limit', 'leaseMs', 'leaseMsByName', 'names', 'order', 'claimId', 'hold', 'maxFormat', 'history'];
+
+export function checkClaim(scope: unknown, req: unknown, maxClaimLimit: number): asserts req is ClaimRequest {
+  const op = 'claim';
+  fields(op, 'request', req, CLAIM_KEYS);
+  checkId(op, req['workerId'], undefined, 'workerId');
+  checkId(op, req['claimId'], undefined, 'claimId');
+  int(op, 'limit', req['limit'], 1, maxClaimLimit);
+  int(op, 'leaseMs', req['leaseMs'], 1);
+  const byName = req['leaseMsByName'];
+  if (byName !== undefined) {
+    if (typeof byName !== 'object' || byName === null || Array.isArray(byName)) bad(op, 'leaseMsByName must be an object');
+    for (const [name, ms] of Object.entries(byName)) int(op, `leaseMsByName.${name}`, ms, 1);
+  }
+  const names = req['names'];
+  if (names !== undefined && (!Array.isArray(names) || !names.every((n) => n === null || typeof n === 'string'))) {
+    bad(op, 'names must be an array of strings or null');
+  }
+  optional(req['order'], () => oneOf(op, 'order', req['order'], ['fifo', 'lifo']));
+  optional(req['maxFormat'], () => int(op, 'maxFormat', req['maxFormat'], 1));
+  const history = req['history'];
+  if (history !== undefined && history !== false) {
+    fields(op, 'history', history, ['max', 'host']);
+    optional(history['max'], () => int(op, 'history.max', history['max'], 1));
+    optionalString(op, 'history.host', history['host']);
+  }
+  optional(req['hold'], () => oneOf(op, 'hold', req['hold'], [true, false]));
+  checkScope(op, scope);
+}
+
+export function checkPaused(scope: unknown, paused: unknown): asserts paused is boolean {
+  checkScope('setPaused', scope);
+  if (typeof paused !== 'boolean') bad('setPaused', 'paused must be a boolean');
 }
