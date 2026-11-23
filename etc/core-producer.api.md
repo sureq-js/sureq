@@ -999,6 +999,24 @@ export type MetricType = 'gauge' | 'counter' | 'histogram';
 // @public
 export type MetricUnit = 'jobs' | 'seconds' | 'ratio' | 'jobs_per_second';
 
+// @public
+export class MigrationChecksumError extends SureQError {
+    constructor(opts: {
+        version: number;
+    });
+    readonly code = "MIGRATION_CHECKSUM";
+    readonly version: number;
+}
+
+// @public
+export class MigrationLockTimeoutError extends SureQError {
+    constructor(opts: {
+        waitedMs: number;
+    });
+    readonly code = "MIGRATION_LOCK_TIMEOUT";
+    readonly waitedMs: number;
+}
+
 // @beta
 export type NamespaceScope = Pick<Scope, 'namespace'>;
 
@@ -1480,7 +1498,7 @@ export interface ReconnectOptions {
 }
 
 // @public
-export type RecordKind = 'job' | 'attempt' | 'schedule' | 'settings' | 'meta';
+export type RecordKind = 'job' | 'attempt' | 'schedule' | 'settings' | 'meta' | 'schema';
 
 // @public
 export interface RedriveOptions {
@@ -1911,6 +1929,7 @@ export interface StoreCapabilities {
         readonly maxIdBytes: number;
         readonly maxClaimLimit: number;
     };
+    readonly listIds?: boolean;
     readonly logs: boolean;
     readonly metricsHistory: boolean;
     readonly migrations: boolean;
@@ -2054,6 +2073,18 @@ export type StoreTime = number;
 export class StoreUnavailableError extends StoreError {
     constructor(message: string, opts: StoreErrorOptions);
     readonly code = "STORE_UNAVAILABLE";
+}
+
+// @public
+export class StoreVersionError extends StoreError {
+    constructor(message: string, opts: {
+        found: string;
+        minimum: string;
+        cause?: unknown;
+    });
+    readonly code = "STORE_VERSION";
+    readonly found: string;
+    readonly minimum: string;
 }
 
 // @public

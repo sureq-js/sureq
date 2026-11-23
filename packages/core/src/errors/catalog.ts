@@ -245,10 +245,54 @@ export class StoreNotReadyError extends StoreError {
     });
   }
 }
-const STORE_CODES = new Set(['STORE_ERROR', 'STORE_UNAVAILABLE', 'STORE_BAD_REQUEST', 'STORE_CONTRACT_VERSION', 'STORE_NOT_READY']);
+/** The database server is older than the oldest version the store supports; upgrading the server fixes it. */
+export class StoreVersionError extends StoreError {
+  /** Always `'STORE_VERSION'`. */
+  override readonly code = 'STORE_VERSION';
+  /** The version the server reported. */
+  readonly found: string;
+  /** The oldest version the store supports. */
+  readonly minimum: string;
+  constructor(message: string, opts: { found: string; minimum: string; cause?: unknown }) {
+    super(message, {
+      operation: 'open',
+      retryable: false,
+      outcomeUnknown: false,
+      cause: opts.cause,
+      details: { found: opts.found, minimum: opts.minimum },
+    });
+    this.found = opts.found;
+    this.minimum = opts.minimum;
+  }
+}
+const STORE_CODES = new Set(['STORE_ERROR', 'STORE_UNAVAILABLE', 'STORE_BAD_REQUEST', 'STORE_CONTRACT_VERSION', 'STORE_NOT_READY', 'STORE_VERSION']);
 /** A store failure by brand and code, so it also recognises errors from another copy of the package. */
 export function isStoreError(e: unknown): e is StoreError {
   return isSureQError(e) && STORE_CODES.has((e as { code?: unknown }).code as string);
+}
+
+/** An applied migration no longer matches the one this release ships; the database was changed by hand or by another release. */
+export class MigrationChecksumError extends SureQError {
+  /** Always `'MIGRATION_CHECKSUM'`. */
+  override readonly code = 'MIGRATION_CHECKSUM';
+  /** The version of the migration whose checksum differs. */
+  readonly version: number;
+  constructor(opts: { version: number }) {
+    super(`Migration ${opts.version} was changed after it was applied`, { details: { ...opts } });
+    this.version = opts.version;
+  }
+}
+
+/** The migration lock was not free within the wait; another process is migrating, and trying again later can succeed. */
+export class MigrationLockTimeoutError extends SureQError {
+  /** Always `'MIGRATION_LOCK_TIMEOUT'`. */
+  override readonly code = 'MIGRATION_LOCK_TIMEOUT';
+  /** How long the call waited for the lock, in milliseconds. */
+  readonly waitedMs: number;
+  constructor(opts: { waitedMs: number }) {
+    super(`The migration lock was not free after ${opts.waitedMs} ms`, { details: { ...opts } });
+    this.waitedMs = opts.waitedMs;
+  }
 }
 
 /** A user event listener threw; reported through the `error` event, never propagated. */
@@ -264,7 +308,7 @@ export class ListenerError extends SureQError {
 }
 
 /** The kind of stored record a StoreFormatError is about. */
-export type RecordKind = 'job' | 'attempt' | 'schedule' | 'settings' | 'meta';
+export type RecordKind = 'job' | 'attempt' | 'schedule' | 'settings' | 'meta' | 'schema';
 /** Why a StoreFormatError was raised: the record's format is newer, older or missing. */
 export type FormatReason = 'too-new' | 'too-old' | 'missing';
 /** A stored record's formatVersion is newer, older or missing; for the namespace record, the store's format and this release's range. */
@@ -665,5 +709,8 @@ const CATALOGUE: Array<[SureQErrorClass, string]> = [
   [QueueObliteratingError, 'QUEUE_OBLITERATING'],
   [QueueNotIdleError, 'QUEUE_NOT_IDLE'],
   [UnsupportedRuntimeError, 'UNSUPPORTED_RUNTIME'],
+  [StoreVersionError, 'STORE_VERSION'],
+  [MigrationChecksumError, 'MIGRATION_CHECKSUM'],
+  [MigrationLockTimeoutError, 'MIGRATION_LOCK_TIMEOUT'],
 ];
 for (const [cls, code] of CATALOGUE) registerError(cls, code);

@@ -3,7 +3,7 @@ import type {
   ListSchedulesRequest, ListSchedulesResult, NewJob, PutScheduleRequest, PutScheduleResult, ScheduleRecord, Scope,
 } from '../contract.js';
 import { parseRecord } from './format.js';
-import { bad } from './validate.js';
+import { bad, isBatchFire } from './validate.js';
 
 /** One queue's schedules by key. */
 export type ScheduleTable = Map<string, ScheduleRecord>;
@@ -92,9 +92,10 @@ export function fire(table: ScheduleTable, req: FireScheduleRequest | FireSchedu
   if (tick && now < rec.nextRunAt) return { outcome: 'early' };
   const scheduledFor = tick ? rec.nextRunAt : rec.queuedTicks[0];
   if (scheduledFor === undefined) bad('fireSchedule', 'backlog mode needs a queued tick');
-  const jobs = 'jobs' in req ? req.jobs : [req.job];
-  const bypass = 'jobs' in req && req.bypassOverlap === true;
-  if (!('jobs' in req) && req.job.id !== `sched:${req.key}:${scheduledFor}`) bad('fireSchedule', `job.id must be sched:${req.key}:${scheduledFor}`);
+  const batch = isBatchFire(req);
+  const jobs = batch ? req.jobs : [req.job];
+  const bypass = batch && req.bypassOverlap === true;
+  if (!batch && req.job.id !== `sched:${req.key}:${scheduledFor}`) bad('fireSchedule', `job.id must be sched:${req.key}:${scheduledFor}`);
   const unfinished = rec.lastJobId !== null && UNFINISHED.includes(ctx.stateOf(rec.lastJobId));
   const write = (patch: Partial<ScheduleRecord>): ScheduleRecord => {
     Object.assign(rec, patch, { rev: rec.rev + 1, updatedAt: now });

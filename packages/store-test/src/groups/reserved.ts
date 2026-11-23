@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { EXT_MAX_BYTES, type FireScheduleBatchRequest, type FireScheduleRequest, type JobRecord, type NewJob, type NewSchedule, type ReleaseRequest } from '@sureq/core';
+import { EXT_MAX_BYTES, type ClaimRequest, type CompleteRequest, type FailRequest, type FireScheduleBatchRequest, type FireScheduleRequest, type JobRecord, type NewJob, type NewSchedule, type ReleaseRequest } from '@sureq/core';
 import type { ConformanceGroup } from './types.js';
 import { claimed, fireJob, get, oneJob, rejectsRequest, scheduleInput, sweepReq } from './util.js';
 
@@ -195,6 +195,26 @@ export const reservedGroup: ConformanceGroup = {
       await rejectsRequest(env.store.sweep(s, sweepReq({ history: { pausedMs: -1 } })));
     });
 
+    t.test('reserved: an unknown NewJob field is a StoreRequestError and adds nothing', async (env) => {
+      const s = env.scope();
+      const stray = { ...env.job(), surprise: 1 } as unknown as NewJob;
+      await rejectsRequest(env.store.add(s, [stray]));
+      await rejectsRequest(env.store.add(s, [env.job(), stray]));
+      assert.equal((await env.store.stats(s, {})).counts.waiting, 0);
+    });
+
+    t.test('reserved: an unknown request field on claim, complete and fail is a StoreRequestError', async (env) => {
+      const s = env.scope();
+      const claim = { workerId: 'w', limit: 1, leaseMs: env.leaseMs, surprise: 1 } as unknown as ClaimRequest;
+      await rejectsRequest(env.store.claim(s, claim));
+      const { job, token } = await claimed(env, s);
+      await rejectsRequest(env.store.complete(s, { id: job.id, token, result: null, surprise: 1 } as unknown as CompleteRequest));
+      await rejectsRequest(env.store.fail(s, { id: job.id, token, error: 'e', surprise: 1 } as unknown as FailRequest));
+      const after = await get(env, s, job.id);
+      assert.equal(after.state, 'active');
+      assert.ok((await env.store.complete(s, { id: job.id, token, result: null })).ok);
+    });
+
     const SCHED = ['missed', 'tolerance', 'catchUp', 'startAt', 'endAt', 'limit', 'endedReason', 'ext'] as const;
 
     t.test('reserved: schedule fields and ext round-trip through putSchedule and getSchedule', async (env) => {
@@ -330,6 +350,15 @@ export const reservedGroup: ConformanceGroup = {
         assert.equal(res.schedule.endedReason, null, overlap);
         assert.equal((await env.store.getSchedule(s, { key }))!.endedReason, null, overlap);
       }
+    }, { fakeClock: true });
+
+    t.test('reserved: a fire request with jobs set to undefined is treated as the single form', async (env) => {
+      const s = env.scope();
+      const put = await env.store.putSchedule(s, { schedule: scheduleInput('k'), expectedRev: null });
+      assert.ok(put.ok);
+      await env.elapse(60_000);
+      const res = await env.store.fireSchedule(s, fireReq(put.schedule, { job: fireJob('k', 60_000), jobs: undefined, nextRunAt: 120_000 }));
+      assert.equal(res.outcome, 'fired');
     }, { fakeClock: true });
   },
 };

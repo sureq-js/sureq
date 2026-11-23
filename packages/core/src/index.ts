@@ -43,6 +43,9 @@ export {
   QueueObliteratingError,
   QueueNotIdleError,
   UnsupportedRuntimeError,
+  StoreVersionError,
+  MigrationChecksumError,
+  MigrationLockTimeoutError,
 } from './errors/catalog.js';
 export type { ConfigIssue, ConfigIssueCode, Issue, StoreErrorOptions, FormatReason, RecordKind } from './errors/catalog.js';
 export type { Duration } from './util/duration.js';

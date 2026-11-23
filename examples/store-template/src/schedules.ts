@@ -10,6 +10,9 @@ import { bad, bool, check, checkJob, extOf, idOf, int, isObj, oneOf, payload, te
 
 type Body<T> = (tx: Tx, now: number) => T;
 
+const isBatch = (req: FireScheduleRequest | FireScheduleBatchRequest): req is FireScheduleBatchRequest =>
+  (req as { jobs?: unknown }).jobs !== undefined;
+
 /** A schedule key leaves room for the fired job id `sched:<key>:<tick>` inside 255 bytes. */
 const KEY = idOf(200);
 const MAX_LIST_LIMIT = 1000;
@@ -151,7 +154,8 @@ export function fireSchedule(
   if (tick !== (raw.nextRunAt !== undefined)) bad(op, 'nextRunAt is sent in tick mode only, and always there');
   if ((raw.nextRunAt === null) !== (raw.endedReason !== undefined)) bad(op, 'endedReason is sent when nextRunAt is null, and only then');
   if ((raw.job === undefined) === (raw.jobs === undefined)) bad(op, 'send exactly one of job and jobs');
-  const batch = 'jobs' in req;
+  // WHY: `jobs: undefined` is the single form, like a key that is left out.
+  const batch = isBatch(req);
   // WHY: the single-job form is the original request; only the batch form ends a schedule or bypasses the overlap policy.
   if (!batch && (raw.nextRunAt === null || raw.bypassOverlap !== undefined || raw.endedReason !== undefined)) bad(op, 'nextRunAt null, bypassOverlap and endedReason are sent with jobs');
   const jobs = batch ? req.jobs : [req.job];

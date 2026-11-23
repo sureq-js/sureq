@@ -13,6 +13,8 @@ export const PUBLIC_NAMES: string[] = [
   'ScheduleConflictError', 'QueueObliteratingError', 'QueueNotIdleError',
   // errors (runtime)
   'UnsupportedRuntimeError',
+  // errors (store version and migrations)
+  'StoreVersionError', 'MigrationChecksumError', 'MigrationLockTimeoutError',
   // error serialization
   'serializeError', 'deserializeError',
   // logger

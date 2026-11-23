@@ -25,7 +25,7 @@ import {
   bad, checkAdd, checkCancel, checkClaim, checkClean, checkComplete, checkDeleteSchedule, checkEnsureMeta, checkFail, checkFire, checkGetAttempts, checkId,
   checkIdRequest, checkList, checkListDue, checkListSchedules, checkNamespace, checkObliterate, checkPaused, checkPutSchedule, checkRedrive, checkRelease, checkRenew,
   checkScheduleKey, checkScope, checkSetProgress, checkStats, checkSweep, checkUpdate, checkRegisterWorker, checkHeartbeatWorker, checkWorkerId,
-  checkListWorkers, checkPurgeWorkers,
+  checkListWorkers, checkPurgeWorkers, isBatchFire,
 } from './validate.js';
 import { heartbeatWorker, listWorkers, purgeWorkers, registerWorker, type WorkerTable } from './workers.js';
 import { deleteSchedule, fire, type FireContext, getSchedule, listDue, listSchedules, putSchedule, type ScheduleTable } from './schedules.js';
@@ -439,7 +439,7 @@ export class MemoryStore implements Store {
     return this.#run('fireSchedule', () => {
       checkFire(req, this.capabilities.limits);
       const { now, data } = this.#begin('fireSchedule', scope);
-      for (const job of 'jobs' in req ? req.jobs : [req.job]) checkSafe('fireSchedule', job.runAt ?? now + (job.delayMs ?? 0), 'job runAt');
+      for (const job of isBatchFire(req) ? req.jobs : [req.job]) checkSafe('fireSchedule', job.runAt ?? now + (job.delayMs ?? 0), 'job runAt');
       const ctx = this.#scheduleJobs(scope, data, req.key, now);
       const res = fire(data.schedules, req, now, ctx);
       if (ctx.added()) this.#wake(data);

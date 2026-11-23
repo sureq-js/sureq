@@ -48,6 +48,9 @@ import {
   QueueObliteratingError,
   QueueNotIdleError,
   UnsupportedRuntimeError,
+  StoreVersionError,
+  MigrationChecksumError,
+  MigrationLockTimeoutError,
 } from '../../src/index.js';
 
 const root = resolve(import.meta.dirname, '../..');
@@ -60,6 +63,7 @@ const EXPECTED_CODES = [
   'JOB_CANCELLED', 'SHUTDOWN', 'JOB_STALLED', 'POISON_PILL', 'DUPLICATE_JOB', 'MERGE_CONFLICT', 'INVALID_MERGE_RESULT',
   'JOB_NOT_FOUND', 'JOB_REJECTED', 'FILTER_ERROR', 'ALREADY_SETTLED', 'BATCH_RESULT_MISMATCH', 'SCHEDULE_NOT_FOUND',
   'SCHEDULE_CONFLICT', 'QUEUE_OBLITERATING', 'QUEUE_NOT_IDLE', 'UNSUPPORTED_RUNTIME',
+  'STORE_VERSION', 'MIGRATION_CHECKSUM', 'MIGRATION_LOCK_TIMEOUT',
 ];
 
 const srcFiles = (dir: string): string[] =>
@@ -86,8 +90,8 @@ describe('errors (catalogue)', () => {
     expect(Object.keys(errorCatalogue).sort()).toEqual([...EXPECTED_CODES].sort());
   });
 
-  it('errors: the catalogue lists 42 codes and an unsupported runtime is not retryable', () => {
-    expect(Object.keys(errorCatalogue)).toHaveLength(42);
+  it('errors: the catalogue lists 45 codes and an unsupported runtime is not retryable', () => {
+    expect(Object.keys(errorCatalogue)).toHaveLength(45);
     const e = new UnsupportedRuntimeError();
     expect(e.code).toBe('UNSUPPORTED_RUNTIME');
     expect(e.message).toBe('SureQ requires Node.js; this runtime is not supported');
@@ -119,6 +123,25 @@ describe('errors (catalogue)', () => {
     const f = new StoreFormatError({ reason: 'too-new', found: 2, supported: 1, recordKind: 'job', recordId: 'x' });
     expect([f.reason, f.found, f.supported, f.recordKind, f.recordId]).toEqual(['too-new', 2, 1, 'job', 'x']);
     expect(f.toJSON().details).toEqual({ reason: 'too-new', found: 2, supported: 1, recordKind: 'job', recordId: 'x' });
+  });
+
+  it('errors: the version and migration errors carry their code and fields', () => {
+    const v = new StoreVersionError('too old', { found: '9.6', minimum: '12' });
+    expect([v.code, v.found, v.minimum, v.operation, v.retryable]).toEqual(['STORE_VERSION', '9.6', '12', 'open', false]);
+    expect(v).toBeInstanceOf(StoreError);
+    expect(isStoreError(v)).toBe(true);
+    expect(v.toJSON().details).toMatchObject({ found: '9.6', minimum: '12' });
+    const c = new MigrationChecksumError({ version: 3 });
+    expect([c.code, c.version]).toEqual(['MIGRATION_CHECKSUM', 3]);
+    expect(c).toBeInstanceOf(SureQError);
+    expect(c).not.toBeInstanceOf(StoreError);
+    expect(c.toJSON().details).toEqual({ version: 3 });
+    const l = new MigrationLockTimeoutError({ waitedMs: 5000 });
+    expect([l.code, l.waitedMs]).toEqual(['MIGRATION_LOCK_TIMEOUT', 5000]);
+    expect(l).toBeInstanceOf(SureQError);
+    expect(l.toJSON().details).toEqual({ waitedMs: 5000 });
+    const s = new StoreFormatError({ reason: 'missing', found: null, supported: 1, recordKind: 'schema' });
+    expect(s.recordKind).toBe('schema');
   });
 
   it('errors: StoreUnavailableError is a StoreError with retryable true', () => {
@@ -220,6 +243,9 @@ function sampleArgs(cls: typeof SureQError): unknown[] {
     [ScheduleConflictError, [{ key: 'SECRET-12345' }]],
     [QueueObliteratingError, [{ queue: 'q' }]],
     [QueueNotIdleError, [{ queue: 'q', active: 2 }]],
+    [StoreVersionError, ['m', { found: '9.6', minimum: '12' }]],
+    [MigrationChecksumError, [{ version: 3 }]],
+    [MigrationLockTimeoutError, [{ waitedMs: 5000 }]],
   ]);
   for (const c of [SureQError, SerializationError, DeserializationError, QueueClosedError, WorkerClosedError, InternalError, UnrecoverableError, RetryIfError, ShutdownError, StalledJobError, UnsupportedRuntimeError]) {
     table.set(c, ['m']);

@@ -4,6 +4,26 @@ All notable changes to `@sureq/core`. From 1.0, semver applies to the public API
 The store contract stays experimental and may change in a minor release until it is declared stable.
 1.0.0 is the first published release;
 
+## Unreleased
+
+The store contract grows with fields and rules that later features and database stores need. Every change is additive and `contractVersion` stays `1`: a queue run on the memory store behaves as before.
+
+**Added**
+- Reserved job fields `tags`, `context`, `codec`, `meta`, `ext` and `missedTicks` on `NewJob` and `JobRecord`. A store keeps each unchanged, defaults it to `null`, and keeps it through claim, retry, release, sweep and redrive. `ext` is JSON, at most `EXT_MAX_BYTES` (16 KiB) once serialized; a bigger or malformed value is a `StoreRequestError`.
+- Release reasons `shutdown`, `pause`, `gate`, `rate-limit`, `snooze` and `data-version`, recorded on the attempt. Only `snooze` increments `snoozeCount`; an unknown reason is a `StoreRequestError`.
+- `update` can patch `dataVersion` on a waiting job.
+- `pausedMs` on every request that closes an attempt (`complete`, `fail`, `release`, `cancel`, `sweep`), and optional `reason` and `pausedMs` on attempt records.
+- Schedule fields `missed`, `tolerance`, `catchUp`, `startAt`, `endAt`, `limit`, `endedReason` and `ext`, kept unchanged by every store.
+- `firstJob` on `putSchedule`: the schedule and its first job are inserted together; with `expectedRev` set it is a `StoreRequestError`.
+- `FireScheduleBatchRequest`: `fireSchedule` also takes `jobs` (any number, including none), `bypassOverlap`, and `nextRunAt: null` with `endedReason` to end the schedule. The result can be `advanced` (the tick moved on without a job) and reports `jobIds`. The single-job request is unchanged.
+- The capability flag `listIds`. A store written before it exists may leave it out; core reads a missing flag as `false`, a present one must be a boolean, and `defineCapabilities` and `MemoryStore` set it to `false`.
+- `StoreVersionError` (`STORE_VERSION`, a `StoreError`; `found`, `minimum`), `MigrationChecksumError` (`MIGRATION_CHECKSUM`; `version`) and `MigrationLockTimeoutError` (`MIGRATION_LOCK_TIMEOUT`; `waitedMs`), and the `'schema'` record kind for `StoreFormatError`.
+
+**Fixed**
+- A fire request with `jobs: undefined` is now the single form, like a request that leaves `jobs` out.
+
+**Note:** a custom store written against 1.0 must keep the reserved fields and reject unknown request and `NewJob` fields to pass the new conformance suite. Code that builds a wrapper from `Parameters<Store['fireSchedule']>` now sees a union of the single and batch requests.
+
 ## 1.0.3 - 2026-11-24
 
 Fixes from an end-to-end review of 1.0.2. No stored job format or store contract changes.

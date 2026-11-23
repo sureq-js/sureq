@@ -42,6 +42,11 @@ export interface StoreCapabilities {
   readonly deadlines: boolean;
   /** Reserved for a later release; leave it `false`. */
   readonly queueRecords: boolean;
+  /**
+   * The store can list job ids. A store written before this flag existed may leave it out, and core then reads it as `false`;
+   * `defineCapabilities` always sets it, so the object it returns has a boolean here.
+   */
+  readonly listIds?: boolean;
   /** `maxIdBytes`: longest job id in UTF-8 bytes (default 255, at least 36). `maxClaimLimit`: most jobs one `claim` returns (default 1000). */
   readonly limits: { readonly maxIdBytes: number; readonly maxClaimLimit: number };
 }
@@ -54,6 +59,8 @@ const FLAGS = [
   'archive', 'audit', 'metricsHistory', 'changeFeed', 'externalTransaction', 'migrations', 'singleNode', 'patch', 'deadlines',
   'queueRecords',
 ] as const;
+/** Flags added after the first release: a store may leave them out, and core reads a missing one as `false`. */
+const LATER_FLAGS = ['listIds'] as const;
 const DEFAULT_MAX_ID_BYTES = 255;
 const DEFAULT_MAX_CLAIM_LIMIT = 1000;
 const MIN_MAX_ID_BYTES = 36;
@@ -73,6 +80,9 @@ function issuesOf(value: unknown, mustBeFrozen: boolean): ConfigIssue[] {
     for (const flag of FLAGS) {
       if (value[flag] === undefined) add(flag, 'missing_option', `${flag} is required`);
       else if (typeof value[flag] !== 'boolean') add(flag, 'invalid_type', `${flag} must be a boolean`);
+    }
+    for (const flag of LATER_FLAGS) {
+      if (value[flag] !== undefined && typeof value[flag] !== 'boolean') add(flag, 'invalid_type', `${flag} must be a boolean`);
     }
     const limits = value['limits'];
     if (!isObject(limits)) {
@@ -112,12 +122,12 @@ export function validateCapabilities(value: unknown, scope: string): StoreCapabi
 }
 
 /** Build a store's capabilities: missing flags are false, limits default, and the result is deeply frozen. */
-export function defineCapabilities(c: CapabilitiesInput): StoreCapabilities {
+export function defineCapabilities(c: CapabilitiesInput): StoreCapabilities & { readonly listIds: boolean } {
   const src: Record<string, unknown> = isObject(c) ? c : {};
   // Only a left-out value is defaulted; anything given, `null` included, goes to `check` as it is.
   const orDefault = (v: unknown, fallback: unknown): unknown => (v === undefined ? fallback : v);
   const draft: Record<string, unknown> = {};
-  for (const flag of FLAGS) draft[flag] = orDefault(src[flag], false);
+  for (const flag of [...FLAGS, ...LATER_FLAGS]) draft[flag] = orDefault(src[flag], false);
   const given = src['limits'];
   if (given === undefined || isObject(given)) {
     const limits: Record<string, unknown> = {};
@@ -127,5 +137,5 @@ export function defineCapabilities(c: CapabilitiesInput): StoreCapabilities {
     draft['limits'] = given; // not an object: `check` reports it
   }
   check(isObject(c) ? draft : c, 'defineCapabilities', false);
-  return Object.freeze(draft) as unknown as StoreCapabilities;
+  return Object.freeze(draft) as unknown as StoreCapabilities & { readonly listIds: boolean };
 }

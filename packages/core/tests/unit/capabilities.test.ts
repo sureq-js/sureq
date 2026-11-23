@@ -100,8 +100,25 @@ describe('capabilities', () => {
     expect(issuesOf(() => new Producer('q', { store: withCaps({ ...c }) }))).toEqual([{ path: 'store.capabilities', code: 'invalid_value' }]);
   });
 
+  it('capabilities: a store written for 1.0 without listIds validates and reads it as false', () => {
+    const c = defineCapabilities({});
+    const { listIds: _later, ...oneZero } = c;
+    expect(validateCapabilities(Object.freeze(oneZero), 'store')).toBe(oneZero);
+    expect(c.listIds).toBe(false);
+    expect(defineCapabilities({ listIds: true }).listIds).toBe(true);
+    expect(() => new Queue('q', { store: new Proxy(new MemoryStore(), { get: (t, k) => (k === 'capabilities' ? Object.freeze(oneZero) : Reflect.get(t, k)) }) })).not.toThrow();
+    expect(new MemoryStore().capabilities.listIds).toBe(false);
+  });
+
+  it('capabilities: a non-boolean listIds is rejected', () => {
+    expect(issuesOf(() => defineCapabilities({ listIds: 'yes' } as never))).toEqual([{ path: 'listIds', code: 'invalid_type' }]);
+    expect(issuesOf(() => defineCapabilities({ listIds: null } as never))).toEqual([{ path: 'listIds', code: 'invalid_type' }]);
+    const c = defineCapabilities({});
+    expect(issuesOf(() => validateCapabilities(Object.freeze({ ...c, listIds: 1 }), 'store'))).toEqual([{ path: 'listIds', code: 'invalid_type' }]);
+  });
+
   it('capabilities: the six declared flags of the memory store are accepted', () => {
     const c = defineCapabilities({ transactions: true, skipLocked: true, notify: true, ttl: false, durable: false, shared: false });
-    expect(c).toEqual({ ...Object.fromEntries(FLAGS.map((f) => [f, false])), transactions: true, skipLocked: true, notify: true, limits: { maxIdBytes: 255, maxClaimLimit: 1000 } });
+    expect(c).toEqual({ ...Object.fromEntries(FLAGS.map((f) => [f, false])), listIds: false, transactions: true, skipLocked: true, notify: true, limits: { maxIdBytes: 255, maxClaimLimit: 1000 } });
   });
 });

@@ -4,6 +4,11 @@ All notable changes to `@sureq/store-test`, the conformance suite for SureQ stor
 `@sureq/core` peer dependency says which core versions it works with. Core's own changes are in
 [packages/core/CHANGELOG.md](../core/CHANGELOG.md).
 
+## Unreleased
+
+**Added**
+- The `reserved` group: reserved job and schedule fields and `ext` kept unchanged, release reasons, `dataVersion` patch, `pausedMs` on attempts, schedule `firstJob`, batch and ending fires, and unknown request fields rejected with `StoreRequestError`. A store written against 1.0 must keep the reserved fields and reject unknown fields to pass it.
+
 ## 1.0.2 - 2026-11-22
 
 **Fixed**

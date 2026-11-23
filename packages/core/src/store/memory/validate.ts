@@ -499,6 +499,10 @@ export function checkListDue(req: unknown): asserts req is { limit: number } {
   int('listDueSchedules', 'limit', req['limit'], 1, MAX_LIST_LIMIT);
 }
 
+/** The batch form of a fire request: `jobs` given, not left out or set to `undefined`. */
+export const isBatchFire = (req: FireScheduleRequest | FireScheduleBatchRequest): req is FireScheduleBatchRequest =>
+  (req as { jobs?: unknown }).jobs !== undefined;
+
 export function checkFire(req: unknown, limits: StoreCapabilities['limits']): asserts req is FireScheduleRequest | FireScheduleBatchRequest {
   const op = 'fireSchedule';
   fields(op, 'request', req, ['key', 'expectedRev', 'mode', 'nextRunAt', 'job', 'jobs', 'bypassOverlap', 'endedReason']);

@@ -39,7 +39,7 @@ export {
   CapabilityError, LeaseLostError, JobTimeoutError, JobCancelledError, ShutdownError, StalledJobError, PoisonPillError, DuplicateJobError,
   MergeConflictError, InvalidMergeResultError, JobNotFoundError, JobRejectedError, FilterError, AlreadySettledError, BatchResultMismatchError,
   ScheduleNotFoundError, ScheduleConflictError, QueueObliteratingError, QueueNotIdleError,
-  UnsupportedRuntimeError,
+  UnsupportedRuntimeError, StoreVersionError, MigrationChecksumError, MigrationLockTimeoutError,
 } from './errors/catalog.js';
 export type { ConfigIssue, ConfigIssueCode, Issue, StoreErrorOptions, FormatReason, RecordKind } from './errors/catalog.js';
 export { serializeError, deserializeError } from './serialize/error.js';
