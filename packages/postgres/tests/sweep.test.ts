@@ -210,6 +210,51 @@ describe('sweep', () => {
     expect(await attempts(c.seq)).toEqual([]);
   });
 
+  it('pg: a sweep that fails a singleton holder lets a requeued job with the same key take it', async () => {
+    for (const discard of [false, true]) {
+      const sc = scope();
+      const h = await claimed(sc, { singletonKey: 'k', maxAttempts: 1 });
+      time += 5;
+      const n = await claimed(sc, { singletonKey: 'k' });
+      // No store write leaves an active job holding its key (a claim gives it up); set it by hand, so the sweep meets
+      // a holder it fails (or deletes) in the same statement as a job of that key it requeues.
+      await pool.query(`UPDATE ${s}.jobs SET singleton_held = true WHERE seq = $1`, [h.seq]);
+      time += LEASE + 1;
+      const res = await store.sweep(sc, sweepReq(discard ? { deadLetter: false, retention: { discard: true } } : {}));
+      expect(res.swept.map((x) => [x.id, x.action])).toEqual([[h.id, 'failed'], [n.id, 'requeued']]);
+      if (discard) expect(await row(h.seq)).toBeUndefined();
+      else expect(await row(h.seq)).toMatchObject({ state: 'failed', singleton_held: false });
+      expect(await row(n.seq)).toMatchObject({ state: 'waiting', singleton_held: true });
+    }
+  });
+
+  it('pg: two jobs requeued by one sweep never both hold the same singleton key', async () => {
+    const sc = scope();
+    const jobs: JobRecord[] = [];
+    for (let i = 0; i < 3; i++) {
+      jobs.push(await claimed(sc, { singletonKey: 'k' }));
+      time += 5;
+    }
+    const other = await claimed(sc, { singletonKey: 'other' });
+    time += LEASE + 1;
+    const res = await store.sweep(sc, sweepReq());
+    expect(res.swept.map((x) => x.action)).toEqual(['requeued', 'requeued', 'requeued', 'requeued']);
+    // the first in expiry order takes the key, as one sweep after the other would
+    const held = async (key: string) =>
+      (await pool.query(`SELECT seq::int FROM ${s}.jobs WHERE namespace = $1 AND singleton_key = $2 AND singleton_held`, [sc.namespace, key])).rows;
+    expect(await held('k')).toEqual([{ seq: jobs[0]!.seq }]);
+    expect(await held('other')).toEqual([{ seq: other.seq }]);
+    // with the key held by a waiting job outside the sweep, no requeued job takes it
+    const again = (await store.claim(sc, claimReq({ limit: 4 }))).jobs;
+    expect(again).toHaveLength(4);
+    await store.add(sc, [job({ singletonKey: 'k' })]);
+    time += LEASE + 1;
+    await store.sweep(sc, sweepReq());
+    const holders = await held('k');
+    expect(holders).toHaveLength(1);
+    expect(jobs.map((j) => j.seq)).not.toContain(holders[0]!['seq']);
+  });
+
   it('pg: expired finals rows are deleted in batches', async () => {
     const spied = new pg.Pool({ connectionString: url, max: 2, options: `-c search_path=${s}` });
     const statements: string[] = [];

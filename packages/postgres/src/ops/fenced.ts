@@ -145,12 +145,13 @@ export async function runFenced(ctx: ReadContext, op: string, build: () => { sql
 
 /**
  * `cur.singleton_key`'s hold for a job going back to waiting or delayed: taken when no other job holds the key,
- * otherwise the job goes back without it.
+ * otherwise the job goes back without it. `letGo` (SQL on the other row `o`) names rows whose hold the same statement
+ * drops: they read the snapshot, so they still look held, but count as free.
  */
-export function takeHold(schema: string, j: string): string {
+export function takeHold(schema: string, j: string, letGo?: string): string {
   return `(${j}.singleton_key IS NOT NULL AND NOT EXISTS (
       SELECT 1 FROM ${ts(schema, 'jobs')} o WHERE o.namespace = $1 AND o.queue = $2 AND o.singleton_key = ${j}.singleton_key
-        AND o.singleton_held AND o.seq <> ${j}.seq))`;
+        AND o.singleton_held AND o.seq <> ${j}.seq${letGo ? ` AND NOT (${letGo})` : ''}))`;
 }
 
 /** The lease columns a closer clears. */

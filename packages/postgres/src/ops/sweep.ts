@@ -132,7 +132,10 @@ function sweepStatement(ctx: FencedContext, scope: Scope, req: SweepRequest): { 
     `error = CASE WHEN d.poison THEN ${arg(encodePayload(req.poisonError), 'bytea')}
           WHEN d.failed THEN ${arg(encodePayload(req.failError), 'bytea')} ELSE j.error END`,
     `retain_until = CASE WHEN d.failed THEN ${retain} ELSE j.retain_until END`,
-    `singleton_held = CASE WHEN d.failed THEN false ELSE ${takeHold(schema, 'j')} AND ${firstOfKey} END`,
+    // a job this sweep fails gives its key up, so a requeued job of that key may take it; `failing` and `del` run
+    // to their end before `requeued` writes a row, so the key's index entry is free by then
+    `singleton_held = CASE WHEN d.failed THEN false
+      ELSE ${takeHold(schema, 'j', 'o.seq IN (SELECT f.seq FROM d f WHERE f.failed)')} AND ${firstOfKey} END`,
     CLEAR_LEASE,
     'final_token = NULL, final_kind = NULL, final_state = NULL, final_run_at = NULL',
     `updated_at = ${T}, rev = j.rev + 1, attempts_truncated = ${truncated}`,
@@ -159,11 +162,17 @@ function sweepStatement(ctx: FencedContext, scope: Scope, req: SweepRequest): { 
         NOT due.lease_held AND (due.crash_count + 1 >= ${maxCrashes} OR due.attempt >= due.max_attempts) AS failed
       FROM due),
     ${cap}
-    upd AS (
+    failing AS (
       UPDATE ${jobs} j SET ${set.join(',\n        ')}
-      FROM d WHERE j.seq = d.seq AND j.token = d.token AND NOT (d.failed AND ${discard})
+      FROM d WHERE j.seq = d.seq AND j.token = d.token AND d.failed AND NOT ${discard}
       RETURNING j.seq),
-    del AS (DELETE FROM ${jobs} j USING d WHERE j.seq = d.seq AND d.failed AND ${discard} RETURNING j.seq)${attemptCtes}
+    del AS (DELETE FROM ${jobs} j USING d WHERE j.seq = d.seq AND d.failed AND ${discard} RETURNING j.seq),
+    requeued AS (
+      UPDATE ${jobs} j SET ${set.join(',\n        ')}
+      FROM d WHERE j.seq = d.seq AND j.token = d.token AND NOT d.failed
+        AND (SELECT count(*) FROM failing) + (SELECT count(*) FROM del) >= 0
+      RETURNING j.seq),
+    upd AS (SELECT seq FROM failing UNION ALL SELECT seq FROM requeued)${attemptCtes}
     SELECT g.obliterating, g.keep_ok, g.retain_ok, ${NOW_MS} AS now,
       EXISTS (SELECT 1 FROM ${jobs} j WHERE ${expired} AND j.seq NOT IN (SELECT seq FROM due)) AS skipped, x.id, x.token, x.lease_owner, x.failed,
       CASE WHEN x.lease_held THEN x.attempt - 1 ELSE x.attempt END AS new_attempt,
