@@ -1,6 +1,6 @@
 // Request checks (rule 3): every request is checked before anything is read or written; a bad request throws
 // `StoreRequestError`. Unknown fields are refused, so a field the store does not handle yet never slips through.
-import { StoreRequestError } from '@sureq/core';
+import { EXT_MAX_BYTES, StoreRequestError } from '@sureq/core';
 
 export type Pred = (v: unknown) => boolean;
 
@@ -15,6 +15,12 @@ export const bool: Pred = (v) => typeof v === 'boolean';
 export const payload: Pred = (v) => typeof v === 'string' || v instanceof Uint8Array;
 export const optPayload: Pred = (v) => v === null || payload(v);
 export const oneOf = (...values: unknown[]): Pred => (v) => values.includes(v);
+export const strings: Pred = (v) => v === null || (Array.isArray(v) && v.every((x) => typeof x === 'string'));
+const isJson = (v: unknown, depth = 0): boolean =>
+  depth <= 64 && (v === null || typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v)) ||
+    (Array.isArray(v) ? v.every((x) => isJson(x, depth + 1)) : isObj(v) && Object.getPrototypeOf(v) === Object.prototype && Object.values(v).every((x) => isJson(x, depth + 1))));
+/** A plain JSON object (or null) of at most `EXT_MAX_BYTES` UTF-8 bytes. */
+export const extOf: Pred = (v) => v === null || (isObj(v) && isJson(v) && new TextEncoder().encode(JSON.stringify(v)).length <= EXT_MAX_BYTES);
 export const idOf = (maxBytes: number): Pred => (v) => text(v) && new TextEncoder().encode(v as string).length <= maxBytes;
 
 /** The object has only the listed fields, each passing its check, and all of `required`. Unknown fields are refused. */
@@ -41,7 +47,7 @@ export function checkJob(op: string, job: unknown, maxIdBytes: number): void {
   check(op, 'job', job, {
     id: idOf(maxIdBytes), name: optText, data: payload, dataVersion: (v) => v === null || int(Number.MIN_SAFE_INTEGER)(v), formatVersion: int(1),
     priority: int(Number.MIN_SAFE_INTEGER), first: bool, delayMs: int(0), runAt: int(0), maxAttempts: int(1), backoff: optPayload, timeout: optPayload,
-    idempotencyKey: optText, keep: optPayload, uniqueWhile: oneOf('pending', 'retained'), onDuplicate: oneOf('ignore', 'replace', 'reject'),
+    idempotencyKey: optText, keep: optPayload, tags: strings, context: optPayload, codec: strings, meta: optPayload, ext: extOf, missedTicks: (v) => v === null || int(0)(v), uniqueWhile: oneOf('pending', 'retained'), onDuplicate: oneOf('ignore', 'replace', 'reject'),
     singletonKey: (v) => v === null || idOf(maxIdBytes)(v), defaulted: (v) => Array.isArray(v) && v.every((f) => ['priority', 'maxAttempts', 'backoff'].includes(f)),
   }, ['id', 'data', 'formatVersion', 'maxAttempts']);
   // WHY: `id#<seq>` is the key a superseded record moves to (history), so a new job may not take one.

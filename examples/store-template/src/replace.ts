@@ -14,7 +14,7 @@ function timeoutOf(v: JobRecord['timeout']): Record<string, number> | undefined 
 
 /** The record after `replace`: new data, plus only the fields the caller set (and did not just default). */
 export function applyReplace(existing: JobRecord, job: NewJob, now: number): JobRecord {
-  const set = (k: 'name' | 'priority' | 'maxAttempts' | 'dataVersion' | 'backoff' | 'timeout' | 'idempotencyKey' | 'keep'): boolean =>
+  const set = (k: 'name' | 'priority' | 'maxAttempts' | 'dataVersion' | 'backoff' | 'timeout' | 'idempotencyKey' | 'keep' | 'tags' | 'context' | 'codec' | 'meta' | 'ext' | 'missedTicks'): boolean =>
     Object.hasOwn(job, k) && !(job.defaulted as readonly string[] | undefined)?.includes(k);
   const next: JobRecord = { ...existing, data: job.data, rev: existing.rev + 1 };
   if (set('name')) next.name = job.name ?? null;
@@ -26,6 +26,12 @@ export function applyReplace(existing: JobRecord, job: NewJob, now: number): Job
   if (set('timeout')) next.timeout = was && given ? JSON.stringify({ ...was, ...given }) : job.timeout ?? null;
   if (set('idempotencyKey')) next.idempotencyKey = job.idempotencyKey ?? null;
   if (set('keep')) next.keep = job.keep ?? null;
+  if (set('tags')) next.tags = job.tags ?? null;
+  if (set('context')) next.context = job.context ?? null;
+  if (set('codec')) next.codec = job.codec ?? null;
+  if (set('meta')) next.meta = job.meta ?? null;
+  if (set('ext')) next.ext = job.ext ?? null;
+  if (set('missedTicks')) next.missedTicks = job.missedTicks ?? null;
   if (job.runAt !== undefined) next.runAt = job.runAt;
   else if (job.delayMs !== undefined) next.runAt = now + job.delayMs;
   next.state = next.runAt > now ? 'delayed' : 'waiting';

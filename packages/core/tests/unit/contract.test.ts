@@ -11,7 +11,7 @@ describe('contract', () => {
     expect(pkg.SUPPORTED_CONTRACT_VERSIONS).toBe(contract.SUPPORTED_CONTRACT_VERSIONS);
   });
 
-  it('contract: the contract module exports only the two version constants at runtime', () => {
-    expect(Object.keys(contract).sort()).toEqual(['STORE_CONTRACT_VERSION', 'SUPPORTED_CONTRACT_VERSIONS']);
+  it('contract: the contract module exports only the version constants and EXT_MAX_BYTES at runtime', () => {
+    expect(Object.keys(contract).sort()).toEqual(['EXT_MAX_BYTES', 'STORE_CONTRACT_VERSION', 'SUPPORTED_CONTRACT_VERSIONS']);
   });
 });

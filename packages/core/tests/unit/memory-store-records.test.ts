@@ -15,6 +15,7 @@ describe('memstore (add, get, list, counts)', () => {
     'maxAttempts', 'crashCount', 'lease', 'token', 'lastFinal', 'result', 'error', 'backoff', 'timeout', 'idempotencyKey', 'workerId',
     'uniqueWhile', 'singletonKey', 'singletonHeld', 'rev', 'createdAt', 'startedAt', 'finishedAt', 'deadLetter', 'retainUntil', 'keep',
     'progress', 'batchProgress', 'redriveCount', 'lastError', 'attemptsTruncated', 'scheduleKey', 'scheduledFor', 'cancelReason',
+    'tags', 'context', 'codec', 'meta', 'ext', 'missedTicks', 'snoozeCount',
   ].sort();
 
   it('memstore: add stores a record with formatVersion 1 and all _core fields', async () => {
@@ -23,14 +24,14 @@ describe('memstore (add, get, list, counts)', () => {
     expect(out!.status).toBe('added');
     const job = added(out);
     expect(Object.keys(job).sort()).toEqual(RECORD_KEYS);
-    expect(RECORD_KEYS).toHaveLength(41);
+    expect(RECORD_KEYS).toHaveLength(48);
     expect(job).toEqual({
       formatVersion: 1, namespace: 'n', queue: 'q', id: 'a', name: null, data: '{"n":1}', dataVersion: null, state: 'waiting',
       priority: 0, seq: 1, runAt: 1000, attempt: 0, maxAttempts: 5, crashCount: 0, lease: null, token: 0, lastFinal: null,
       result: null, error: null, backoff: null, timeout: null, idempotencyKey: null, workerId: null, uniqueWhile: 'pending', singletonKey: null,
       singletonHeld: false, rev: 1, createdAt: 1000, startedAt: null, finishedAt: null, deadLetter: null, retainUntil: null, keep: null,
       progress: null, batchProgress: null, redriveCount: 0, lastError: null, attemptsTruncated: 0, scheduleKey: null, scheduledFor: null,
-      cancelReason: null,
+      cancelReason: null, tags: null, context: null, codec: null, meta: null, ext: null, missedTicks: null, snoozeCount: 0,
     });
     expect(await store.get(SCOPE, 'a')).toEqual(job);
   });

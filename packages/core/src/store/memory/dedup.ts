@@ -92,7 +92,7 @@ function replaceTimeout(stored: JobRecord['timeout'], given: JobRecord['timeout'
   }
 }
 
-type Settable = 'name' | 'priority' | 'maxAttempts' | 'dataVersion' | 'backoff' | 'timeout' | 'idempotencyKey' | 'keep';
+type Settable = 'name' | 'priority' | 'maxAttempts' | 'dataVersion' | 'backoff' | 'timeout' | 'idempotencyKey' | 'keep' | 'tags' | 'context' | 'codec' | 'meta' | 'ext' | 'missedTicks';
 
 /**
  * The record after `replace`: new `data` plus only the fields the caller set (key present, not in
@@ -110,6 +110,12 @@ export function applyReplace(existing: JobRecord, job: NewJob, now: number): Job
   if (set('timeout')) next.timeout = replaceTimeout(existing.timeout, structuredClone(job.timeout ?? null));
   if (set('idempotencyKey')) next.idempotencyKey = job.idempotencyKey ?? null;
   if (set('keep')) next.keep = structuredClone(job.keep ?? null);
+  if (set('tags')) next.tags = structuredClone(job.tags ?? null);
+  if (set('context')) next.context = structuredClone(job.context ?? null);
+  if (set('codec')) next.codec = structuredClone(job.codec ?? null);
+  if (set('meta')) next.meta = structuredClone(job.meta ?? null);
+  if (set('ext')) next.ext = structuredClone(job.ext ?? null);
+  if (set('missedTicks')) next.missedTicks = job.missedTicks ?? null;
   if (job.runAt !== undefined) next.runAt = job.runAt;
   else if (job.delayMs !== undefined) next.runAt = now + job.delayMs;
   next.state = next.runAt > now ? 'delayed' : 'waiting';

@@ -6,6 +6,7 @@ import type {
   RegisterWorkerRequest, ReleaseRequest, RenewRequest, Scope, SetProgressRequest, SweepRequest, UpdateRequest,
 } from '../contract.js';
 import type { StoreOp } from './hooks.js';
+import { EXT_MAX_BYTES } from '../contract.js';
 import { STATES } from './transitions.js';
 
 // Every check throws StoreRequestError before the store reads or writes anything.
@@ -14,6 +15,7 @@ const SCOPE_KEYS = ['namespace', 'queue'];
 const NEW_JOB_KEYS = [
   'id', 'name', 'data', 'dataVersion', 'formatVersion', 'priority', 'first', 'delayMs', 'runAt', 'maxAttempts', 'backoff', 'timeout',
   'idempotencyKey', 'uniqueWhile', 'onDuplicate', 'singletonKey', 'defaulted', 'keep',
+  'tags', 'context', 'codec', 'meta', 'ext', 'missedTicks',
 ];
 const DEFAULTED = ['priority', 'maxAttempts', 'backoff'];
 const ADD_OPTS_KEYS = ['atomic'];
@@ -98,6 +100,34 @@ export function checkId(op: StoreOp, id: unknown, maxIdBytes?: number, name = 'i
   if (maxIdBytes !== undefined && encoder.encode(id).length > maxIdBytes) bad(op, `${name} must be at most ${maxIdBytes} UTF-8 bytes`);
 }
 
+function stringList(op: StoreOp, name: string, v: unknown): void {
+  if (v !== null && (!Array.isArray(v) || !v.every((x) => typeof x === 'string'))) bad(op, `${name} must be an array of strings or null`);
+}
+
+function isJson(v: unknown, depth = 0): boolean {
+  if (depth > 64) return false;
+  if (v === null || typeof v === 'string' || typeof v === 'boolean') return true;
+  if (typeof v === 'number') return Number.isFinite(v);
+  if (Array.isArray(v)) return v.every((x) => isJson(x, depth + 1));
+  if (typeof v !== 'object' || Object.getPrototypeOf(v) !== Object.prototype) return false;
+  return Object.values(v).every((x) => isJson(x, depth + 1));
+}
+
+/** The reserved fields: shapes only, the store never reads them; `ext` is also capped in bytes. */
+function checkReserved(op: StoreOp, job: Fields): void {
+  optional(job['tags'], () => stringList(op, 'tags', job['tags']));
+  optional(job['codec'], () => stringList(op, 'codec', job['codec']));
+  optional(job['context'], () => payload(op, 'context', job['context'], true));
+  optional(job['meta'], () => payload(op, 'meta', job['meta'], true));
+  optional(job['missedTicks'], () => {
+    if (job['missedTicks'] !== null) int(op, 'missedTicks', job['missedTicks'], 0);
+  });
+  const ext = job['ext'];
+  if (ext === undefined || ext === null) return;
+  if (typeof ext !== 'object' || Array.isArray(ext) || !isJson(ext)) bad(op, 'ext must be a JSON object or null');
+  if (encoder.encode(JSON.stringify(ext)).length > EXT_MAX_BYTES) bad(op, `ext must be at most ${EXT_MAX_BYTES} UTF-8 bytes of JSON`);
+}
+
 function checkNewJob(job: unknown, maxIdBytes: number, op: StoreOp = 'add'): void {
   fields(op, 'job', job, NEW_JOB_KEYS);
   checkId(op, job['id'], maxIdBytes);
@@ -117,6 +147,7 @@ function checkNewJob(job: unknown, maxIdBytes: number, op: StoreOp = 'add'): voi
   optional(job['timeout'], () => payload(op, 'timeout', job['timeout'], true));
   optional(job['keep'], () => payload(op, 'keep', job['keep'], true));
   optionalString(op, 'idempotencyKey', job['idempotencyKey']);
+  checkReserved(op, job);
   optional(job['uniqueWhile'], () => oneOf(op, 'uniqueWhile', job['uniqueWhile'], ['pending', 'retained']));
   optional(job['onDuplicate'], () => oneOf(op, 'onDuplicate', job['onDuplicate'], ['ignore', 'replace', 'reject']));
   const key = job['singletonKey'];

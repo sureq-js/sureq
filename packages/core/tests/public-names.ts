@@ -20,7 +20,7 @@ export const PUBLIC_NAMES: string[] = [
   // queue
   'Queue', 'Producer',
   // store contract
-  'STORE_CONTRACT_VERSION', 'SUPPORTED_CONTRACT_VERSIONS', 'defineCapabilities',
+  'STORE_CONTRACT_VERSION', 'SUPPORTED_CONTRACT_VERSIONS', 'EXT_MAX_BYTES', 'defineCapabilities',
   // memory store, unrecoverable brand check
   'MemoryStore', 'isUnrecoverable',
   // batches

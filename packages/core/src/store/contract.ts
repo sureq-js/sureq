@@ -1,4 +1,5 @@
 // store contract
+import type { JsonValue } from '../serialize/error.js';
 import type { StoreCapabilities } from './capabilities.js';
 
 /**
@@ -22,6 +23,11 @@ export type JobState = 'waiting' | 'delayed' | 'active' | 'completed' | 'failed'
  * @beta
  */
 export type StoreTime = number;
+/**
+ * The most UTF-8 bytes of JSON a job's `ext` may take; a store rejects more with `StoreRequestError`.
+ * @beta
+ */
+export const EXT_MAX_BYTES = 16_384;
 /**
  * Opaque job data, result or error bytes.
  * @beta
@@ -478,6 +484,41 @@ export interface JobRecord {
   * @beta
   */
   cancelReason: 'user' | null;
+  /**
+  * Reserved: free-form labels given at add, kept as given.
+  * @beta
+  */
+  tags: string[] | null;
+  /**
+  * Reserved: opaque context given at add, kept as given.
+  * @beta
+  */
+  context: Payload | null;
+  /**
+  * Reserved: names of the codecs the job was written with, kept as given.
+  * @beta
+  */
+  codec: string[] | null;
+  /**
+  * Reserved: opaque metadata given at add, kept as given.
+  * @beta
+  */
+  meta: Payload | null;
+  /**
+  * Reserved: a JSON object given at add, kept as given; at most `EXT_MAX_BYTES` of UTF-8 JSON.
+  * @beta
+  */
+  ext: Record<string, JsonValue> | null;
+  /**
+  * Reserved: how many schedule ticks were missed before this job, kept as given.
+  * @beta
+  */
+  missedTicks: number | null;
+  /**
+  * Reserved: how many times the job was snoozed; 0 until a store counts them.
+  * @beta
+  */
+  snoozeCount: number;
 }
 
 /**
@@ -575,6 +616,36 @@ export interface NewJob {
   * @beta
   */
   keep?: Payload | null;
+  /**
+  * Reserved: free-form labels given at add, kept as given.
+  * @beta
+  */
+  tags?: string[] | null;
+  /**
+  * Reserved: opaque context given at add, kept as given.
+  * @beta
+  */
+  context?: Payload | null;
+  /**
+  * Reserved: names of the codecs the job was written with, kept as given.
+  * @beta
+  */
+  codec?: string[] | null;
+  /**
+  * Reserved: opaque metadata given at add, kept as given.
+  * @beta
+  */
+  meta?: Payload | null;
+  /**
+  * Reserved: a JSON object given at add, kept as given; at most `EXT_MAX_BYTES` of UTF-8 JSON.
+  * @beta
+  */
+  ext?: Record<string, JsonValue> | null;
+  /**
+  * Reserved: how many schedule ticks were missed before this job, kept as given.
+  * @beta
+  */
+  missedTicks?: number | null;
 }
 
 /**

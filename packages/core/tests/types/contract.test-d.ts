@@ -48,7 +48,7 @@ describe('contract', () => {
       'runAt' | 'attempt' | 'maxAttempts' | 'crashCount' | 'lease' | 'token' | 'lastFinal' | 'result' | 'error' | 'backoff' | 'timeout' |
       'idempotencyKey' | 'workerId' | 'uniqueWhile' | 'singletonKey' | 'singletonHeld' | 'rev' | 'createdAt' | 'startedAt' | 'finishedAt' |
       'deadLetter' | 'retainUntil' | 'keep' | 'progress' | 'batchProgress' | 'redriveCount' | 'lastError' | 'attemptsTruncated' |
-      'scheduleKey' | 'scheduledFor' | 'cancelReason'
+      'scheduleKey' | 'scheduledFor' | 'cancelReason' | 'tags' | 'context' | 'codec' | 'meta' | 'ext' | 'missedTicks' | 'snoozeCount'
     >();
     expectTypeOf<JobRecord['data']>().toEqualTypeOf<Payload>();
     expectTypeOf<NonNullable<JobRecord['lease']>['held']>().toEqualTypeOf<boolean | undefined>();
@@ -65,7 +65,8 @@ describe('contract', () => {
     void bad;
     expectTypeOf<keyof NewJob>().toEqualTypeOf<
       'id' | 'name' | 'data' | 'dataVersion' | 'formatVersion' | 'priority' | 'first' | 'delayMs' | 'runAt' | 'maxAttempts' |
-      'backoff' | 'timeout' | 'idempotencyKey' | 'uniqueWhile' | 'onDuplicate' | 'singletonKey' | 'defaulted' | 'keep'
+      'backoff' | 'timeout' | 'idempotencyKey' | 'uniqueWhile' | 'onDuplicate' | 'singletonKey' | 'defaulted' | 'keep' |
+      'tags' | 'context' | 'codec' | 'meta' | 'ext' | 'missedTicks'
     >();
   });
 

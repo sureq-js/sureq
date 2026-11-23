@@ -117,7 +117,7 @@ const out = (rec: JobRecord): JobRecord => (checkStamp('job', rec), structuredCl
 /** Fields every new record starts with. */
 const NEW_RECORD_DEFAULTS = {
   deadLetter: null, retainUntil: null, keep: null, progress: null, batchProgress: null, redriveCount: 0, lastError: null,
-  attemptsTruncated: 0, scheduleKey: null, scheduledFor: null, cancelReason: null,
+  attemptsTruncated: 0, scheduleKey: null, scheduledFor: null, cancelReason: null, snoozeCount: 0,
 } as const satisfies Partial<JobRecord>;
 
 /** The writes an obliterating queue refuses, atomically with their own work. */
@@ -764,6 +764,12 @@ export class MemoryStore implements Store {
       startedAt: null,
       finishedAt: null,
       keep: structuredClone(job.keep ?? null),
+      tags: structuredClone(job.tags ?? null),
+      context: structuredClone(job.context ?? null),
+      codec: structuredClone(job.codec ?? null),
+      meta: structuredClone(job.meta ?? null),
+      ext: structuredClone(job.ext ?? null),
+      missedTicks: job.missedTicks ?? null,
     };
     data.records.set(rec.id, rec);
     this.#index(data, rec);

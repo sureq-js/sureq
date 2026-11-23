@@ -64,7 +64,7 @@ export { Queue } from './queue/queue.js';
 export { Producer } from './producer.js';
 export type { ProducerEvent } from './producer.js';
 export type { QueueBase } from './queue/base.js';
-export { STORE_CONTRACT_VERSION, SUPPORTED_CONTRACT_VERSIONS } from './store/contract.js';
+export { STORE_CONTRACT_VERSION, SUPPORTED_CONTRACT_VERSIONS, EXT_MAX_BYTES } from './store/contract.js';
 export type {
   Store, Scope, StoreTime, Payload, JobRecord, NewJob, AddOutcome, ClaimRequest, ClaimResult, ClaimBlocked, FencedRejection,
   RenewRequest, RenewResult, CompleteResult, FailRequest, FailResult, ReleaseRequest, ReleaseResult, SweepRequest, SweptJob,

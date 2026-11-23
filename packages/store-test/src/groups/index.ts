@@ -18,6 +18,7 @@ import { metaGroup } from './meta.js';
 import { poisonGroup } from './poison.js';
 import { progressGroup } from './progress.js';
 import { releaseGroup } from './release.js';
+import { reservedGroup } from './reserved.js';
 import { retentionGroup } from './retention.js';
 import { scheduleGroup } from './schedule.js';
 import { singletonGroup } from './singleton.js';
@@ -28,4 +29,4 @@ import type { ConformanceGroup } from './types.js';
 import { workersGroup } from './workers.js';
 
 /** Every group, in execution order. */
-export const GROUPS: ConformanceGroup[] = [contractGroup, capabilitiesGroup, claimGroup, leaseGroup, leaseConfigGroup, fencingGroup, progressGroup, sweepGroup, historyGroup, dlqGroup, poisonGroup, releaseGroup, batchGroup, cancelGroup, gpauseGroup, clockGroup, dedupGroup, singletonGroup, idemGroup, workersGroup, mergeGroup, metaGroup, statsGroup, scheduleGroup, adminGroup, retentionGroup, stressGroup];
+export const GROUPS: ConformanceGroup[] = [contractGroup, capabilitiesGroup, claimGroup, leaseGroup, leaseConfigGroup, fencingGroup, progressGroup, sweepGroup, historyGroup, dlqGroup, poisonGroup, releaseGroup, batchGroup, cancelGroup, gpauseGroup, clockGroup, dedupGroup, singletonGroup, idemGroup, workersGroup, mergeGroup, metaGroup, statsGroup, scheduleGroup, adminGroup, retentionGroup, reservedGroup, stressGroup];

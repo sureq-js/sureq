@@ -166,5 +166,7 @@ export function draftRecord(job: NewJob, scope: Scope, now: number): JobRecord {
     singletonKey: job.singletonKey ?? null, singletonHeld: false, rev: 1, createdAt: now, startedAt: null, finishedAt: null,
     deadLetter: null, retainUntil: null, keep: job.keep ?? null, progress: null, batchProgress: null, redriveCount: 0, lastError: null,
     attemptsTruncated: 0, scheduleKey: null, scheduledFor: null, cancelReason: null,
+    tags: job.tags ?? null, context: job.context ?? null, codec: job.codec ?? null, meta: job.meta ?? null, ext: job.ext ?? null,
+    missedTicks: job.missedTicks ?? null, snoozeCount: 0,
   };
 }

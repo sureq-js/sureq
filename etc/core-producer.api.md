@@ -743,12 +743,15 @@ export interface JobRecord {
     backoff: Payload | null;
     batchProgress: StoredProgress | null;
     cancelReason: 'user' | null;
+    codec: string[] | null;
+    context: Payload | null;
     crashCount: number;
     createdAt: StoreTime;
     data: Payload;
     dataVersion: number | null;
     deadLetter: DeadLetterInfo | null;
     error: Payload | null;
+    ext: Record<string, JsonValue> | null;
     finishedAt: StoreTime | null;
     formatVersion: number;
     id: string;
@@ -769,6 +772,8 @@ export interface JobRecord {
         held?: boolean;
     } | null;
     maxAttempts: number;
+    meta: Payload | null;
+    missedTicks: number | null;
     name: string | null;
     namespace: string;
     priority: number;
@@ -784,8 +789,10 @@ export interface JobRecord {
     seq: number;
     singletonHeld: boolean;
     singletonKey: string | null;
+    snoozeCount: number;
     startedAt: StoreTime | null;
     state: JobState;
+    tags: string[] | null;
     timeout: Payload | null;
     token: number;
     uniqueWhile: 'pending' | 'retained';
@@ -982,21 +989,27 @@ export type NamespaceScope = Pick<Scope, 'namespace'>;
 // @beta
 export interface NewJob {
     backoff?: Payload | null;
+    codec?: string[] | null;
+    context?: Payload | null;
     data: Payload;
     dataVersion?: number | null;
     defaulted?: ReadonlyArray<'priority' | 'maxAttempts' | 'backoff'>;
     delayMs?: number;
+    ext?: Record<string, JsonValue> | null;
     first?: boolean;
     formatVersion: number;
     id: string;
     idempotencyKey?: string | null;
     keep?: Payload | null;
     maxAttempts: number;
+    meta?: Payload | null;
+    missedTicks?: number | null;
     name?: string | null;
     onDuplicate?: 'ignore' | 'replace' | 'reject';
     priority?: number;
     runAt?: StoreTime;
     singletonKey?: string | null;
+    tags?: string[] | null;
     timeout?: Payload | null;
     uniqueWhile?: 'pending' | 'retained';
 }
