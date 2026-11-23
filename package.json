@@ -15,7 +15,7 @@
   ],
   "scripts": {
     "prepare": "husky",
-    "build": "npm run build -w @sureq/core && npm run build -w @sureq/store-test",
+    "build": "npm run build -w @sureq/core && npm run build -w @sureq/store-test && npm run build -w @sureq/postgres",
     "lint": "eslint . && node scripts/check-neutral.mjs packages/core/src",
     "check:neutral": "npm run build && node scripts/check-neutral.mjs packages/core/src packages/core/dist",
     "typecheck": "npm run typecheck --workspaces --if-present",
