@@ -56,7 +56,7 @@ const COLUMNS: Record<string, Record<string, string>> = {
     progress: 'bytea', progress_at: 'timestamptz', batch_progress: 'bytea', batch_progress_at: 'timestamptz',
     attempts_truncated: 'int4', schedule_key: 'text', scheduled_for: 'timestamptz', cancel_reason: 'text', tags: '_text',
     context: 'bytea', codec: '_text', meta: 'bytea', ext: 'jsonb', missed_ticks: 'int4', snooze_count: 'int4',
-    updated_at: 'timestamptz',
+    superseded: 'bool', updated_at: 'timestamptz',
   },
   attempts: {
     job_seq: 'int8', token: 'int8', namespace: 'text', queue: 'text', job_id: 'text', format_version: 'int4', attempt: 'int4',
@@ -106,6 +106,20 @@ describe('schema', () => {
     for (const name of [...JOB_INDEXES, 'schedules_due', 'workers_heartbeat', 'finals_expiry']) expect(names).toContain(name);
     const fifo = await pool.query<{ indexdef: string }>(`SELECT indexdef FROM pg_indexes WHERE schemaname = $1 AND indexname = 'jobs_claim_fifo'`, [schema]);
     expect(fifo.rows[0]?.indexdef).toMatch(/\(namespace, queue, priority DESC, seq\) WHERE \(state = 'waiting'::text\)/);
+  });
+
+  it('migrations: superseded rows leave the indexes of live reads and stay in jobs_dead', async () => {
+    const schema = await migrated();
+    const { rows } = await pool.query<{ indexname: string; indexdef: string }>(
+      `SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = $1 AND tablename = 'jobs'`,
+      [schema],
+    );
+    const def = new Map(rows.map((r) => [r.indexname, r.indexdef]));
+    for (const name of ['jobs_id_lookup', 'jobs_state', 'jobs_finished', 'jobs_retain']) expect(def.get(name)).toMatch(/NOT superseded/);
+    // a superseded row is finished, so the claim, delayed, waiting and sweep indexes never hold one
+    for (const name of ['jobs_id_holding', 'jobs_claim_fifo', 'jobs_claim_lifo', 'jobs_delayed', 'jobs_waiting_runat', 'jobs_sweep', 'jobs_singleton', 'jobs_dead', 'jobs_changed']) {
+      expect(def.get(name)).not.toMatch(/superseded/);
+    }
   });
 
   it('migrations: migration 0001 gives every store record field a column of the right type', async () => {

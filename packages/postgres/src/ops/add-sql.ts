@@ -96,7 +96,7 @@ export function insertCte(schema: string, scope: [string, string], t: string, ga
 export function supersedeCtes(schema: string, where: string, t: string, ttlParam: string): string {
   const ttl = `${ttlParam}::bigint * interval '1 millisecond'`;
   return `sup AS (
-    UPDATE ${ts(schema, 'jobs')} j SET id = j.id || '#' || j.seq
+    UPDATE ${ts(schema, 'jobs')} j SET id = j.id || '#' || j.seq, superseded = true
     WHERE ${where}
     RETURNING j.namespace, j.queue, left(j.id, -(length(j.seq::text) + 1)) AS old_id, j.seq, j.final_token, j.final_kind,
       j.final_state, j.final_run_at, j.finished_at),

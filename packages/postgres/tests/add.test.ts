@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import pg from 'pg';
 import { QueueObliteratingError, StoreRequestError } from '@sureq/core';
 import type { AddOutcome, JobRecord, NewJob, Scope } from '@sureq/core';
@@ -194,8 +194,8 @@ describe('add', () => {
     expect(next.seq).toBeGreaterThan(old.seq);
     expect((await store.get(sc, old.id))!.seq).toBe(next.seq);
     expect(await store.get(sc, `${old.id}#${old.seq}`)).toBeNull();
-    const { rows } = await pool.query(`SELECT id, state FROM ${s}.jobs WHERE seq = $1`, [old.seq]);
-    expect(rows[0]).toEqual({ id: `${old.id}#${old.seq}`, state: 'completed' });
+    const { rows } = await pool.query(`SELECT id, state, superseded FROM ${s}.jobs WHERE seq = $1`, [old.seq]);
+    expect(rows[0]).toEqual({ id: `${old.id}#${old.seq}`, state: 'completed', superseded: true });
     const fin = await pool.query(`SELECT token, kind, seq, outcome FROM ${s}.finals WHERE namespace = $1 AND id = $2`, [sc.namespace, old.id]);
     expect(fin.rows).toEqual([{ token: '1', kind: 'complete', seq: String(old.seq), outcome: { state: 'completed' } }]);
   });
@@ -338,10 +338,37 @@ describe('pg', () => {
     await setRow(sc, dead.id, `${finish('failed')}, dead_letter_at = to_timestamp($4 / 1000.0), dead_letter_reason = 'exhausted'`, [time]);
     const next = added(await one(sc, { id: dead.id, data: '"new"' }));
     expect(next.seq).not.toBe(dead.seq);
-    const { rows } = await pool.query(`SELECT id, state, dead_letter_reason, ${epochMs('dead_letter_at')} AS at FROM ${s}.jobs WHERE seq = $1`, [dead.seq]);
-    expect(rows[0]).toEqual({ id: `${dead.id}#${dead.seq}`, state: 'failed', dead_letter_reason: 'exhausted', at: String(time) });
+    const { rows } = await pool.query(
+      `SELECT id, state, superseded, dead_letter_reason, ${epochMs('dead_letter_at')} AS at FROM ${s}.jobs WHERE seq = $1`,
+      [dead.seq],
+    );
+    expect(rows[0]).toEqual({ id: `${dead.id}#${dead.seq}`, state: 'failed', superseded: true, dead_letter_reason: 'exhausted', at: String(time) });
     expect((await store.get(sc, dead.id))!.data).toBe('"new"');
     expect(await rowCount(sc)).toBe(2);
+  });
+
+  it('pg: re-adding an existing id or key raises no server error and takes no sequence value', async () => {
+    const sc = scope();
+    const a = added(await one(sc, { singletonKey: 'k' }));
+    const seqs = async (): Promise<unknown[]> =>
+      (await pool.query(`SELECT (SELECT last_value FROM ${s}.seq_next) AS next, (SELECT last_value FROM ${s}.seq_low) AS low`)).rows;
+    const before = await seqs();
+    const failures: unknown[] = [];
+    const original = pg.Client.prototype.query;
+    const spy = vi.spyOn(pg.Client.prototype, 'query').mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+      const result = (original as (...a: unknown[]) => unknown).apply(this, args);
+      if (result instanceof Promise) result.catch((error: unknown) => failures.push(error));
+      return result as never;
+    });
+    try {
+      const out = await store.add(sc, [job({ id: a.id }), job({ singletonKey: 'k', first: true })]);
+      expect(out.map((o) => dup(o).by)).toEqual(['id', 'singletonKey']);
+      expect(dup(await one(sc, { id: a.id, onDuplicate: 'reject' })).action).toBe('rejected');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(failures).toEqual([]);
+    expect(await seqs()).toEqual(before);
   });
 
   it('pg: addBulk of 1000 uses at most three round trips; atomic rolls back everything on rejection', async () => {

@@ -69,24 +69,29 @@ CREATE TABLE jobs (
   ext jsonb NULL,
   missed_ticks int NULL,
   snooze_count int NOT NULL DEFAULT 0,
+  -- A finished record whose id a new job took: it lives on under `id#<seq>` (history, dead letter), but is no longer
+  -- the job of that id, so no read of live jobs sees it.
+  superseded boolean NOT NULL DEFAULT false,
   -- State changes only; renew and progress writes leave it alone.
   updated_at timestamptz NOT NULL
 ) WITH (fillfactor = 80, autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.02);
 
--- Each index serves a named operation; partial indexes keep a row in as few of them as possible.
+-- Each index serves a named operation; partial indexes keep a row in as few of them as possible. A superseded row is
+-- always finished, so it is never in the claim, delayed, waiting or sweep indexes; it stays in jobs_dead (it is still
+-- a dead letter) and leaves the indexes of live reads.
 CREATE UNIQUE INDEX jobs_id_holding ON jobs (namespace, queue, id)
   WHERE state IN ('waiting', 'delayed', 'active') OR unique_while = 'retained';
-CREATE INDEX jobs_id_lookup ON jobs (namespace, queue, id, seq DESC);
+CREATE INDEX jobs_id_lookup ON jobs (namespace, queue, id, seq DESC) WHERE NOT superseded;
 CREATE INDEX jobs_claim_fifo ON jobs (namespace, queue, priority DESC, seq) WHERE state = 'waiting';
 CREATE INDEX jobs_claim_lifo ON jobs (namespace, queue, priority DESC, seq DESC) WHERE state = 'waiting';
 CREATE INDEX jobs_delayed ON jobs (namespace, queue, run_at) WHERE state = 'delayed';
 CREATE INDEX jobs_waiting_runat ON jobs (namespace, queue, run_at) WHERE state = 'waiting';
 CREATE INDEX jobs_sweep ON jobs (namespace, queue, lease_expires_at) WHERE state = 'active';
 CREATE UNIQUE INDEX jobs_singleton ON jobs (namespace, queue, singleton_key) WHERE singleton_held;
-CREATE INDEX jobs_state ON jobs (namespace, queue, state, seq);
+CREATE INDEX jobs_state ON jobs (namespace, queue, state, seq) WHERE NOT superseded;
 CREATE INDEX jobs_finished ON jobs (namespace, queue, state, finished_at, seq)
-  WHERE state IN ('completed', 'failed', 'cancelled');
-CREATE INDEX jobs_retain ON jobs (namespace, queue, retain_until) WHERE retain_until IS NOT NULL;
+  WHERE state IN ('completed', 'failed', 'cancelled') AND NOT superseded;
+CREATE INDEX jobs_retain ON jobs (namespace, queue, retain_until) WHERE retain_until IS NOT NULL AND NOT superseded;
 CREATE INDEX jobs_dead ON jobs (namespace, queue, dead_letter_at, seq) WHERE dead_letter_at IS NOT NULL;
 CREATE INDEX jobs_changed ON jobs (namespace, queue, updated_at);
 

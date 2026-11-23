@@ -43,16 +43,18 @@ export async function add(ctx: AddContext, scope: Scope, jobs: NewJob[], opts?: 
   const atomic = opts?.atomic === true;
   const key = `${scope.namespace}\u0000${scope.queue}`;
   for (let attempt = 1; ; attempt++) {
+    // each try that failed wrote nothing, so only the last one decides whether the outcome is unknown
+    const progress: Progress = { sent: false };
     try {
       if (!overlaps(jobs)) {
-        const fast = await addFast(ctx, scope, jobs, !ctx.ensured.has(key));
+        const fast = await addFast(ctx, scope, jobs, !ctx.ensured.has(key), progress);
         if (fast.status === 'done') {
           ctx.ensured.add(key);
           return fast.outcomes;
         }
         if (fast.status === 'no-queue-row') ctx.ensured.delete(key);
       }
-      const outcomes = await addSlow(ctx, scope, jobs, atomic);
+      const outcomes = await addSlow(ctx, scope, jobs, atomic, progress);
       ctx.ensured.add(key);
       return outcomes;
     } catch (error) {
@@ -66,7 +68,7 @@ export async function add(ctx: AddContext, scope: Scope, jobs: NewJob[], opts?: 
           outcomeUnknown: false,
         });
       }
-      throw mapPgError(error, OP, true);
+      throw mapPgError(error, OP, progress.sent);
     }
   }
 }
@@ -87,6 +89,11 @@ function overlaps(jobs: readonly NewJob[]): boolean {
 }
 
 
+/** Whether a write of the current try has been sent, for `outcomeUnknown`. */
+interface Progress {
+  sent: boolean;
+}
+
 type FastResult = { status: 'done'; outcomes: AddOutcome[] } | { status: 'conflict' } | { status: 'no-queue-row' };
 
 const isConflict = (error: unknown): boolean => {
@@ -94,42 +101,58 @@ const isConflict = (error: unknown): boolean => {
   return e.code === '23505' && (e.constraint === 'jobs_id_holding' || e.constraint === 'jobs_singleton');
 };
 
-/** The one-statement add for inputs that meet no existing row; `conflict` when one does (nothing was written). */
-async function addFast(ctx: AddContext, scope: Scope, jobs: readonly NewJob[], ensureQueue: boolean): Promise<FastResult> {
+/**
+ * The one-statement add for inputs that meet no existing row. The statement first looks for a row holding one of the
+ * inputs' ids or keys; when there is one it writes nothing (no sequence value is taken) and answers `conflict`. A
+ * unique-index error is left only for a concurrent add that commits a holder this statement could not see.
+ */
+async function addFast(ctx: AddContext, scope: Scope, jobs: readonly NewJob[], ensureQueue: boolean, progress: Progress): Promise<FastResult> {
   const { schema } = ctx;
   const params: unknown[] = [scope.namespace, scope.queue, ctx.finalsTtlMs];
   const clock = clockCte(params, ctx.clock);
   const t = '(SELECT t FROM c)';
   const input = inputCte(params, jobs.map((job) => inputRow(job)));
+  const jobsTable = ts(schema, 'jobs');
   // The marker of a queue row this statement inserts is false; a row it cannot see at all is the slow path's to handle.
   const queueRow = ensureQueue
-    ? `qi AS (INSERT INTO ${ts(schema, 'queues')} (namespace, queue, updated_at) VALUES ($1, $2, ${t})
+    ? `qi AS (INSERT INTO ${ts(schema, 'queues')} (namespace, queue, updated_at) SELECT $1, $2, ${t} WHERE NOT (SELECT hit FROM x)
          ON CONFLICT DO NOTHING RETURNING obliterating),`
     : '';
   const marker = ensureQueue ? 'COALESCE((SELECT obliterating FROM q), (SELECT obliterating FROM qi))' : '(SELECT obliterating FROM q)';
-  const go = '(SELECT obliterating = false AND NOT too_far FROM g)';
-  const sql = `WITH ${clock}, ${queueRow}
-    q AS (SELECT obliterating FROM ${ts(schema, 'queues')} WHERE namespace = $1 AND queue = $2 FOR SHARE),
+  const go = '(SELECT obliterating = false AND NOT too_far AND NOT hit FROM g)';
+  const sql = `WITH ${clock},
     ${input},
-    g AS (SELECT ${marker} AS obliterating,
+    x AS (SELECT EXISTS (
+        SELECT 1 FROM ${jobsTable} h WHERE h.namespace = $1 AND h.queue = $2 AND h.id IN (SELECT id FROM u) AND NOT h.superseded
+          AND (h.state IN ('waiting', 'delayed', 'active') OR h.unique_while = 'retained')
+      ) OR EXISTS (
+        SELECT 1 FROM ${jobsTable} h WHERE h.namespace = $1 AND h.queue = $2 AND h.singleton_held
+          AND h.singleton_key IN (SELECT singleton_key FROM u WHERE singleton_key IS NOT NULL)
+      ) AS hit),
+    ${queueRow}
+    q AS (SELECT obliterating FROM ${ts(schema, 'queues')} WHERE namespace = $1 AND queue = $2 FOR SHARE),
+    g AS (SELECT ${marker} AS obliterating, (SELECT hit FROM x) AS hit,
       COALESCE((SELECT bool_or(${epochMs(t)} + u.delay_ms > ${MAX_SAFE}) FROM u), false) AS too_far),
     ${supersedeCtes(
       schema,
-      `j.namespace = $1 AND j.queue = $2 AND j.id IN (SELECT id FROM u)
+      `j.namespace = $1 AND j.queue = $2 AND j.id IN (SELECT id FROM u) AND NOT j.superseded
        AND j.state IN ('completed', 'failed', 'cancelled') AND j.unique_while = 'pending' AND ${go}`,
       t,
       '$3',
     )},
     ${insertCte(schema, ['$1', '$2'], t, go)}
-    SELECT g.obliterating AS queue_obliterating, g.too_far AS queue_too_far, ins.* FROM g LEFT JOIN ins ON true`;
+    SELECT g.obliterating AS queue_obliterating, g.too_far AS queue_too_far, g.hit AS queue_hit, ins.* FROM g LEFT JOIN ins ON true`;
   let rows: Record<string, unknown>[];
+  progress.sent = true;
   try {
     rows = (await ctx.pool.query(sql, params)).rows;
   } catch (error) {
+    // a holder committed by a concurrent add after this statement's snapshot: nothing was written
     if (isConflict(error)) return { status: 'conflict' };
     throw error;
   }
   const head = rows[0];
+  if (head?.['queue_hit'] === true) return { status: 'conflict' };
   if (head?.['queue_too_far'] === true) throw new StoreRequestError('delayMs puts runAt beyond the safe integer range', { operation: OP });
   if (head?.['queue_obliterating'] === true) throw new QueueObliteratingError({ queue: scope.queue });
   if (head?.['queue_obliterating'] !== false) return { status: 'no-queue-row' };
@@ -143,12 +166,14 @@ async function addFast(ctx: AddContext, scope: Scope, jobs: readonly NewJob[], e
  * duplicate) its answer stands, as of that statement. Otherwise one transaction locks the rows, plans again over what
  * it locked and writes the plan.
  */
-async function addSlow(ctx: AddContext, scope: Scope, jobs: readonly NewJob[], atomic: boolean): Promise<AddOutcome[]> {
+async function addSlow(ctx: AddContext, scope: Scope, jobs: readonly NewJob[], atomic: boolean, progress: Progress): Promise<AddOutcome[]> {
+  progress.sent = false;
   const peek = await readAndPlan(ctx, ctx.pool, scope, jobs, atomic, false);
   if (!needsWrite(peek)) return answer(peek, jobs);
   const client = await ctx.pool.connect();
   let broken = false;
   try {
+    progress.sent = true;
     await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');
     const { plan, now } = await readAndPlan(ctx, client, scope, jobs, atomic, true);
     if (needsWrite({ plan, now })) await writePlan(ctx, client, scope, plan, now);
@@ -217,8 +242,9 @@ async function readAndPlan(
       `WITH ${clock},
          q AS (SELECT obliterating FROM ${ts(schema, 'queues')} WHERE namespace = $1 AND queue = $2${lock ? ' FOR SHARE' : ''}),
          j AS (SELECT ${jobColumnsAt('(SELECT t FROM c)')} FROM ${ts(schema, 'jobs')}
-               WHERE namespace = $1 AND queue = $2 AND (id = ANY($3::text[]) OR (singleton_held AND singleton_key = ANY($4::text[])))
-               ${lock ? 'FOR UPDATE' : ''})
+               WHERE namespace = $1 AND queue = $2 AND NOT superseded
+                 AND (id = ANY($3::text[]) OR (singleton_held AND singleton_key = ANY($4::text[])))
+               ${lock ? 'ORDER BY seq FOR UPDATE' : ''})
        SELECT (SELECT obliterating FROM q) AS queue_obliterating, (SELECT ${epochMs('t')} FROM c) AS queue_now, j.*
        FROM (SELECT 1) one LEFT JOIN j ON true`,
       params,
