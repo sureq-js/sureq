@@ -219,9 +219,10 @@ export const dlqGroup: ConformanceGroup = {
       // five jobs in seq order, failed third, first, fifth and second together, then fourth: priorities make the claims take them so
       const names = ['a', 'b', 'a', 'c', 'd'];
       const priorities = [4, 2, 5, 1, 3];
-      const jobs = await Promise.all(names.map((name, i) => env.addJobs(s, 1, { name, priority: priorities[i]!, maxAttempts: 1 }).then((r) => r[0]!)));
-      jobs.sort((x, y) => x.seq - y.seq);
-      const [j1, j2, j3, j4, j5] = jobs.map((j) => j.id) as [string, string, string, string, string];
+      // added one at a time: concurrent adds may commit out of order on a SQL store, so seq would not follow `names`
+      const jobs: string[] = [];
+      for (const [i, name] of names.entries()) jobs.push((await env.addJobs(s, 1, { name, priority: priorities[i]!, maxAttempts: 1 }))[0]!.id);
+      const [j1, j2, j3, j4, j5] = jobs as [string, string, string, string, string];
       await failNext(env, s, { reason: 'exhausted' });
       await env.elapse(1000);
       await failNext(env, s, { reason: 'unrecoverable' });
