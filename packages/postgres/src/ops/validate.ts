@@ -1,0 +1,143 @@
+import { EXT_MAX_BYTES, StoreRequestError } from '@sureq/core';
+import type { NewJob, Payload, Scope } from '@sureq/core';
+
+// Request checks: each throws StoreRequestError before anything is sent to the database. They follow the rules the
+// memory store applies, which core does not export.
+
+const SCOPE_KEYS = ['namespace', 'queue'];
+const NEW_JOB_KEYS = [
+  'id', 'name', 'data', 'dataVersion', 'formatVersion', 'priority', 'first', 'delayMs', 'runAt', 'maxAttempts', 'backoff', 'timeout',
+  'idempotencyKey', 'uniqueWhile', 'onDuplicate', 'singletonKey', 'defaulted', 'keep', 'tags', 'context', 'codec', 'meta', 'ext',
+  'missedTicks',
+];
+const DEFAULTED = ['priority', 'maxAttempts', 'backoff'];
+const ADD_OPTS_KEYS = ['atomic'];
+// The 32-bit integer columns.
+const INT32_MIN = -2147483648;
+const INT32_MAX = 2147483647;
+
+/** `id#<seq>`: the key a superseded record moves to. */
+export const HISTORY_KEY = /#-?\d+$/;
+
+const encoder = new TextEncoder();
+type Fields = Record<string, unknown>;
+
+function bad(op: string, message: string): never {
+  throw new StoreRequestError(message, { operation: op });
+}
+
+/** A plain object whose keys are all in `allowed`; a key set to `undefined` counts as absent. */
+function fields(op: string, what: string, v: unknown, allowed: readonly string[]): asserts v is Fields {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) bad(op, `${what} must be an object`);
+  for (const [key, value] of Object.entries(v)) if (value !== undefined && !allowed.includes(key)) bad(op, `unknown field ${what}.${key}`);
+}
+
+function int(op: string, name: string, v: unknown, min = Number.MIN_SAFE_INTEGER, max = Number.MAX_SAFE_INTEGER): void {
+  if (!Number.isSafeInteger(v) || (v as number) < min || (v as number) > max) bad(op, `${name} must be an integer from ${min} to ${max}`);
+}
+
+const isPayload = (v: unknown): v is Payload => typeof v === 'string' || v instanceof Uint8Array;
+
+function payload(op: string, name: string, v: unknown, nullable: boolean): void {
+  if (!isPayload(v) && !(nullable && v === null)) bad(op, `${name} must be a string or Uint8Array${nullable ? ' or null' : ''}`);
+}
+
+function oneOf(op: string, name: string, v: unknown, allowed: readonly unknown[]): void {
+  if (!allowed.includes(v)) bad(op, `${name} must be one of ${allowed.join(', ')}`);
+}
+
+function optional(v: unknown, check: () => void): void {
+  if (v !== undefined) check();
+}
+
+function optionalString(op: string, name: string, v: unknown): void {
+  if (v !== undefined && v !== null && typeof v !== 'string') bad(op, `${name} must be a string or null`);
+}
+
+function stringList(op: string, name: string, v: unknown): void {
+  if (v !== null && (!Array.isArray(v) || !v.every((x) => typeof x === 'string'))) bad(op, `${name} must be an array of strings or null`);
+}
+
+function isJson(v: unknown, depth = 0): boolean {
+  if (depth > 64) return false;
+  if (v === null || typeof v === 'string' || typeof v === 'boolean') return true;
+  if (typeof v === 'number') return Number.isFinite(v);
+  if (Array.isArray(v)) return v.every((x) => isJson(x, depth + 1));
+  if (typeof v !== 'object' || Object.getPrototypeOf(v) !== Object.prototype) return false;
+  return Object.values(v).every((x) => isJson(x, depth + 1));
+}
+
+export function checkScope(op: string, scope: unknown): asserts scope is Scope {
+  fields(op, 'scope', scope, SCOPE_KEYS);
+  for (const key of SCOPE_KEYS) {
+    if (typeof scope[key] !== 'string' || scope[key] === '') bad(op, `scope.${key} must be a non-empty string`);
+  }
+}
+
+/** A non-empty string, at most `maxIdBytes` UTF-8 bytes when given. */
+export function checkId(op: string, id: unknown, maxIdBytes?: number, name = 'id'): asserts id is string {
+  if (typeof id !== 'string' || id === '') bad(op, `${name} must be a non-empty string`);
+  if (maxIdBytes !== undefined && encoder.encode(id).length > maxIdBytes) bad(op, `${name} must be at most ${maxIdBytes} UTF-8 bytes`);
+}
+
+/** The reserved fields: shapes only, the store never reads them; `ext` is also capped in bytes. */
+function checkReserved(op: string, job: Fields): void {
+  optional(job['tags'], () => stringList(op, 'tags', job['tags']));
+  optional(job['codec'], () => stringList(op, 'codec', job['codec']));
+  optional(job['context'], () => payload(op, 'context', job['context'], true));
+  optional(job['meta'], () => payload(op, 'meta', job['meta'], true));
+  optional(job['missedTicks'], () => {
+    if (job['missedTicks'] !== null) int(op, 'missedTicks', job['missedTicks'], 0, INT32_MAX);
+  });
+  const ext = job['ext'];
+  if (ext === undefined || ext === null) return;
+  if (typeof ext !== 'object' || Array.isArray(ext) || !isJson(ext)) bad(op, 'ext must be a JSON object or null');
+  if (encoder.encode(JSON.stringify(ext)).length > EXT_MAX_BYTES) bad(op, `ext must be at most ${EXT_MAX_BYTES} UTF-8 bytes of JSON`);
+}
+
+function checkNewJob(op: string, job: unknown, maxIdBytes: number): void {
+  fields(op, 'job', job, NEW_JOB_KEYS);
+  checkId(op, job['id'], maxIdBytes);
+  if (HISTORY_KEY.test(job['id'] as string)) bad(op, 'id must not end in "#" and digits');
+  optionalString(op, 'name', job['name']);
+  payload(op, 'data', job['data'], false);
+  if (job['dataVersion'] !== undefined && job['dataVersion'] !== null) int(op, 'dataVersion', job['dataVersion'], INT32_MIN, INT32_MAX);
+  int(op, 'formatVersion', job['formatVersion'], 1, INT32_MAX);
+  optional(job['priority'], () => int(op, 'priority', job['priority'], INT32_MIN, INT32_MAX));
+  optional(job['first'], () => oneOf(op, 'first', job['first'], [true, false]));
+  optional(job['delayMs'], () => int(op, 'delayMs', job['delayMs'], 0));
+  optional(job['runAt'], () => int(op, 'runAt', job['runAt'], 0));
+  if (job['delayMs'] !== undefined && job['runAt'] !== undefined) bad(op, 'delayMs and runAt cannot both be set');
+  int(op, 'maxAttempts', job['maxAttempts'], 1, INT32_MAX);
+  optional(job['backoff'], () => payload(op, 'backoff', job['backoff'], true));
+  optional(job['timeout'], () => payload(op, 'timeout', job['timeout'], true));
+  optional(job['keep'], () => payload(op, 'keep', job['keep'], true));
+  optionalString(op, 'idempotencyKey', job['idempotencyKey']);
+  checkReserved(op, job);
+  optional(job['uniqueWhile'], () => oneOf(op, 'uniqueWhile', job['uniqueWhile'], ['pending', 'retained']));
+  optional(job['onDuplicate'], () => oneOf(op, 'onDuplicate', job['onDuplicate'], ['ignore', 'replace', 'reject']));
+  const key = job['singletonKey'];
+  if (key !== undefined && key !== null) checkId(op, key, maxIdBytes, 'singletonKey');
+  const defaulted = job['defaulted'];
+  if (defaulted !== undefined && (!Array.isArray(defaulted) || !defaulted.every((f) => DEFAULTED.includes(f)))) {
+    bad(op, `defaulted must be an array of ${DEFAULTED.join(', ')}`);
+  }
+}
+
+/** Checks an `add` call; `now` is not known yet, so the safe-range check of `delayMs` is `checkRunAt`'s. */
+export function checkAdd(scope: unknown, jobs: unknown, opts: unknown, maxIdBytes: number): asserts jobs is NewJob[] {
+  checkScope('add', scope);
+  if (opts !== undefined) {
+    fields('add', 'opts', opts, ADD_OPTS_KEYS);
+    optional(opts['atomic'], () => oneOf('add', 'atomic', opts['atomic'], [true, false]));
+  }
+  if (!Array.isArray(jobs)) bad('add', 'jobs must be an array');
+  for (const job of jobs) checkNewJob('add', job, maxIdBytes);
+}
+
+/** A `delayMs` that would put `runAt` past the safe integer range at store time `now`. */
+export function checkRunAt(jobs: readonly NewJob[], now: number): void {
+  for (const job of jobs) {
+    if (now + (job.delayMs ?? 0) > Number.MAX_SAFE_INTEGER) bad('add', 'delayMs puts runAt beyond the safe integer range');
+  }
+}

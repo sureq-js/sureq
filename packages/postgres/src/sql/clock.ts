@@ -12,7 +12,10 @@ export function clockCte(params: unknown[], clock?: () => number): string {
   return `c AS MATERIALIZED (SELECT to_timestamp($${params.length} / 1000.0) AS t)`;
 }
 
-/** An instant column as integer epoch milliseconds, computed in SQL. */
+/**
+ * An instant as integer epoch milliseconds, computed in SQL. Rounded down, never to the nearest: a rounded value can
+ * be up to half a millisecond after the instant, so `runAt = now()` would read as not yet due.
+ */
 export function epochMs(expr: string): string {
-  return `(extract(epoch from ${expr}) * 1000)::bigint`;
+  return `floor(extract(epoch from ${expr}) * 1000)::bigint`;
 }

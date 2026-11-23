@@ -12,13 +12,16 @@ export function encodePayload(value: Payload): Buffer {
   return Buffer.concat([Buffer.of(BYTES), value]);
 }
 
-/** A stored payload read back as the kind it was written as; bytes come back as a fresh `Uint8Array`. */
-export function decodePayload(stored: Uint8Array): Payload {
+/**
+ * A stored payload read back as the kind it was written as; bytes come back as a fresh `Uint8Array`. `operation`
+ * names the store call that read it, for the error an unknown kind byte raises.
+ */
+export function decodePayload(stored: Uint8Array, operation: string): Payload {
   const body = stored.subarray(1);
   if (stored[0] === TEXT) return Buffer.from(body).toString('utf8');
   if (stored[0] === BYTES) return new Uint8Array(body);
   throw new StoreError(`A stored value has an unknown encoding (${String(stored[0])})`, {
-    operation: 'read',
+    operation,
     retryable: false,
     outcomeUnknown: false,
   });
@@ -34,7 +37,7 @@ type Row = Record<string, unknown>;
 const num = (v: unknown): number => Number(v);
 const numOrNull = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
 const strOrNull = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
-const payloadOrNull = (v: unknown): Payload | null => (v === null || v === undefined ? null : decodePayload(v as Uint8Array));
+const payloadOrNull = (v: unknown, op: string): Payload | null => (v === null || v === undefined ? null : decodePayload(v as Uint8Array, op));
 
 function timeColumns(columns: readonly string[], times: ReadonlySet<string>): string {
   return columns.map((c) => (times.has(c) ? `${epochMs(c)} AS ${c}` : c)).join(', ');
@@ -57,17 +60,29 @@ const JOB_COLUMN_NAMES = [
 /** The select list of a job row, unqualified, with every instant as epoch milliseconds computed in SQL. */
 export const JOB_COLUMNS: string = timeColumns(JOB_COLUMN_NAMES, JOB_TIMES);
 
-/** A `jobs` row selected with `JOB_COLUMNS` as a `JobRecord`. */
-export function toJobRecord(row: Row): JobRecord {
+/**
+ * `JOB_COLUMNS` for a read at the instant `t` (an SQL expression): a `delayed` job that is due reads as `waiting`, the
+ * state every reader must see (there is no promotion step).
+ */
+export function jobColumnsAt(t: string): string {
+  return JOB_COLUMNS.replace(
+    /(^|, )state(?=, )/,
+    `$1CASE WHEN state = 'delayed' AND run_at <= ${t} THEN 'waiting' ELSE state END AS state`,
+  );
+}
+
+/** A `jobs` row selected with `JOB_COLUMNS` as a `JobRecord`; `operation` names the store call that read it. */
+export function toJobRecord(row: Row, operation: string): JobRecord {
+  const op = operation;
   const progressOf = (value: unknown, at: unknown): JobRecord['progress'] =>
-    value === null || value === undefined ? null : { value: decodePayload(value as Uint8Array), updatedAt: num(at) };
+    value === null || value === undefined ? null : { value: decodePayload(value as Uint8Array, op), updatedAt: num(at) };
   return {
     formatVersion: num(row['format_version']),
     namespace: String(row['namespace']),
     queue: String(row['queue']),
     id: String(row['id']),
     name: strOrNull(row['name']),
-    data: decodePayload(row['data'] as Uint8Array),
+    data: decodePayload(row['data'] as Uint8Array, op),
     dataVersion: numOrNull(row['data_version']),
     state: row['state'] as JobState,
     priority: num(row['priority']),
@@ -96,10 +111,10 @@ export function toJobRecord(row: Row): JobRecord {
             state: row['final_state'] as JobState,
             ...(row['final_run_at'] !== null && row['final_run_at'] !== undefined && { runAt: num(row['final_run_at']) }),
           },
-    result: payloadOrNull(row['result']),
-    error: payloadOrNull(row['error']),
-    backoff: payloadOrNull(row['backoff']),
-    timeout: payloadOrNull(row['timeout']),
+    result: payloadOrNull(row['result'], op),
+    error: payloadOrNull(row['error'], op),
+    backoff: payloadOrNull(row['backoff'], op),
+    timeout: payloadOrNull(row['timeout'], op),
     idempotencyKey: strOrNull(row['idempotency_key']),
     workerId: strOrNull(row['worker_id']),
     uniqueWhile: row['unique_while'] as 'pending' | 'retained',
@@ -114,19 +129,19 @@ export function toJobRecord(row: Row): JobRecord {
         ? null
         : { at: num(row['dead_letter_at']), reason: row['dead_letter_reason'] as NonNullable<JobRecord['deadLetter']>['reason'] },
     retainUntil: numOrNull(row['retain_until']),
-    keep: payloadOrNull(row['keep']),
+    keep: payloadOrNull(row['keep'], op),
     progress: progressOf(row['progress'], row['progress_at']),
     batchProgress: progressOf(row['batch_progress'], row['batch_progress_at']),
     redriveCount: num(row['redrive_count']),
-    lastError: payloadOrNull(row['last_error']),
+    lastError: payloadOrNull(row['last_error'], op),
     attemptsTruncated: num(row['attempts_truncated']),
     scheduleKey: strOrNull(row['schedule_key']),
     scheduledFor: numOrNull(row['scheduled_for']),
     cancelReason: strOrNull(row['cancel_reason']) as JobRecord['cancelReason'],
     tags: (row['tags'] as string[] | null | undefined) ?? null,
-    context: payloadOrNull(row['context']),
+    context: payloadOrNull(row['context'], op),
     codec: (row['codec'] as string[] | null | undefined) ?? null,
-    meta: payloadOrNull(row['meta']),
+    meta: payloadOrNull(row['meta'], op),
     ext: (row['ext'] as JobRecord['ext'] | undefined) ?? null,
     missedTicks: numOrNull(row['missed_ticks']),
     snoozeCount: num(row['snooze_count']),
@@ -147,8 +162,8 @@ export const SCHEDULE_COLUMNS: string = timeColumns(SCHEDULE_COLUMN_NAMES, SCHED
 /** A schedule field's type without the `undefined` of an optional property. */
 type Field<K extends keyof ScheduleRecord> = Exclude<ScheduleRecord[K], undefined>;
 
-/** A `schedules` row selected with `SCHEDULE_COLUMNS` as a `ScheduleRecord`. */
-export function toScheduleRecord(row: Row): ScheduleRecord {
+/** A `schedules` row selected with `SCHEDULE_COLUMNS` as a `ScheduleRecord`; `operation` names the store call that read it. */
+export function toScheduleRecord(row: Row, operation: string): ScheduleRecord {
   const optional = <K extends string, V>(key: K, value: V | null): { [P in K]?: V } =>
     (value === null ? {} : { [key]: value }) as { [P in K]?: V };
   return {
@@ -163,7 +178,7 @@ export function toScheduleRecord(row: Row): ScheduleRecord {
     ...optional('anchorAt', numOrNull(row['anchor_at'])),
     template: {
       name: strOrNull(row['template_name']),
-      data: decodePayload(row['template_data'] as Uint8Array),
+      data: decodePayload(row['template_data'] as Uint8Array, operation),
       opts: row['template_opts'] as Record<string, unknown>,
     },
     overlap: row['overlap'] as ScheduleRecord['overlap'],

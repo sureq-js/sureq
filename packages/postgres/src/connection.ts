@@ -98,7 +98,15 @@ export function connectionParams(opts: ResolvedOptions): pg.PoolConfig {
 /** The pool the store owns, for a `connectionString`. */
 export function createPool(opts: ResolvedOptions & { connectionString: string }): pg.Pool {
   const pool = new pg.Pool({ connectionString: opts.connectionString, ...connectionParams(opts) });
-  // An idle client that loses its connection must not become an unhandled 'error' event; the pool drops it.
-  pool.on('error', () => {});
+  // An idle client that loses its connection must not become an unhandled 'error' event; the pool drops it. The
+  // driver's message may quote SQL, so only its code is passed on.
+  pool.on('error', (error: Error & { code?: unknown }) => {
+    const code = typeof error.code === 'string' ? ` (${error.code})` : '';
+    try {
+      opts.onWarning({ code: 'PG_IDLE_CLIENT_ERROR', message: `An idle pool connection failed${code}; the pool replaces it` });
+    } catch {
+      // a warning listener must not break the store
+    }
+  });
   return pool;
 }

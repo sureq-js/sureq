@@ -1,0 +1,312 @@
+import type pg from 'pg';
+import type { Pool } from 'pg';
+import { QueueObliteratingError, StoreError, StoreRequestError } from '@sureq/core';
+import type { AddOutcome, JobRecord, NewJob, Scope } from '@sureq/core';
+import { mapPgError } from '../errors.js';
+import { clockCte, epochMs } from '../sql/clock.js';
+import { planAdd, type AddPlan, type Sim } from './add-plan.js';
+import { fromMs, inputCte, inputRow, insertCte, json, jsonList, supersedeCtes, ts } from './add-sql.js';
+import { encodePayload, encodePayloadOrNull, jobColumnsAt, toJobRecord } from './rows.js';
+import { checkAdd, checkRunAt } from './validate.js';
+
+/** What `add` needs from the store. */
+export interface AddContext {
+  pool: Pool;
+  schema: string;
+  clock?: (() => number) | undefined;
+  finalsTtlMs: number;
+  maxIdBytes: number;
+  /** Queues whose `queues` row this store object has already made sure of. */
+  ensured: Set<string>;
+}
+
+const OP = 'add';
+const MAX_SAFE = '9007199254740991';
+/** Tries before a conflict with concurrent adds, or a deadlock, is reported. */
+const MAX_TRIES = 5;
+
+/** Thrown inside the slow path when a concurrent add won a race; the whole add is tried again. */
+class Retry extends Error {}
+
+/**
+ * Inserts jobs under the duplicate rules (`onDuplicate`, `uniqueWhile`, `singletonKey`), one outcome per input in
+ * input order.
+ *
+ * The common case, no input meeting an existing row or another input, is one statement in autocommit: it checks the
+ * obliterate marker (`FOR SHARE`), moves finished pending rows that give up their id to `id#<seq>`, and inserts every
+ * row with a plain `INSERT`. Any unique-index conflict aborts that statement, so nothing is written, and the add runs
+ * again on the slow path: one transaction that locks the rows the inputs meet, works the rules out in order in memory
+ * and writes the result in at most four statements whatever the number of inputs.
+ */
+export async function add(ctx: AddContext, scope: Scope, jobs: NewJob[], opts?: { atomic?: boolean }): Promise<AddOutcome[]> {
+  checkAdd(scope, jobs, opts, ctx.maxIdBytes);
+  const atomic = opts?.atomic === true;
+  const key = `${scope.namespace}\u0000${scope.queue}`;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      if (!overlaps(jobs)) {
+        const fast = await addFast(ctx, scope, jobs, !ctx.ensured.has(key));
+        if (fast.status === 'done') {
+          ctx.ensured.add(key);
+          return fast.outcomes;
+        }
+        if (fast.status === 'no-queue-row') ctx.ensured.delete(key);
+      }
+      const outcomes = await addSlow(ctx, scope, jobs, atomic);
+      ctx.ensured.add(key);
+      return outcomes;
+    } catch (error) {
+      const code = (error as { code?: unknown }).code;
+      const retryable = error instanceof Retry || code === '40P01' || code === '40001';
+      if (retryable && attempt < MAX_TRIES) continue;
+      if (error instanceof Retry) {
+        throw new StoreError('add kept meeting concurrent adds of the same ids or keys; it can be retried', {
+          operation: OP,
+          retryable: true,
+          outcomeUnknown: false,
+        });
+      }
+      throw mapPgError(error, OP, true);
+    }
+  }
+}
+
+/** Two inputs with the same id or key: the plain insert would conflict, so go straight to the slow path. */
+function overlaps(jobs: readonly NewJob[]): boolean {
+  const ids = new Set<string>();
+  const keys = new Set<string>();
+  for (const job of jobs) {
+    if (ids.has(job.id)) return true;
+    ids.add(job.id);
+    const k = job.singletonKey;
+    if (k === undefined || k === null) continue;
+    if (keys.has(k)) return true;
+    keys.add(k);
+  }
+  return false;
+}
+
+
+type FastResult = { status: 'done'; outcomes: AddOutcome[] } | { status: 'conflict' } | { status: 'no-queue-row' };
+
+const isConflict = (error: unknown): boolean => {
+  const e = error as { code?: unknown; constraint?: unknown };
+  return e.code === '23505' && (e.constraint === 'jobs_id_holding' || e.constraint === 'jobs_singleton');
+};
+
+/** The one-statement add for inputs that meet no existing row; `conflict` when one does (nothing was written). */
+async function addFast(ctx: AddContext, scope: Scope, jobs: readonly NewJob[], ensureQueue: boolean): Promise<FastResult> {
+  const { schema } = ctx;
+  const params: unknown[] = [scope.namespace, scope.queue, ctx.finalsTtlMs];
+  const clock = clockCte(params, ctx.clock);
+  const t = '(SELECT t FROM c)';
+  const input = inputCte(params, jobs.map((job) => inputRow(job)));
+  // The marker of a queue row this statement inserts is false; a row it cannot see at all is the slow path's to handle.
+  const queueRow = ensureQueue
+    ? `qi AS (INSERT INTO ${ts(schema, 'queues')} (namespace, queue, updated_at) VALUES ($1, $2, ${t})
+         ON CONFLICT DO NOTHING RETURNING obliterating),`
+    : '';
+  const marker = ensureQueue ? 'COALESCE((SELECT obliterating FROM q), (SELECT obliterating FROM qi))' : '(SELECT obliterating FROM q)';
+  const go = '(SELECT obliterating = false AND NOT too_far FROM g)';
+  const sql = `WITH ${clock}, ${queueRow}
+    q AS (SELECT obliterating FROM ${ts(schema, 'queues')} WHERE namespace = $1 AND queue = $2 FOR SHARE),
+    ${input},
+    g AS (SELECT ${marker} AS obliterating,
+      COALESCE((SELECT bool_or(${epochMs(t)} + u.delay_ms > ${MAX_SAFE}) FROM u), false) AS too_far),
+    ${supersedeCtes(
+      schema,
+      `j.namespace = $1 AND j.queue = $2 AND j.id IN (SELECT id FROM u)
+       AND j.state IN ('completed', 'failed', 'cancelled') AND j.unique_while = 'pending' AND ${go}`,
+      t,
+      '$3',
+    )},
+    ${insertCte(schema, ['$1', '$2'], t, go)}
+    SELECT g.obliterating AS queue_obliterating, g.too_far AS queue_too_far, ins.* FROM g LEFT JOIN ins ON true`;
+  let rows: Record<string, unknown>[];
+  try {
+    rows = (await ctx.pool.query(sql, params)).rows;
+  } catch (error) {
+    if (isConflict(error)) return { status: 'conflict' };
+    throw error;
+  }
+  const head = rows[0];
+  if (head?.['queue_too_far'] === true) throw new StoreRequestError('delayMs puts runAt beyond the safe integer range', { operation: OP });
+  if (head?.['queue_obliterating'] === true) throw new QueueObliteratingError({ queue: scope.queue });
+  if (head?.['queue_obliterating'] !== false) return { status: 'no-queue-row' };
+  const byId = new Map<string, JobRecord>();
+  for (const row of rows) if (row['id'] !== null) byId.set(String(row['id']), toJobRecord(row, OP));
+  return { status: 'done', outcomes: jobs.map((job) => ({ status: 'added', job: byId.get(job.id)! })) };
+}
+
+/**
+ * The add when an input meets a row. A read without locks comes first: when the rules need no write (every input a
+ * duplicate) its answer stands, as of that statement. Otherwise one transaction locks the rows, plans again over what
+ * it locked and writes the plan.
+ */
+async function addSlow(ctx: AddContext, scope: Scope, jobs: readonly NewJob[], atomic: boolean): Promise<AddOutcome[]> {
+  const peek = await readAndPlan(ctx, ctx.pool, scope, jobs, atomic, false);
+  if (!needsWrite(peek)) return answer(peek, jobs);
+  const client = await ctx.pool.connect();
+  let broken = false;
+  try {
+    await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');
+    const { plan, now } = await readAndPlan(ctx, client, scope, jobs, atomic, true);
+    if (needsWrite({ plan, now })) await writePlan(ctx, client, scope, plan, now);
+    const outcomes = answer({ plan, now }, jobs);
+    await client.query(plan.rejectedAt === undefined ? 'COMMIT' : 'ROLLBACK');
+    return outcomes;
+  } catch (error) {
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      broken = true;
+    }
+    if (isConflict(error)) throw new Retry();
+    throw error;
+  } finally {
+    client.release(broken);
+  }
+}
+
+interface Planned {
+  plan: AddPlan;
+  now: number;
+}
+
+/**
+ * Whether the plan writes. An atomic add with a rejection keeps nothing; it writes (and then rolls back) only when the
+ * rejection names a row this add would insert, whose `seq` the answer needs.
+ */
+function needsWrite({ plan }: Planned): boolean {
+  if (plan.rejectedAt !== undefined) return plan.outcomes[plan.rejectedAt]!.sim !== undefined;
+  return plan.inserts.length > 0 || plan.replaced.length > 0 || plan.supersede.length > 0;
+}
+
+/** The outcomes of a planned (and, when it writes, written) add, with every new row's `seq` filled in. */
+function answer({ plan }: Planned, jobs: readonly NewJob[]): AddOutcome[] {
+  for (const { outcome, sim } of plan.outcomes) {
+    if (sim && outcome.status !== 'not-applied') outcome.job.seq = sim.rec.seq;
+  }
+  const rejectedAt = plan.rejectedAt;
+  if (rejectedAt === undefined) return plan.outcomes.map((o) => o.outcome);
+  return jobs.map((_, k) => (k === rejectedAt ? plan.outcomes[k]!.outcome : { status: 'not-applied' }));
+}
+
+type Queryable = Pick<pg.Pool, 'query'> | pg.PoolClient;
+
+/**
+ * Reads every row of the scope with one of the inputs' ids or holding one of their keys, with store time and the
+ * obliterate marker, and plans the add over them. `lock`: inside the transaction, the rows `FOR UPDATE` and the queue
+ * row `FOR SHARE` (an obliterate waits for this add, a later add sees its marker); a missing queue row is inserted.
+ */
+async function readAndPlan(
+  ctx: AddContext,
+  db: Queryable,
+  scope: Scope,
+  jobs: readonly NewJob[],
+  atomic: boolean,
+  lock: boolean,
+): Promise<Planned> {
+  const { schema } = ctx;
+  const ids = jobs.map((j) => j.id);
+  const keys = jobs.flatMap((j) => (j.singletonKey === undefined || j.singletonKey === null ? [] : [j.singletonKey]));
+  const read = async (): Promise<Record<string, unknown>[]> => {
+    const params: unknown[] = [scope.namespace, scope.queue, ids, keys];
+    const clock = clockCte(params, ctx.clock);
+    const result = await db.query(
+      `WITH ${clock},
+         q AS (SELECT obliterating FROM ${ts(schema, 'queues')} WHERE namespace = $1 AND queue = $2${lock ? ' FOR SHARE' : ''}),
+         j AS (SELECT ${jobColumnsAt('(SELECT t FROM c)')} FROM ${ts(schema, 'jobs')}
+               WHERE namespace = $1 AND queue = $2 AND (id = ANY($3::text[]) OR (singleton_held AND singleton_key = ANY($4::text[])))
+               ${lock ? 'FOR UPDATE' : ''})
+       SELECT (SELECT obliterating FROM q) AS queue_obliterating, (SELECT ${epochMs('t')} FROM c) AS queue_now, j.*
+       FROM (SELECT 1) one LEFT JOIN j ON true`,
+      params,
+    );
+    return result.rows as Record<string, unknown>[];
+  };
+  let rows = await read();
+  if (lock && rows[0]!['queue_obliterating'] === null) {
+    const ensure: unknown[] = [scope.namespace, scope.queue];
+    await db.query(
+      `WITH ${clockCte(ensure, ctx.clock)} INSERT INTO ${ts(schema, 'queues')} (namespace, queue, updated_at)
+       SELECT $1, $2, t FROM c ON CONFLICT DO NOTHING`,
+      ensure,
+    );
+    rows = await read();
+  }
+  const head = rows[0]!;
+  if (head['queue_obliterating'] === true) throw new QueueObliteratingError({ queue: scope.queue });
+  const now = Number(head['queue_now']);
+  checkRunAt(jobs, now);
+  const records = rows.filter((r) => r['seq'] !== null).map((r) => toJobRecord(r, OP));
+  return { plan: planAdd(scope, records, jobs, now, atomic), now };
+}
+
+/** Writes a plan in dependency order: give up keys, give up ids, replace, insert. Each step is one statement. */
+async function writePlan(ctx: AddContext, client: pg.PoolClient, scope: Scope, plan: AddPlan, now: number): Promise<void> {
+  const { schema } = ctx;
+  if (plan.release.length > 0) {
+    await client.query(`UPDATE ${ts(schema, 'jobs')} SET singleton_held = false WHERE seq = ANY($1::bigint[])`, [plan.release]);
+  }
+  if (plan.supersede.length > 0) {
+    await client.query(
+      `WITH c AS (SELECT ${fromMs('$1::bigint')} AS t), ${supersedeCtes(schema, 'j.seq = ANY($2::bigint[])', '(SELECT t FROM c)', '$3')}
+       SELECT count(*) FROM sup`,
+      [now, plan.supersede, ctx.finalsTtlMs],
+    );
+  }
+  if (plan.replaced.length > 0) await writeReplaced(schema, client, plan.replaced, now);
+  if (plan.inserts.length > 0) {
+    const params: unknown[] = [scope.namespace, scope.queue, now];
+    const input = inputCte(params, plan.inserts.map((sim) => inputRow(sim.job!, sim.rec)));
+    const { rows } = await client.query(
+      `WITH ${input}, ${insertCte(schema, ['$1', '$2'], fromMs('$3::bigint'), 'true')} SELECT id, seq FROM ins`,
+      params,
+    );
+    const seqs = new Map(rows.map((r: Record<string, unknown>) => [String(r['id']), Number(r['seq'])]));
+    for (const sim of plan.inserts) sim.rec.seq = seqs.get(sim.rec.id)!;
+  }
+}
+
+/** One statement that sets every field a replace may change on each replaced row, to its planned value. */
+async function writeReplaced(schema: string, client: pg.PoolClient, sims: readonly Sim[], now: number): Promise<void> {
+  const columns = [
+    ['seq', 'bigint', (r: JobRecord) => r.seq],
+    ['name', 'text', (r: JobRecord) => r.name],
+    ['data', 'bytea', (r: JobRecord) => encodePayload(r.data)],
+    ['data_version', 'int', (r: JobRecord) => r.dataVersion],
+    ['priority', 'int', (r: JobRecord) => r.priority],
+    ['run_at_ms', 'bigint', (r: JobRecord) => r.runAt],
+    ['max_attempts', 'int', (r: JobRecord) => r.maxAttempts],
+    ['backoff', 'bytea', (r: JobRecord) => encodePayloadOrNull(r.backoff)],
+    ['timeout', 'bytea', (r: JobRecord) => encodePayloadOrNull(r.timeout)],
+    ['idempotency_key', 'text', (r: JobRecord) => r.idempotencyKey],
+    ['keep', 'bytea', (r: JobRecord) => encodePayloadOrNull(r.keep)],
+    ['tags', 'jsonb', (r: JobRecord) => json(r.tags)],
+    ['context', 'bytea', (r: JobRecord) => encodePayloadOrNull(r.context)],
+    ['codec', 'jsonb', (r: JobRecord) => json(r.codec)],
+    ['meta', 'bytea', (r: JobRecord) => encodePayloadOrNull(r.meta)],
+    ['ext', 'jsonb', (r: JobRecord) => json(r.ext)],
+    ['missed_ticks', 'int', (r: JobRecord) => r.missedTicks],
+    ['state', 'text', (r: JobRecord) => r.state],
+    ['singleton_key', 'text', (r: JobRecord) => r.singletonKey],
+    ['singleton_held', 'boolean', (r: JobRecord) => r.singletonHeld],
+    ['rev', 'bigint', (r: JobRecord) => r.rev],
+  ] as const;
+  const params: unknown[] = [now];
+  const args = columns.map(([, type, get]) => {
+    params.push(sims.map((s) => get(s.rec)));
+    return `$${params.length}::${type}[]`;
+  });
+  await client.query(
+    `UPDATE ${ts(schema, 'jobs')} j SET name = u.name, data = u.data, data_version = u.data_version, priority = u.priority,
+       run_at = ${fromMs('u.run_at_ms')}, max_attempts = u.max_attempts, backoff = u.backoff, timeout = u.timeout,
+       idempotency_key = u.idempotency_key, keep = u.keep, tags = ${jsonList('u.tags')}, context = u.context,
+       codec = ${jsonList('u.codec')}, meta = u.meta, ext = u.ext, missed_ticks = u.missed_ticks, state = u.state,
+       singleton_key = u.singleton_key, singleton_held = u.singleton_held, rev = u.rev, updated_at = ${fromMs('$1::bigint')}
+     FROM unnest(${args.join(', ')}) AS u(${columns.map(([n]) => n).join(', ')})
+     WHERE j.seq = u.seq`,
+    params,
+  );
+}

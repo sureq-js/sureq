@@ -8,11 +8,12 @@ CREATE SEQUENCE seq_next AS bigint START WITH 1 INCREMENT BY 1 CACHE 1 NO CYCLE;
 -- Jobs added with first: true take seq from here: 0, -1, -2, ..., below every value seq_next has issued.
 CREATE SEQUENCE seq_low AS bigint START WITH 0 INCREMENT BY -1 MINVALUE -9223372036854775808 MAXVALUE 0 CACHE 1 NO CYCLE;
 
+-- An id is at most 255 bytes; a superseded record moves to `id#<seq>`, up to 21 bytes longer.
 CREATE TABLE jobs (
   seq bigint NOT NULL DEFAULT nextval('seq_next') PRIMARY KEY,
   namespace text NOT NULL,
   queue text NOT NULL,
-  id text NOT NULL CHECK (octet_length(id) <= 255),
+  id text NOT NULL CHECK (octet_length(id) <= 276),
   format_version int NOT NULL,
   name text NULL,
   data bytea NOT NULL,

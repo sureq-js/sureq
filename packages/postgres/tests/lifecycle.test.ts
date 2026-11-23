@@ -220,9 +220,9 @@ describe('lifecycle', () => {
     const store = new PostgresStore({ pool, schema, listen: false });
     await store.open();
     try {
-      const error = await caught(() => store.add({ namespace: 'n', queue: 'q' }, []));
+      const error = await caught(() => store.claim({ namespace: 'n', queue: 'q' }, { workerId: 'w', claimId: 'c', limit: 1, leaseMs: 1000 }));
       expect(error).toBeInstanceOf(StoreRequestError);
-      expect((error as Error).message).toBe('add is not implemented yet');
+      expect((error as Error).message).toBe('claim is not implemented yet');
       expect(await caught(() => store.getSchedule({ namespace: 'n', queue: 'q' }, { key: 'k' }))).toBeInstanceOf(StoreRequestError);
     } finally {
       await store.close();

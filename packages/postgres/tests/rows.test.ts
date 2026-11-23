@@ -30,7 +30,7 @@ const ms = (n: number): string => `to_timestamp(${n} / 1000.0)`;
 describe('rows', () => {
   it('pg: payloads keep their kind: text, empty text, bytes with zero bytes', () => {
     for (const value of ['abc', '', 'héllo 日本 🚀', Uint8Array.of(0, 255, 0, 1), new Uint8Array(0)]) {
-      const back = decodePayload(encodePayload(value));
+      const back = decodePayload(encodePayload(value), 'get');
       if (typeof value === 'string') expect(back).toBe(value);
       else {
         expect(back).toBeInstanceOf(Uint8Array);
@@ -38,7 +38,14 @@ describe('rows', () => {
         expect([...(back as Uint8Array)]).toEqual([...value]);
       }
     }
-    expect(() => decodePayload(Uint8Array.of(9, 1))).toThrow(/unknown encoding/);
+    expect(() => decodePayload(Uint8Array.of(9, 1), 'get')).toThrow(/unknown encoding/);
+    let caught: unknown;
+    try {
+      decodePayload(Uint8Array.of(9, 1), 'claim');
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({ operation: 'claim' });
   });
 
   it('pg: a job row with every column set maps to a full JobRecord', async () => {
@@ -58,7 +65,7 @@ describe('rows', () => {
       [p('data'), p('res'), p(Uint8Array.of(1)), p('{"type":"fixed"}'), p('{"timeoutMs":5}'), p('last'), p('{"count":1}'),
         p('50'), p(Uint8Array.of(0, 2)), p(Uint8Array.of(3)), p('{"m":1}')],
     );
-    const rec = toJobRecord(rows[0]);
+    const rec = toJobRecord(rows[0], 'get');
     expect(rec).toEqual({
       formatVersion: 1, namespace: 'n', queue: 'q', id: 'j1', name: 'email', data: 'data', dataVersion: 2, state: 'active',
       priority: 5, seq: expect.any(Number), runAt: 1000, attempt: 2, maxAttempts: 3, crashCount: 1,
@@ -80,7 +87,7 @@ describe('rows', () => {
        VALUES ('n', 'q', 'j2', 1, $1, 'waiting', ${ms(10)}, 3, ${ms(10)}, ${ms(10)}) RETURNING ${JOB_COLUMNS}`,
       [encodePayload(Uint8Array.of())],
     );
-    const rec = toJobRecord(rows[0]);
+    const rec = toJobRecord(rows[0], 'get');
     expect(rec).toMatchObject({
       data: new Uint8Array(0), lease: null, lastFinal: null, token: 0, rev: 1, uniqueWhile: 'pending', deadLetter: null,
       progress: null, batchProgress: null, tags: null, ext: null, missedTicks: null, snoozeCount: 0, startedAt: null,
@@ -97,7 +104,7 @@ describe('rows', () => {
        RETURNING ${SCHEDULE_COLUMNS}`,
       [encodePayload('{}')],
     );
-    expect(toScheduleRecord(rows[0])).toEqual({
+    expect(toScheduleRecord(rows[0], 'getSchedule')).toEqual({
       formatVersion: 1, namespace: 'n', queue: 'q', key: 'k', kind: 'every', everyMs: 60000, anchorAt: 0,
       template: { name: 'tick', data: '{}', opts: { priority: 2 } }, overlap: 'queue', maxQueued: 3, paused: false,
       nextRunAt: 60000, lastFiredFor: null, lastJobId: null, queuedTicks: [1000, 2000], runCount: 4, definitionHash: 'h',

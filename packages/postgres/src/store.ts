@@ -14,6 +14,8 @@ import { schemaCompat } from './compat.js';
 import { checkServerVersion, createPool } from './connection.js';
 import { mapPgError } from './errors.js';
 import { verify } from './migrations/runner.js';
+import { add } from './ops/add.js';
+import { get } from './ops/read.js';
 import { resolveOptions, type PostgresStoreOptions, type PostgresStoreWarning, type ResolvedOptions } from './options.js';
 import { clockCte, epochMs } from './sql/clock.js';
 
@@ -38,6 +40,8 @@ export class PostgresStore implements Store {
   readonly schemaCompat = schemaCompat;
   readonly #opts: ResolvedOptions;
   #pool: Pool | undefined;
+  /** Queues whose `queues` row this object has made sure of; `add` inserts it once per queue. */
+  readonly #ensured = new Set<string>();
   #opening: Promise<void> | undefined;
   #closing: Promise<void> | undefined;
 
@@ -141,8 +145,15 @@ export class PostgresStore implements Store {
     }
   }
 
-  async add(_scope: Scope, _jobs: NewJob[], _opts?: { atomic?: boolean }): Promise<AddOutcome[]> {
-    return notYet('add');
+  /**
+   * Inserts jobs in input order under the duplicate rules (`onDuplicate`, `uniqueWhile`, `singletonKey`). A finished
+   * record whose id is reused moves to `id#<seq>`. `atomic`: a rejected input writes nothing.
+   */
+  async add(scope: Scope, jobs: NewJob[], opts?: { atomic?: boolean }): Promise<AddOutcome[]> {
+    const pool = this.#ready('add');
+    const { schema, clock, finalsTtlMs } = this.#opts;
+    const maxIdBytes = this.capabilities.limits.maxIdBytes;
+    return add({ pool, schema, clock, finalsTtlMs, maxIdBytes, ensured: this.#ensured }, scope, jobs, opts);
   }
   async claim(_scope: Scope, _req: ClaimRequest): Promise<ClaimResult> {
     return notYet('claim');
@@ -171,8 +182,10 @@ export class PostgresStore implements Store {
   async update(_scope: Scope, _req: UpdateRequest): Promise<UpdateResult> {
     return notYet('update');
   }
-  async get(_scope: Scope, _id: string): Promise<JobRecord | null> {
-    return notYet('get');
+  /** One job by id, or null; a due delayed job reads as waiting. */
+  async get(scope: Scope, id: string): Promise<JobRecord | null> {
+    const pool = this.#ready('get');
+    return get({ pool, schema: this.#opts.schema, clock: this.#opts.clock }, scope, id);
   }
   async list(_scope: Scope, _req: ListRequest): Promise<JobRecord[]> {
     return notYet('list');
