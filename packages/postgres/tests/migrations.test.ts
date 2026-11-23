@@ -289,4 +289,14 @@ describe('migrations', () => {
     }
     expect(parseMigration('0001_a.sql', '--  sureq:breaking  \nSELECT 1;\n').additive).toBe(false);
   });
+
+  it('migrations: an indented or no-space directive is read, and an upper-case one is rejected', () => {
+    expect(parseMigration('0001_a.sql', '  -- sureq:breaking\nSELECT 1;\n').additive).toBe(false);
+    expect(parseMigration('0001_a.sql', '\t--sureq:breaking\nSELECT 1;\n').additive).toBe(false);
+    expect(parseMigration('0001_a.sql', '--sureq:breaking\nSELECT 1;\n').additive).toBe(false);
+    expect(parseMigration('0001_a.sql', '-- a comment\n  -- sureq:no-transaction\nSELECT 1;\n').transactional).toBe(false);
+    for (const header of ['-- SUREQ:breaking', '  -- Sureq:breaking', '--SUREQ:BREAKING']) {
+      expect(() => parseMigration('0001_a.sql', `${header}\nSELECT 1;\n`)).toThrow(/directive/);
+    }
+  });
 });

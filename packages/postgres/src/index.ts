@@ -10,3 +10,5 @@ export const migrate: (opts: MigrateOptions) => Promise<MigrationReport> = runMi
 export const status: (opts: StatusOptions) => Promise<MigrationStatus> = runStatus;
 /** Checks the schema is one this build can run on; throws StoreFormatError otherwise. */
 export const verify: (opts: VerifyOptions) => Promise<void> = runVerify;
+export { PostgresStore } from './store.js';
+export type { PostgresStoreOptions, PostgresStoreWarning } from './options.js';

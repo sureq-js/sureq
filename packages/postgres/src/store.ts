@@ -1,0 +1,249 @@
+import type { Pool } from 'pg';
+import { StoreRequestError, defineCapabilities } from '@sureq/core';
+import type {
+  AddOutcome, CancelRequest, CancelResult, ClaimRequest, ClaimResult, CleanRequest, CleanResult, CompleteRequest, CompleteResult,
+  DeleteScheduleRequest, DeleteScheduleResult, EnsureNamespaceMetaRequest, EnsureNamespaceMetaResult, FailRequest, FailResult,
+  FireScheduleBatchRequest, FireScheduleRequest, FireScheduleResult, GetAttemptsRequest, GetAttemptsResult, HeartbeatWorkerRequest,
+  JobCounts, JobRecord, ListDueSchedulesResult, ListRequest, ListSchedulesRequest, ListSchedulesResult, ListWorkersResult,
+  NamespaceScope, NewJob, ObliterateRequest, ObliterateResult, PutScheduleRequest, PutScheduleResult, RedriveOutcome, RedriveRequest,
+  RegisterWorkerRequest, RegisterWorkerResult, ReleaseRequest, ReleaseResult, RemoveResult, RenewRequest, RenewResult,
+  ScheduleRecord, Scope, SetProgressRequest, SetProgressResult, StatsResult, Store, StoreCapabilities, StoreMeta, StoreTime,
+  SweepRequest, SweepResult, UpdateRequest, UpdateResult,
+} from '@sureq/core';
+import { schemaCompat } from './compat.js';
+import { checkServerVersion, createPool } from './connection.js';
+import { mapPgError } from './errors.js';
+import { verify } from './migrations/runner.js';
+import { resolveOptions, type PostgresStoreOptions, type PostgresStoreWarning, type ResolvedOptions } from './options.js';
+import { clockCte, epochMs } from './sql/clock.js';
+
+const pools = new WeakMap<PostgresStore, Pool>();
+
+/** @internal Tests only: the pool an open store uses, or undefined when it is not open. */
+export function poolOf(store: PostgresStore): Pool | undefined {
+  return pools.get(store);
+}
+
+function notYet(method: string): never {
+  throw new StoreRequestError(`${method} is not implemented yet`, { operation: method });
+}
+
+/** A SureQ store on Postgres 15 to 18. Run `migrate()` first; `open()` checks the schema and never changes it. */
+export class PostgresStore implements Store {
+  /** The store contract version this store implements. */
+  readonly contractVersion = 1;
+  /** What this store can do. */
+  readonly capabilities: StoreCapabilities;
+  /** The schema versions this build works with. */
+  readonly schemaCompat = schemaCompat;
+  readonly #opts: ResolvedOptions;
+  #pool: Pool | undefined;
+  #opening: Promise<void> | undefined;
+  #closing: Promise<void> | undefined;
+
+  constructor(options: PostgresStoreOptions) {
+    this.#opts = resolveOptions(options);
+    this.capabilities = defineCapabilities({
+      transactions: true,
+      skipLocked: true,
+      notify: this.#opts.listen !== false,
+      ttl: false,
+      durable: true,
+      shared: true,
+      changeFeed: false,
+      externalTransaction: false,
+      migrations: true,
+      singleNode: false,
+      listIds: false,
+      limits: { maxIdBytes: 255, maxClaimLimit: 1000 },
+    });
+  }
+
+  /** Connects, checks the server version and the schema. Calling it again while open does nothing. */
+  async open(): Promise<void> {
+    if (this.#closing) await this.#closing;
+    if (this.#pool) return;
+    this.#opening ??= this.#connect().finally(() => {
+      this.#opening = undefined;
+    });
+    return this.#opening;
+  }
+
+  async #connect(): Promise<void> {
+    const opts = this.#opts;
+    const owned = opts.pool === undefined;
+    const pool = opts.pool ?? createPool(opts as ResolvedOptions & { connectionString: string });
+    try {
+      let row: { version: number; sync: string } | undefined;
+      try {
+        const result = await pool.query<{ version: number; sync: string }>(
+          `SELECT current_setting('server_version_num')::int AS version, current_setting('synchronous_commit') AS sync`,
+        );
+        row = result.rows[0];
+      } catch (error) {
+        throw mapPgError(error, 'open', false);
+      }
+      const untested = checkServerVersion(Number(row?.version));
+      if (untested) this.#warn(untested);
+      if (row?.sync === 'off') {
+        this.#warn({
+          code: 'PG_SYNCHRONOUS_COMMIT_OFF',
+          message: 'synchronous_commit is off: a write the store acknowledged can be lost if the server crashes',
+        });
+      }
+      await verify({ pool, schema: opts.schema });
+    } catch (error) {
+      if (owned) await pool.end().catch(() => {});
+      throw error;
+    }
+    this.#pool = pool;
+    pools.set(this, pool);
+  }
+
+  #warn(warning: PostgresStoreWarning): void {
+    try {
+      this.#opts.onWarning(warning);
+    } catch {
+      // a warning listener must not break the store
+    }
+  }
+
+  /** Stops serving calls and ends the pool the store created; a pool passed in is left open. Closing twice is harmless. */
+  async close(): Promise<void> {
+    if (this.#opening) await this.#opening.catch(() => {});
+    if (this.#closing) return this.#closing;
+    const pool = this.#pool;
+    if (!pool) return;
+    this.#pool = undefined;
+    pools.delete(this);
+    if (this.#opts.pool !== undefined) return;
+    this.#closing = pool.end().finally(() => {
+      this.#closing = undefined;
+    });
+    return this.#closing;
+  }
+
+  #ready(operation: string): Pool {
+    if (!this.#pool) throw new StoreRequestError(`${operation} needs an open store`, { operation });
+    return this.#pool;
+  }
+
+  /** Store time: the database clock, read once by the statement. */
+  async now(): Promise<StoreTime> {
+    const pool = this.#ready('now');
+    const params: unknown[] = [];
+    const sql = `WITH ${clockCte(params, this.#opts.clock)} SELECT ${epochMs('t')} AS now FROM c`;
+    try {
+      const result = await pool.query<{ now: string }>(sql, params);
+      return Number(result.rows[0]?.now);
+    } catch (error) {
+      throw mapPgError(error, 'now', false);
+    }
+  }
+
+  async add(_scope: Scope, _jobs: NewJob[], _opts?: { atomic?: boolean }): Promise<AddOutcome[]> {
+    return notYet('add');
+  }
+  async claim(_scope: Scope, _req: ClaimRequest): Promise<ClaimResult> {
+    return notYet('claim');
+  }
+  async renew(_scope: Scope, _req: RenewRequest): Promise<RenewResult> {
+    return notYet('renew');
+  }
+  async complete(_scope: Scope, _req: CompleteRequest): Promise<CompleteResult> {
+    return notYet('complete');
+  }
+  async fail(_scope: Scope, _req: FailRequest): Promise<FailResult> {
+    return notYet('fail');
+  }
+  async release(_scope: Scope, _req: ReleaseRequest): Promise<ReleaseResult> {
+    return notYet('release');
+  }
+  async sweep(_scope: Scope, _req: SweepRequest): Promise<SweepResult> {
+    return notYet('sweep');
+  }
+  async cancel(_scope: Scope, _req: CancelRequest): Promise<CancelResult> {
+    return notYet('cancel');
+  }
+  async remove(_scope: Scope, _req: { id: string }): Promise<RemoveResult> {
+    return notYet('remove');
+  }
+  async update(_scope: Scope, _req: UpdateRequest): Promise<UpdateResult> {
+    return notYet('update');
+  }
+  async get(_scope: Scope, _id: string): Promise<JobRecord | null> {
+    return notYet('get');
+  }
+  async list(_scope: Scope, _req: ListRequest): Promise<JobRecord[]> {
+    return notYet('list');
+  }
+  async counts(_scope: Scope): Promise<JobCounts> {
+    return notYet('counts');
+  }
+  async setPaused(_scope: Scope, _paused: boolean): Promise<{ changed: boolean }> {
+    return notYet('setPaused');
+  }
+  async isPaused(_scope: Scope): Promise<boolean> {
+    return notYet('isPaused');
+  }
+  async stats(_scope: Scope, _req: Record<string, never>): Promise<StatsResult> {
+    return notYet('stats');
+  }
+  async getAttempts(_scope: Scope, _req: GetAttemptsRequest): Promise<GetAttemptsResult> {
+    return notYet('getAttempts');
+  }
+  async clean(_scope: Scope, _req: CleanRequest): Promise<CleanResult> {
+    return notYet('clean');
+  }
+  async obliterate(_scope: Scope, _req: ObliterateRequest): Promise<ObliterateResult> {
+    return notYet('obliterate');
+  }
+  async redrive(_scope: Scope, _req: RedriveRequest): Promise<RedriveOutcome[]> {
+    return notYet('redrive');
+  }
+  async setProgress(_scope: Scope, _req: SetProgressRequest): Promise<SetProgressResult> {
+    return notYet('setProgress');
+  }
+  async registerWorker(_ns: NamespaceScope, _req: RegisterWorkerRequest): Promise<RegisterWorkerResult> {
+    return notYet('registerWorker');
+  }
+  async heartbeatWorker(_ns: NamespaceScope, _req: HeartbeatWorkerRequest): Promise<{ ok: boolean }> {
+    return notYet('heartbeatWorker');
+  }
+  async unregisterWorker(_ns: NamespaceScope, _req: { workerId: string }): Promise<void> {
+    return notYet('unregisterWorker');
+  }
+  async listWorkers(_ns: NamespaceScope, _req: { queue?: string }): Promise<ListWorkersResult> {
+    return notYet('listWorkers');
+  }
+  async purgeWorkers(_ns: NamespaceScope, _req: { staleIntervals: number; limit: number }): Promise<{ removed: number }> {
+    return notYet('purgeWorkers');
+  }
+  async ensureNamespaceMeta(_ns: NamespaceScope, _req: EnsureNamespaceMetaRequest): Promise<EnsureNamespaceMetaResult> {
+    return notYet('ensureNamespaceMeta');
+  }
+  async getNamespaceMeta(_ns: NamespaceScope): Promise<StoreMeta | null> {
+    return notYet('getNamespaceMeta');
+  }
+  async putSchedule(_scope: Scope, _req: PutScheduleRequest): Promise<PutScheduleResult> {
+    return notYet('putSchedule');
+  }
+  async getSchedule(_scope: Scope, _req: { key: string }): Promise<ScheduleRecord | null> {
+    return notYet('getSchedule');
+  }
+  async listSchedules(_scope: Scope, _req: ListSchedulesRequest): Promise<ListSchedulesResult> {
+    return notYet('listSchedules');
+  }
+  async deleteSchedule(_scope: Scope, _req: DeleteScheduleRequest): Promise<DeleteScheduleResult> {
+    return notYet('deleteSchedule');
+  }
+  async listDueSchedules(_scope: Scope, _req: { limit: number }): Promise<ListDueSchedulesResult> {
+    return notYet('listDueSchedules');
+  }
+  async fireSchedule(_scope: Scope, _req: FireScheduleRequest | FireScheduleBatchRequest): Promise<FireScheduleResult> {
+    return notYet('fireSchedule');
+  }
+  async subscribe(_scope: Scope, _onWake: () => void): Promise<() => Promise<void>> {
+    return notYet('subscribe');
+  }
+}

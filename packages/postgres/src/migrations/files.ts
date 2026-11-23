@@ -13,7 +13,8 @@ export interface Migration {
 }
 
 const FILE_NAME = /^(\d{4})_([a-z0-9_]+)\.sql$/;
-const DIRECTIVE_PREFIX = /^--\s*sureq:/;
+// Any case and indentation counts as an attempt at a directive, so a near miss is rejected instead of read as a comment.
+const DIRECTIVE_PREFIX = /^--\s*sureq:/i;
 const DIRECTIVE = /^--\s*sureq:(no-transaction|breaking|additive)\s*$/;
 
 function bad(path: string, message: string): never {
@@ -28,15 +29,16 @@ export function parseMigration(fileName: string, text: string): Migration {
   let transactional = true;
   let breaking = false;
   let additive = false;
-  for (const line of text.split(/\r?\n/)) {
-    if (line.trim() === '') continue;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line === '') continue;
     if (!line.startsWith('--')) break;
     if (!DIRECTIVE_PREFIX.test(line)) continue;
     const directive = DIRECTIVE.exec(line)?.[1];
     if (directive === 'no-transaction') transactional = false;
     else if (directive === 'breaking') breaking = true;
     else if (directive === 'additive') additive = true;
-    else bad(fileName, `Unknown or malformed directive "${line.trim()}"; use exactly sureq:no-transaction, sureq:breaking or sureq:additive`);
+    else bad(fileName, `Unknown or malformed directive "${line}"; use exactly sureq:no-transaction, sureq:breaking or sureq:additive`);
   }
   if (breaking && additive) bad(fileName, 'A migration cannot be both sureq:breaking and sureq:additive');
   return {

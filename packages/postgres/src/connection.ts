@@ -1,6 +1,8 @@
 import pg from 'pg';
 import type { Pool, PoolClient } from 'pg';
-import { InvalidOptionError } from '@sureq/core';
+import { InvalidOptionError, StoreVersionError } from '@sureq/core';
+import type { PostgresStoreWarning, ResolvedOptions } from './options.js';
+import { quoteIdent } from './sql/ident.js';
 
 /** Where to connect: an existing pool or a connection string, exactly one. */
 export interface ConnectionOptions {
@@ -45,4 +47,58 @@ export async function withLease<T>(opts: ConnectionOptions, work: (client: pg.Cl
   } finally {
     await held.release();
   }
+}
+
+const MIN_SERVER_VERSION = 150000;
+const NEWEST_TESTED_MAJOR = 18;
+
+function versionText(num: number): string {
+  return `${Math.floor(num / 10000)}.${num % 10000}`;
+}
+
+/**
+ * Checks `server_version_num`: below the supported minimum throws `StoreVersionError`; a major newer than the newest
+ * tested one is allowed and returns a warning.
+ */
+export function checkServerVersion(num: number): PostgresStoreWarning | undefined {
+  if (!Number.isInteger(num) || num < MIN_SERVER_VERSION) {
+    throw new StoreVersionError(`Postgres ${versionText(num)} is not supported; the oldest supported version is 15`, {
+      found: versionText(num),
+      minimum: String(MIN_SERVER_VERSION / 10000),
+    });
+  }
+  const major = Math.floor(num / 10000);
+  if (major > NEWEST_TESTED_MAJOR) {
+    return {
+      code: 'PG_SERVER_VERSION_UNTESTED',
+      message: `Postgres ${major} is newer than the newest tested version (${NEWEST_TESTED_MAJOR}); it is used as is`,
+    };
+  }
+  return undefined;
+}
+
+/** A value inside the libpq `options` string: spaces and backslashes are escaped with a backslash. */
+function optionValue(value: string): string {
+  return value.replace(/[\\ ]/g, (ch) => `\\${ch}`);
+}
+
+/**
+ * Settings of every connection the store creates, sent when the connection starts: the statement timeout (never
+ * `SET LOCAL`), `READ COMMITTED` and the schema as the search path.
+ */
+export function connectionParams(opts: ResolvedOptions): pg.PoolConfig {
+  return {
+    statement_timeout: opts.statementTimeoutMs,
+    idle_in_transaction_session_timeout: opts.statementTimeoutMs,
+    application_name: opts.applicationName,
+    options: `-c default_transaction_isolation=${optionValue('read committed')} -c search_path=${optionValue(quoteIdent(opts.schema))}`,
+  };
+}
+
+/** The pool the store owns, for a `connectionString`. */
+export function createPool(opts: ResolvedOptions & { connectionString: string }): pg.Pool {
+  const pool = new pg.Pool({ connectionString: opts.connectionString, ...connectionParams(opts) });
+  // An idle client that loses its connection must not become an unhandled 'error' event; the pool drops it.
+  pool.on('error', () => {});
+  return pool;
 }
