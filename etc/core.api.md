@@ -1355,6 +1355,9 @@ export type ProducerEvent = 'added' | 'duplicate' | 'rejected' | 'error' | 'redr
 
 // @public
 export type ProducerOptions<D = unknown> = Pick<QueueOptions<D>, 'namespace' | 'id' | 'onDuplicate' | 'uniqueWhile' | 'defaultJobOptions' | 'order' | 'maxPayloadBytes' | 'maxBulkSize' | 'logger' | 'reconnect' | 'onDisconnected' | 'maxWait' | 'maxBufferedAdds' | 'filter' | 'filterTimeoutMs'> & {
+    events?: {
+        publish?: boolean | undefined;
+    };
     store: Store;
 };
 
@@ -1702,6 +1705,8 @@ export interface QueueOptions<D = unknown> extends TimeoutOptions, ShutdownOptio
         keep?: Keep;
     };
     defaultJobOptions?: JobDefaults;
+    // Warning: (ae-forgotten-export) The symbol "EventsOptions" needs to be exported by the entry point index.d.ts
+    events?: EventsOptions;
     filter?: FilterFn<D>;
     filterTimeoutMs?: number;
     history?: boolean | {

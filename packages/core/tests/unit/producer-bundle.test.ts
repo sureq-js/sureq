@@ -7,9 +7,10 @@ import { beforeAll, describe, expect, it } from 'vitest';
  * The gzipped size the minified producer bundle may reach. First set to the measured size plus 10 % (36 519); raised
  * to 36 864 when the merge, reconnect, logger and serializeError fixes took the bundle from 36 399 to 36 677; raised
  * to 37 120 when the 1.1 store-contract additions (reserved fields, release reasons, later capability flags, version
- * and migration errors) joined those fixes, at 37 002. Little headroom is left: re-measure before the next raise.
+ * and migration errors) joined those fixes, at 37 002; raised to 37 500 when the events options, the per-store publish setting and the pod id took it to 37 330.
+ * Little headroom is left: re-measure before the next raise.
  */
-export const PRODUCER_BUDGET_BYTES = 37_120;
+export const PRODUCER_BUDGET_BYTES = 37_500;
 
 const packageRoot = fileURLToPath(new URL('../..', import.meta.url));
 /** Worker-side modules the producer entry must never pull in. */

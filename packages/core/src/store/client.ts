@@ -1,10 +1,11 @@
 import type { SureQError } from '../errors/base.js';
-import { StoreContractVersionError, StoreFormatError, type StoreUnavailableError } from '../errors/catalog.js';
+import { InvalidOptionError, StoreContractVersionError, StoreFormatError, type StoreUnavailableError } from '../errors/catalog.js';
 import { wrapStoreError } from '../errors/store.js';
 import type { Unsubscribe } from '../events/types.js';
 import { FORMAT_SUPPORT, SUREQ_VERSION, metaError, type FormatSupport } from '../format/support.js';
 import { readCapabilities, type ReadCapabilities, type StoreCapabilities } from './capabilities.js';
 import { SUPPORTED_CONTRACT_VERSIONS, type Scope, type Store } from './contract.js';
+import { uuidv7 } from '../util/uuidv7.js';
 import { MAX_TIMER_MS, platform, type Timer } from '../platform/index.js';
 
 /** The store operations a client forwards with error wrapping. */
@@ -48,6 +49,9 @@ export class StoreClient {
   #state: ConnectionState = 'connected';
   #policy: ReconnectPolicy | undefined;
   #callTimeoutMs: number | undefined;
+  #publish: boolean | undefined;
+  /** This pod's id for the store, made once per client. */
+  readonly podId: string = uuidv7();
   readonly #listeners = new Set<(e: ConnectionEvent) => void>();
   readonly #waiters = new Set<(connected: boolean) => void>();
   /** The next probe, while one is scheduled. */
@@ -97,6 +101,18 @@ export class StoreClient {
     this.#callTimeoutMs ??= callTimeoutMs;
   }
 
+  /** Set whether this store object publishes events; the first caller sets it, a later one with another value throws. */
+  configureEvents(publish: boolean, scope: string): void {
+    if (this.#publish !== undefined && this.#publish !== publish) {
+      throw new InvalidOptionError(scope, [{
+        path: 'events.publish',
+        code: 'conflict',
+        message: `this store object already publishes with events.publish ${this.#publish}; got ${publish}`,
+      }]);
+    }
+    this.#publish = publish;
+  }
+
   onConnection(fn: (e: ConnectionEvent) => void): Unsubscribe {
     this.#listeners.add(fn);
     return () => void this.#listeners.delete(fn);
@@ -135,7 +151,7 @@ export class StoreClient {
       const [lo, hi] = SUPPORTED_CONTRACT_VERSIONS;
       if (!(v >= lo && v <= hi)) throw new StoreContractVersionError({ core: SUPPORTED_CONTRACT_VERSIONS, store: v });
       try {
-        await this.store.open();
+        await this.store.open({ publish: this.#publish ?? true, podId: this.podId });
         this.#opened = true;
       } catch (e) {
         this.#opening = undefined;
@@ -322,6 +338,7 @@ export class StoreClient {
     // The next queue to attach sets the schedule afresh.
     this.#policy = undefined;
     this.#callTimeoutMs = undefined;
+    this.#publish = undefined;
     this.#probe?.cancel();
     this.#probe = undefined;
     this.#probeLimit?.cancel();

@@ -278,6 +278,7 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
     // detect the runtime now: an unsupported one throws UnsupportedRuntimeError here, not from a later call
     void platform.name;
     const client = clientFor(store);
+    client.configureEvents(resolved.events.publish, `${kind === 'producer' ? 'Producer' : 'Queue'} "${name}"`);
     client.attach(owned);
     const { initialDelay, maxDelay, factor, jitter } = resolved.reconnect;
     client.configure({ initialDelayMs: initialDelay, maxDelayMs: maxDelay, factor, jitter, random: resolved.random ?? Math.random }, resolved.storeCallTimeout);

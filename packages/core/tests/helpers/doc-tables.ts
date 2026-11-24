@@ -78,6 +78,7 @@ export const NESTED: Record<string, Record<string, unknown>> = {
   deadLetter: { warnAbove: queue.deadLetter.warnAbove },
   retention: { interval: retention.intervalMs, pageSize: retention.pageSize, resultGrace: retention.resultGraceMs, retainedAge: retention.retainedAgeMs },
   scheduler: queue.scheduler,
+  events: queue.events,
 };
 
 /** The code's defaults behind a table on a `user-docs/03-reference` page, given the page and the table's heading. */

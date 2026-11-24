@@ -849,7 +849,7 @@ export class Worker<D = unknown, R = unknown> {
       intervalMs: this.#opts.progressInterval,
       now: () => platform.monotonicMs(),
       write: async (p) => {
-        const res = await client.call('setProgress', scope, { id: rec.id, token, progress: p, ...(field === 'batchProgress' && { field }) });
+        const res = await client.call('setProgress', scope, { id: rec.id, token, progress: p, ...(field === 'batchProgress' && { field }), ...(client.capabilities.events && { publish: true }) });
         this.#progressFailing = false;
         return res;
       },

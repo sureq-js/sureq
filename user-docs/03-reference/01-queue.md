@@ -36,6 +36,7 @@ Every key of `QueueOptions`. Options marked "worker default" are the defaults fo
 | `namespace` | `string` | `'default'` | Keeps apps or environments apart in one store. 1 to 64 characters from `A-Z a-z 0-9 _ . -`. |
 | `storeCallTimeout` | `Duration` | `'30s'` | Longest one store call may take. A late call fails with a retryable `StoreUnavailableError`. At least 1 ms. The first queue on a store object sets it for that store. |
 | `reconnect` | `ReconnectOptions` | see [reconnect](#reconnect) | How the store is probed while it is unreachable. |
+| `events` | `EventsOptions` | see [events](#events) | Cluster events: publishing this pod's job changes and listening to other pods'. |
 | `onDisconnected` | `'reject' \| 'wait'` | `'reject'` | What `add` does while the store is unreachable: fail at once, or wait in a buffer. |
 | `maxWait` | `Duration` | `'10s'` | Longest an `add` waits for the store in `'wait'` mode. |
 | `maxBufferedAdds` | `number` | `1000` | Most adds waiting for the store in `'wait'` mode. An `addBulk` counts as one. |
@@ -45,6 +46,7 @@ new Queue('emails', { store: new MemoryStore() })
 new Queue('emails', { namespace: 'shop' })
 new Queue('emails', { storeCallTimeout: '10s' })
 new Queue('emails', { reconnect: { initialDelay: 200, maxDelay: '1m' } })
+new Queue('emails', { events: { publish: false } })
 new Queue('emails', { onDisconnected: 'wait' })
 new Queue('emails', { onDisconnected: 'wait', maxWait: '30s' })
 new Queue('emails', { onDisconnected: 'wait', maxBufferedAdds: 5000 })
@@ -192,6 +194,24 @@ new Queue('emails', { reconnect: { initialDelay: '500ms' } })
 new Queue('emails', { reconnect: { maxDelay: '1m' } })
 new Queue('emails', { reconnect: { factor: 3 } })
 new Queue('emails', { reconnect: { jitter: 0 } })
+```
+
+### events
+
+`EventsOptions`. `publish` is one setting per store object: the first queue or producer on it sets it, and a later one that gives another value throws `InvalidOptionError` (path `events.publish`) until the last one closes. A store that does not support events ignores it.
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `publish` | `boolean` | `true` | Tell other pods about this pod's job changes. |
+| `subscribe` | `boolean \| 'auto'` | `'auto'` | Listen to other pods' job changes. `'auto'` follows what the store offers. |
+| `pollIntervalMs` | `Duration` | `2000` | How often a store without live events is asked for changes. At least 250 ms. |
+| `progressThrottleMs` | `Duration` | `1000` | Least time between two progress events of one job. |
+
+```ts
+new Queue('emails', { events: { publish: false } })
+new Queue('emails', { events: { subscribe: false } })
+new Queue('emails', { events: { pollIntervalMs: '500ms' } })
+new Queue('emails', { events: { progressThrottleMs: '5s' } })
 ```
 
 ### history

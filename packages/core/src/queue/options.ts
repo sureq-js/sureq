@@ -83,6 +83,13 @@ export interface QueueOptions<D = unknown> extends TimeoutOptions, ShutdownOptio
    * One schedule per store object; the first queue on it sets it. Default `{ initialDelay: 100, maxDelay: 30_000, factor: 2, jitter: 0.2 }`.
    */
   reconnect?: ReconnectOptions;
+  /**
+   * Cluster events. `publish` (default true) makes this store object tell other pods about job changes; one value per store
+   * object, so a second queue or producer on it with another value throws. `subscribe` (default `'auto'`) turns on listening;
+   * `pollIntervalMs` (default 2 s, at least 250 ms) is how often a store without live events is asked for changes;
+   * `progressThrottleMs` (default 1 s) is the least time between two progress events of one job.
+   */
+  events?: EventsOptions;
   /** `add` while the store is unreachable: `'reject'` at once (default) or `'wait'` in a bounded buffer. */
   onDisconnected?: 'reject' | 'wait';
   /** Longest an add waits for the store to come back. Default 10 s. */
@@ -252,6 +259,35 @@ const schedulerSchema: Schema<ResolvedScheduler> = {
     enabled: { kind: 'boolean', default: true },
     tickMs: { kind: 'integer', min: 100, max: 2_147_483_647, default: 1000 },
     batchSize: { kind: 'integer', min: 1, max: 1000, default: 50 },
+  },
+};
+
+/** Cluster event settings of a queue. */
+export interface EventsOptions {
+  /** Publish this pod's job changes to other pods. Default true. */
+  publish?: boolean | undefined;
+  /** Listen to other pods' job changes: `true`, `false`, or `'auto'` (default) to follow what the store offers. */
+  subscribe?: boolean | 'auto' | undefined;
+  /** How often a store without live events is polled for changes. At least 250 ms. Default 2 s. */
+  pollIntervalMs?: Duration | undefined;
+  /** Least time between two progress events of one job. Default 1 s. */
+  progressThrottleMs?: Duration | undefined;
+}
+type ResolvedEvents = { publish: boolean; subscribe: boolean | 'auto'; pollIntervalMs: number; progressThrottleMs: number };
+const eventsSchema: Schema<ResolvedEvents> = {
+  fields: {
+    publish: { kind: 'boolean', default: true },
+    subscribe: { kind: 'unknown', default: 'auto' },
+    pollIntervalMs: { kind: 'duration', default: 2000 },
+    progressThrottleMs: { kind: 'duration', default: 1000 },
+  },
+  check: (v, add) => {
+    if (typeof v.subscribe !== 'boolean' && v.subscribe !== 'auto') {
+      add({ path: 'events.subscribe', code: 'invalid_value', message: `expected true, false or "auto"` });
+    }
+    if (v.pollIntervalMs < 250) add({ path: 'events.pollIntervalMs', code: 'out_of_range', message: 'expected at least 250 ms' });
+    if (v.pollIntervalMs > MAX_TIMER_MS) add({ path: 'events.pollIntervalMs', code: 'out_of_range', message: `expected at most ${MAX_TIMER_MS} ms` });
+    if (v.progressThrottleMs > MAX_TIMER_MS) add({ path: 'events.progressThrottleMs', code: 'out_of_range', message: `expected 0 to ${MAX_TIMER_MS} ms` });
   },
 };
 
@@ -427,6 +463,7 @@ export interface ResolvedQueueOptions {
   /** Whether a final failure is kept as a dead letter, the count `health()` warns above, and how long one is kept. */
   deadLetter: { enabled: boolean; warnAbove: number | false; keepMs?: number };
   retention: ResolvedRetention;
+  events: ResolvedEvents;
   metrics: { windowMs: number; buckets: readonly number[]; maxNameLabels: number };
   alerts: ResolvedAlerts | undefined;
   random?: () => number;
@@ -980,6 +1017,7 @@ export const queueSchema: Schema<Omit<ResolvedQueueOptions, 'store' | 'logger'> 
     ...timeoutFields,
     reconnect: { kind: 'object', schema: reconnectSchema as unknown as Schema<Record<string, unknown>> },
     scheduler: { kind: 'object', schema: schedulerSchema as unknown as Schema<Record<string, unknown>> },
+    events: { kind: 'object', schema: eventsSchema as unknown as Schema<Record<string, unknown>> },
     onDisconnected: { kind: 'enum', values: ['reject', 'wait'], default: 'reject' },
     maxWait: { kind: 'duration', default: 10_000 },
     storeCallTimeout: { kind: 'duration', default: 30_000 },
@@ -1073,6 +1111,8 @@ export type ProducerOptions<D = unknown> = Pick<
   | 'namespace' | 'id' | 'onDuplicate' | 'uniqueWhile' | 'defaultJobOptions' | 'order' | 'maxPayloadBytes' | 'maxBulkSize' | 'logger'
   | 'reconnect' | 'onDisconnected' | 'maxWait' | 'maxBufferedAdds' | 'filter' | 'filterTimeoutMs'
 > & {
+  /** Cluster events: only `publish` applies to a producer. Default true. */
+  events?: { publish?: boolean | undefined };
   /**
    * @beta The store contract is experimental until 1.1.
    */
@@ -1083,7 +1123,7 @@ export type ProducerOptions<D = unknown> = Pick<
 
 export const PRODUCER_KEYS = [
   'store', 'namespace', 'id', 'onDuplicate', 'uniqueWhile', 'defaultJobOptions', 'order', 'maxPayloadBytes', 'maxBulkSize', 'logger',
-  'reconnect', 'onDisconnected', 'maxWait', 'maxBufferedAdds', 'filter', 'filterTimeoutMs', 'random',
+  'reconnect', 'onDisconnected', 'maxWait', 'maxBufferedAdds', 'filter', 'filterTimeoutMs', 'events', 'random',
 ] as const satisfies ReadonlyArray<keyof ProducerOptions>;
 
 /**
@@ -1103,6 +1143,12 @@ export function resolveProducerOptions(name: string, opts: unknown): ResolvedQue
     const suggestion = closest(key, PRODUCER_KEYS);
     const hint = suggestion ? ` (did you mean "${suggestion}"?)` : ' (not a producer option)';
     issues.push({ path: key, code: 'unknown_option', message: `unknown option${hint}`, ...(suggestion && { suggestion }) });
+  }
+  const events = given['events'];
+  if (typeof events === 'object' && events !== null) {
+    for (const key of Object.keys(events)) {
+      if (key !== 'publish') issues.push({ path: `events.${key}`, code: 'unknown_option', message: 'unknown option (not a producer option)' });
+    }
   }
   if (given['store'] === undefined) issues.push({ path: 'store', code: 'missing_option', message: 'required option is missing: a producer needs a shared store' });
   try {
