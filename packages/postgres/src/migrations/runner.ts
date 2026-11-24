@@ -147,6 +147,22 @@ function planDryRun(schema: string, pending: readonly Migration[], bootstrapNeed
   return out;
 }
 
+/**
+ * The SQL a fresh schema runs to reach `target` (default: the latest shipped version), bookkeeping inserts included.
+ * It reads nothing from a database.
+ */
+export function printSql(opts: { schema?: string; target?: number } & InternalMigrationOptions = {}): string[] {
+  const schema = opts.schema ?? DEFAULT_SCHEMA;
+  quoteIdent(schema);
+  const migrations = opts.migrations ?? SHIPPED;
+  const target = resolveTarget(opts, migrations);
+  return planDryRun(
+    schema,
+    migrations.filter((m) => m.version <= target),
+    true,
+  );
+}
+
 export async function migrate(opts: MigrateOptions & InternalMigrationOptions): Promise<MigrationReport> {
   checkConnectionOptions(opts);
   const schema = opts.schema ?? DEFAULT_SCHEMA;

@@ -116,6 +116,9 @@ export function closeDeadlineMs(statementTimeoutMs: number): number {
   return statementTimeoutMs > 0 ? statementTimeoutMs + 5_000 : 30_000;
 }
 
+/** How long `endPool` waits for the pool to finish ending after it closed the connections still busy. */
+export const END_GRACE_MS = 2_000;
+
 /** The parts of a `pg` pool that `endPool` reaches into once its deadline has passed. */
 interface PoolInternals {
   _pendingQueue?: { callback: (error: Error) => void }[];
@@ -158,5 +161,15 @@ export async function endPool(pool: Pool, deadlineMs: number): Promise<void> {
       // a client that cannot end is dropped with the pool
     }
   }
-  await ended;
+  // pg-pool's private fields may be absent, and then nothing above forced the end: wait a short grace period, then
+  // return anyway. A late failure of `end` has no one left to hear it.
+  ended.catch(() => {});
+  let graceTimer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    ended,
+    new Promise<void>((resolve) => {
+      graceTimer = setTimeout(resolve, END_GRACE_MS);
+    }),
+  ]).catch(() => {});
+  clearTimeout(graceTimer);
 }
