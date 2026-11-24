@@ -364,6 +364,33 @@ describe('notify', () => {
     }
   });
 
+  it('pg: a subscriber that throws or returns a rejected promise neither stops the others nor leaves an unhandled rejection', async () => {
+    const rejections: unknown[] = [];
+    const onRejection = (e: unknown): void => void rejections.push(e);
+    process.on('unhandledRejection', onRejection);
+    try {
+      const store = await open({ wakeCoalesceMs: 0 });
+      const sc = scope();
+      let calm = 0;
+      const offs = [
+        await store.subscribe(sc, () => {
+          throw new Error('sync');
+        }),
+        await store.subscribe(sc, (async () => {
+          throw new Error('async');
+        }) as () => void),
+        await store.subscribe(sc, () => void calm++),
+      ];
+      await store.add(sc, [job()]);
+      expect(await eventually(() => calm > 0)).toBe(true);
+      await sleep(50);
+      expect(rejections).toEqual([]);
+      for (const off of offs) await off();
+    } finally {
+      process.off('unhandledRejection', onRejection);
+    }
+  });
+
   it('pg: errors never contain SQL text or payload', async () => {
     const own = freshSchema('nerr');
     made.push(own);

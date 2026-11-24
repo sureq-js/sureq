@@ -111,10 +111,12 @@ interface Entry {
 }
 
 function call(entry: Entry): void {
+  // a subscriber's error, thrown or as a rejected promise, must not stop the others or the listener
   try {
-    entry.onWake();
+    const returned: unknown = entry.onWake();
+    if (typeof (returned as { then?: unknown } | null)?.then === 'function') Promise.resolve(returned).catch(() => {});
   } catch {
-    // a subscriber's error must not stop the others or the listener
+    // dropped, as above
   }
 }
 

@@ -1,4 +1,3 @@
-import { setTimeout as sleep } from 'node:timers/promises';
 import type pg from 'pg';
 import type { Pool } from 'pg';
 import { StoreRequestError, defineCapabilities } from '@sureq/core';
@@ -13,7 +12,7 @@ import type {
   SweepRequest, SweepResult, UpdateRequest, UpdateResult,
 } from '@sureq/core';
 import { schemaCompat } from './compat.js';
-import { checkServerVersion, createPool } from './connection.js';
+import { checkServerVersion, closeDeadlineMs, createPool, endPool } from './connection.js';
 import { mapPgError } from './errors.js';
 import { verify } from './migrations/runner.js';
 import { Listener, WakeCoalescer } from './notify.js';
@@ -44,6 +43,13 @@ const pools = new WeakMap<PostgresStore, Pool>();
 /** @internal Tests only: the pool an open store uses, or undefined when it is not open. */
 export function poolOf(store: PostgresStore): Pool | undefined {
   return pools.get(store);
+}
+
+const closeDeadlines = new WeakMap<PostgresStore, number>();
+
+/** @internal Tests only: how long `close` waits for the owned pool's calls before it cuts them off. */
+export function setCloseDeadline(store: PostgresStore, ms: number): void {
+  closeDeadlines.set(store, ms);
 }
 
 /** A SureQ store on Postgres 15 to 18. Run `migrate()` first; `open()` checks the schema and never changes it. */
@@ -152,10 +158,7 @@ export class PostgresStore implements Store {
     const owned = this.#opts.pool === undefined;
     this.#closing = (async () => {
       await listener?.close();
-      if (!owned) return;
-      // `end` drops the requests still waiting for a connection, which would then never settle: let them get one first
-      while (pool.waitingCount > 0) await sleep(5);
-      await pool.end();
+      if (owned) await endPool(pool, closeDeadlines.get(this) ?? closeDeadlineMs(this.#opts.statementTimeoutMs));
     })().finally(() => {
       this.#closing = undefined;
     });

@@ -1,6 +1,6 @@
 import pg from 'pg';
 import type { Pool, PoolClient } from 'pg';
-import { InvalidOptionError, StoreVersionError } from '@sureq/core';
+import { InvalidOptionError, StoreUnavailableError, StoreVersionError } from '@sureq/core';
 import type { PostgresStoreWarning, ResolvedOptions } from './options.js';
 import { quoteIdent } from './sql/ident.js';
 
@@ -109,4 +109,54 @@ export function createPool(opts: ResolvedOptions & { connectionString: string })
     }
   });
   return pool;
+}
+
+/** How long `close` lets the calls of the pool it owns finish: the statement timeout and a margin, else 30 s. */
+export function closeDeadlineMs(statementTimeoutMs: number): number {
+  return statementTimeoutMs > 0 ? statementTimeoutMs + 5_000 : 30_000;
+}
+
+/** The parts of a `pg` pool that `endPool` reaches into once its deadline has passed. */
+interface PoolInternals {
+  _pendingQueue?: { callback: (error: Error) => void }[];
+  _clients?: { end?: () => unknown }[];
+}
+
+/**
+ * Ends a pool the store owns, within `deadlineMs`. First the requests waiting for a connection get one (`end` would
+ * drop them, and they would never settle), then the pool ends once its calls are done. At the deadline a request
+ * still waiting fails with `StoreUnavailableError` (nothing of it was sent) and every connection still busy is closed,
+ * so its call fails too; `close` never waits longer than that.
+ */
+export async function endPool(pool: Pool, deadlineMs: number): Promise<void> {
+  const deadline = Date.now() + deadlineMs;
+  while (pool.waitingCount > 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
+  const internals = pool as unknown as PoolInternals;
+  for (const waiting of internals._pendingQueue?.splice(0) ?? []) {
+    waiting.callback(
+      new StoreUnavailableError('The store was closed before the call got a connection', {
+        operation: 'close',
+        retryable: true,
+        outcomeUnknown: false,
+      }),
+    );
+  }
+  const ended = pool.end();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = await Promise.race([
+    ended.then(() => false),
+    new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(true), Math.max(0, deadline - Date.now()));
+    }),
+  ]);
+  clearTimeout(timer);
+  if (!late) return;
+  for (const client of [...(internals._clients ?? [])]) {
+    try {
+      void Promise.resolve(client.end?.()).catch(() => {});
+    } catch {
+      // a client that cannot end is dropped with the pool
+    }
+  }
+  await ended;
 }

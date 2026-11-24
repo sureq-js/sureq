@@ -5,7 +5,7 @@ import { migrate } from '../src/migrations/runner.js';
 import { checkServerVersion, connectionParams } from '../src/connection.js';
 import { clockCte } from '../src/sql/clock.js';
 import { resolveOptions } from '../src/options.js';
-import { PostgresStore, poolOf } from '../src/store.js';
+import { PostgresStore, poolOf, setCloseDeadline } from '../src/store.js';
 import { dropSchema, freshSchema, pgUrl } from './helpers/pg.js';
 import { recordSql } from './helpers/record.js';
 
@@ -255,6 +255,49 @@ describe('lifecycle', () => {
     } finally {
       await store.close();
       await lax.end();
+    }
+  });
+
+  it('pg: close returns within its deadline while a statement holds every connection', async () => {
+    const applicationName = `sq-close-${Math.random().toString(16).slice(2, 10)}`;
+    // no server-side bound: only the close deadline ends the wait
+    const store = new PostgresStore({ connectionString: url, schema, listen: false, statementTimeoutMs: 0, applicationName });
+    await store.open();
+    const sc = { namespace: `close-${applicationName}`, queue: 'q' };
+    const job = () => ({ id: Math.random().toString(16).slice(2), data: '{}', formatVersion: 1, maxAttempts: 3 });
+    await store.add(sc, [job()]);
+    const holder = await pool.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query(`SELECT 1 FROM "${schema}".queues WHERE namespace = $1 AND queue = $2 FOR UPDATE`, [sc.namespace, sc.queue]);
+      // ten adds wait on the lock, one per connection of the store's pool; the rest wait for a connection
+      const calls = Array.from({ length: 13 }, () => store.add(sc, [job()]).then(() => 'ok', (e: unknown) => e));
+      const until = Date.now() + 10_000;
+      for (;;) {
+        const { rows } = await pool.query(
+          `SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name = $1 AND wait_event_type = 'Lock'`,
+          [applicationName],
+        );
+        if (rows[0].n >= 10 || Date.now() > until) break;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      expect(poolOf(store)?.waitingCount).toBe(3);
+      setCloseDeadline(store, 300);
+      const started = Date.now();
+      await store.close();
+      expect(Date.now() - started).toBeLessThan(3000);
+      const settled = await Promise.race([
+        Promise.all(calls),
+        new Promise<'hung'>((r) => setTimeout(() => r('hung'), 3000)),
+      ]);
+      expect(settled).not.toBe('hung');
+      const outcomes = settled as unknown[];
+      expect(outcomes.every((o) => o instanceof StoreUnavailableError)).toBe(true);
+      // the calls that never got a connection wrote nothing
+      expect(outcomes.filter((o) => (o as StoreUnavailableError).outcomeUnknown === false)).toHaveLength(3);
+    } finally {
+      await holder.query('ROLLBACK').catch(() => {});
+      holder.release();
     }
   });
 

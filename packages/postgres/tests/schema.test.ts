@@ -204,7 +204,6 @@ describe('schema', () => {
       await store.open();
       expect(typeof (await store.now())).toBe('number');
 
-
       client = new pg.Client({ connectionString: roleUrl });
       await client.connect();
       const c = client;
