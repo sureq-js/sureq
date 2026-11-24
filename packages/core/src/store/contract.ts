@@ -79,10 +79,11 @@ export interface Store {
   */
   readonly capabilities: StoreCapabilities;
   /**
-  * Connect and check the schema. Calls before `open` throw `StoreRequestError`.
+  * Connect and check the schema. Calls before `open` throw `StoreRequestError`. `opts.publish: false` makes this store
+  * object publish no event records; `opts.podId` names the process in the records it does publish.
   * @beta
   */
-  open(): Promise<void>;
+  open(opts?: StoreOpenOptions): Promise<void>;
   /**
   * Stop serving calls. Calls after `close` throw `StoreRequestError`; closing twice is harmless.
   * @beta
@@ -272,7 +273,199 @@ export interface Store {
   * @beta
   */
   subscribe?(scope: Scope, onWake: () => void): Promise<() => Promise<void>>;
+  /**
+  * Optional event channel, declared with the `events` capability; resolves to an unsubscribe function.
+  *
+  * Delivers every record the store publishes for the scope, from any store object, including its own, after the write
+  * commits. A write that does not commit publishes nothing. `onStatus({ connected: true, gap: false })` is called once at
+  * the start; `{ connected: false, gap: true }` when the channel drops; `{ connected: true, gap: true }` when it is back.
+  * Records carry no job data, result, error or snapshot, and correctness never depends on them.
+  * @beta
+  */
+  subscribeEvents?(scope: Scope, handlers: StoreEventHandlers): Promise<() => Promise<void>>;
+  /**
+  * Optional change feed, declared with the `changeFeed` capability.
+  *
+  * Returns changes of the scope's jobs in change order, at most `req.limit` (1 to 1000). `cursor: null` starts at store now
+  * minus `lookbackMs`. A non-null cursor resumes after the last change it covered, moved back by `lookbackMs`. `more` is
+  * true when the page was full. A cursor the store can no longer resume from answers `{ expired: true }`. A malformed cursor
+  * is a `StoreRequestError`.
+  * @beta
+  */
+  changedSince?(scope: Scope, req: ChangedSinceRequest): Promise<ChangedSinceResult>;
 }
+
+/**
+ * Options of `Store.open`.
+ * @beta
+ */
+export interface StoreOpenOptions {
+  /**
+  * `false` makes the store object publish no event records (default `true`).
+  * @beta
+  */
+  publish?: boolean;
+  /**
+  * The process name carried in the records the store publishes.
+  * @beta
+  */
+  podId?: string;
+}
+
+/**
+ * What a store reports about one write. `rev` is the record's revision after the write (the queue record's for `setPaused`).
+ * @beta
+ */
+export type StoreEventOp =
+  | 'add' | 'claim' | 'complete' | 'fail' | 'release' | 'sweep' | 'cancel' | 'remove' | 'update' | 'setProgress' | 'setPaused'
+  | 'redrive' | 'fireSchedule';
+
+/**
+ * One record of the event channel. It names what changed and carries no job data.
+ * @beta
+ */
+export interface StoreEvent {
+  /**
+  * The queue.
+  * @beta
+  */
+  queue: string;
+  /**
+  * The job, when the write was about one job.
+  * @beta
+  */
+  jobId?: string;
+  /**
+  * The write; a later store may send an op this version does not know.
+  * @beta
+  */
+  op: StoreEventOp | (string & {});
+  /**
+  * The state before the write.
+  * @beta
+  */
+  from?: JobState;
+  /**
+  * The state after the write.
+  * @beta
+  */
+  to?: JobState;
+  /**
+  * Why, for ops that have a reason.
+  * @beta
+  */
+  reason?: string;
+  /**
+  * The record's revision after the write (the queue record's for `setPaused`).
+  * @beta
+  */
+  rev: number;
+  /**
+  * The attempt number after the write.
+  * @beta
+  */
+  attempt?: number;
+  /**
+  * Store time of the write.
+  * @beta
+  */
+  at: StoreTime;
+  /**
+  * The process that wrote.
+  * @beta
+  */
+  podId: string;
+  /**
+  * The worker that wrote, when it was one.
+  * @beta
+  */
+  workerId?: string;
+  /**
+  * The serialized progress of a `setProgress`, when it fits the channel.
+  * @beta
+  */
+  progress?: string;
+}
+
+/**
+ * Callbacks of `Store.subscribeEvents`.
+ * @beta
+ */
+export interface StoreEventHandlers {
+  /**
+  * A record was published.
+  * @beta
+  */
+  onEvent(e: StoreEvent): void;
+  /**
+  * The channel's state: `{ connected: true, gap: false }` at the start, `{ connected: false, gap: true }` when it drops,
+  * `{ connected: true, gap: true }` when it is back.
+  * @beta
+  */
+  onStatus(s: { connected: boolean; gap: boolean }): void;
+}
+
+/**
+ * One job that changed, as `changedSince` reports it.
+ * @beta
+ */
+export interface JobChange {
+  /**
+  * The job.
+  * @beta
+  */
+  jobId: string;
+  /**
+  * Its state after the change.
+  * @beta
+  */
+  state: JobState;
+  /**
+  * Its attempt number.
+  * @beta
+  */
+  attempt: number;
+  /**
+  * Its revision.
+  * @beta
+  */
+  rev: number;
+  /**
+  * Store time of the change.
+  * @beta
+  */
+  updatedAt: StoreTime;
+}
+
+/**
+ * Request of `Store.changedSince`.
+ * @beta
+ */
+export interface ChangedSinceRequest {
+  /**
+  * Where to resume; `null` starts at store now minus `lookbackMs`.
+  * @beta
+  */
+  cursor: string | null;
+  /**
+  * Most changes to return, 1 to 1000.
+  * @beta
+  */
+  limit: number;
+  /**
+  * How far back from the cursor (or from store now) to start, in milliseconds.
+  * @beta
+  */
+  lookbackMs: number;
+}
+
+/**
+ * A page of changes with the cursor to resume from, or `expired` when the store can no longer resume from the cursor.
+ * @beta
+ */
+export type ChangedSinceResult =
+  | { expired: false; changes: JobChange[]; cursor: string; more: boolean }
+  | { expired: true };
 
 /**
  * A stored job as the store returns it.
@@ -1542,6 +1735,11 @@ export interface SetProgressRequest {
   * @beta
   */
   field?: 'progress' | 'batchProgress';
+  /**
+  * `false` writes without publishing an event (default `true`).
+  * @beta
+  */
+  publish?: boolean;
 }
 /**
  * `ok` with store time, or a fenced rejection.

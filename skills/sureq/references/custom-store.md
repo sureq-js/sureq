@@ -11,7 +11,7 @@ Core never touches the database directly, so everything SureQ promises rests on 
 
 ## The contract
 
-The contract is `export interface Store` in `@sureq/core`. It has 38 methods: 37 required and the optional `subscribe`.
+The contract is `export interface Store` in `@sureq/core`. It has 40 methods: 37 required and the optional `subscribe`, `subscribeEvents` and `changedSince`.
 It also has two read-only properties: `contractVersion` (set it to `STORE_CONTRACT_VERSION`) and `capabilities` (built with `defineCapabilities` and deeply frozen).
 The full signatures are in [The Store interface](https://github.com/sureq-js/sureq/blob/main/user-docs/04-stores/01-store-contract.md#the-store-interface).
 
@@ -21,6 +21,8 @@ The full signatures are in [The Store interface](https://github.com/sureq-js/sur
 - `close`: stop serving calls; calls after it throw `StoreRequestError`, and closing twice is harmless.
 - `now`: the store's current time.
 - `subscribe` (optional): a wake-up channel that resolves to an unsubscribe function; needed for the `notify` capability.
+- `subscribeEvents` (optional): the event channel (`StoreEvent` records, no job data); needed for the `events` capability.
+- `changedSince` (optional): the change feed, a page of job changes after a cursor; needed for the `changeFeed` capability.
 
 ### Jobs
 

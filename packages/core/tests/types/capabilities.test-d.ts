@@ -5,7 +5,7 @@ test('capabilities: StoreCapabilities lists the six current flags, the later fla
   expectTypeOf<keyof StoreCapabilities>().toEqualTypeOf<
     'transactions' | 'skipLocked' | 'notify' | 'ttl' | 'durable' | 'shared' | 'claimConstraints' | 'boundedAdd' | 'flows' |
     'logs' | 'archive' | 'audit' | 'metricsHistory' | 'changeFeed' | 'externalTransaction' | 'migrations' | 'singleNode' |
-    'patch' | 'deadlines' | 'queueRecords' | 'listIds' | 'limits'
+    'patch' | 'deadlines' | 'queueRecords' | 'listIds' | 'events' | 'limits'
   >();
   expectTypeOf<StoreCapabilities['ttl']>().toEqualTypeOf<boolean>();
   expectTypeOf<StoreCapabilities['limits']>().toEqualTypeOf<{ readonly maxIdBytes: number; readonly maxClaimLimit: number }>();
@@ -19,6 +19,7 @@ test('capabilities: StoreCapabilities lists the six current flags, the later fla
   };
   void oneZero;
   expectTypeOf(defineCapabilities({}).listIds).toEqualTypeOf<boolean>();
+  expectTypeOf(defineCapabilities({}).events).toEqualTypeOf<boolean>();
   defineCapabilities({});
   defineCapabilities({ limits: { maxIdBytes: 64 } });
   // @ts-expect-error a flag is boolean

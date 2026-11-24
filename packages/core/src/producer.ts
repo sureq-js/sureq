@@ -79,4 +79,5 @@ export type {
   EnsureNamespaceMetaRequest, EnsureNamespaceMetaResult, PutScheduleRequest, PutScheduleResult, ListSchedulesRequest,
   ListSchedulesResult, DeleteScheduleRequest, DeleteScheduleResult, ListDueSchedulesResult, FireScheduleRequest, FireScheduleBatchRequest, FireScheduleResult,
   ClaimBlocked, ClaimHistoryOption, FencedRejection, HistoryOption, ReleaseReason, NewSchedule, RetentionDirective, StoredAttempt, SweptJob, WorkerRecord,
+  StoreOpenOptions, StoreEventOp, StoreEvent, StoreEventHandlers, JobChange, ChangedSinceRequest, ChangedSinceResult,
 } from './store/contract.js';

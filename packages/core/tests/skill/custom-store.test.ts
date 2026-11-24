@@ -20,7 +20,7 @@ const members = (): { name: string; optional: boolean }[] =>
 /** The required methods of `Store`, in source order. */
 const contractMethods = (): string[] => members().filter((m) => !m.optional).map((m) => m.name);
 
-/** The optional methods of `Store` (today only `subscribe`). */
+/** The optional methods of `Store` (`subscribe`, `subscribeEvents`, `changedSince`). */
 const optionalMethods = (): string[] => members().filter((m) => m.optional).map((m) => m.name);
 
 const page = (): string => readSkill('references/custom-store.md');
@@ -29,7 +29,7 @@ describe('skill: custom store', () => {
   it('skill: custom-store.md names every Store method', () => {
     const text = page();
     expect(contractMethods().length).toBeGreaterThan(30);
-    expect(optionalMethods()).toEqual(['subscribe']);
+    expect(optionalMethods()).toEqual(['subscribe', 'subscribeEvents', 'changedSince']);
     for (const name of [...contractMethods(), ...optionalMethods()]) expect(text, name).toContain(`\`${name}\``);
   });
 

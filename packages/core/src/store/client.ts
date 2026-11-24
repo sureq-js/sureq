@@ -8,7 +8,7 @@ import { SUPPORTED_CONTRACT_VERSIONS, type Scope, type Store } from './contract.
 import { MAX_TIMER_MS, platform, type Timer } from '../platform/index.js';
 
 /** The store operations a client forwards with error wrapping. */
-export type CallOp = Exclude<keyof Store, 'open' | 'close' | 'subscribe' | 'contractVersion' | 'capabilities'>;
+export type CallOp = Exclude<keyof Store, 'open' | 'close' | 'subscribe' | 'subscribeEvents' | 'changedSince' | 'contractVersion' | 'capabilities'>;
 type Fn = (...args: unknown[]) => Promise<unknown>;
 /** Operations that run before, or as part of, the namespace format check. */
 const UNGATED: ReadonlySet<CallOp> = new Set<CallOp>(['now', 'ensureNamespaceMeta', 'getNamespaceMeta']);

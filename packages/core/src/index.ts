@@ -79,6 +79,7 @@ export type {
   HeartbeatWorkerRequest, ListWorkersResult, EnsureNamespaceMetaRequest, EnsureNamespaceMetaResult, StoreMeta, ScheduleRecord,
   NewSchedule, PutScheduleRequest, PutScheduleResult, ListSchedulesRequest, ListSchedulesResult, DeleteScheduleRequest,
   DeleteScheduleResult, ListDueSchedulesResult, FireScheduleRequest, FireScheduleBatchRequest, FireScheduleResult,
+  StoreOpenOptions, StoreEventOp, StoreEvent, StoreEventHandlers, JobChange, ChangedSinceRequest, ChangedSinceResult,
 } from './store/contract.js';
 export { defineCapabilities } from './store/capabilities.js';
 export type { StoreCapabilities, CapabilitiesInput } from './store/capabilities.js';

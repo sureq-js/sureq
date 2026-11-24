@@ -39,7 +39,7 @@ const REDRIVE_KEYS = ['ids', 'filter', 'resetAttempts', 'delayMs', 'priority', '
 const DEAD_LETTER_REASONS = ['exhausted', 'unrecoverable', 'retryRejected', 'crashLimit', 'legacy'];
 /** The reasons core may send on `fail`; the store derives `crashLimit`, and `legacy` marks an absent field. */
 const FAIL_REASONS = ['exhausted', 'unrecoverable', 'retryRejected'];
-const SET_PROGRESS_KEYS = ['id', 'token', 'progress', 'field'];
+const SET_PROGRESS_KEYS = ['id', 'token', 'progress', 'field', 'publish'];
 const MAX_LIST_LIMIT = 1000;
 const SCHEDULE_KEYS = [
   'formatVersion', 'key', 'kind', 'cron', 'tz', 'everyMs', 'anchorAt', 'template', 'overlap', 'maxQueued', 'paused', 'nextRunAt',
@@ -378,6 +378,7 @@ export function checkSetProgress(req: unknown): asserts req is SetProgressReques
   checkFenced('setProgress', req, SET_PROGRESS_KEYS);
   payload('setProgress', 'progress', req['progress'], false);
   optional(req['field'], () => oneOf('setProgress', 'field', req['field'], ['progress', 'batchProgress']));
+  optional(req['publish'], () => oneOf('setProgress', 'publish', req['publish'], [true, false]));
 }
 
 export function checkRelease(req: unknown): asserts req is ReleaseRequest {

@@ -5,6 +5,7 @@ import type {
   DeleteScheduleResult, FailRequest, FailResult, FireScheduleBatchRequest, FireScheduleRequest, FireScheduleResult, GetAttemptsResult, JobCounts, JobRecord,
   JobState, ListRequest, ListWorkersResult, NamespaceScope, NewJob, Payload, PutScheduleResult, RedriveOutcome,
   ReleaseRequest, ReleaseResult, RemoveResult, RenewRequest, RenewResult, ScheduleRecord, Scope, StatsResult, Store,
+  ChangedSinceRequest, ChangedSinceResult, JobChange, SetProgressRequest, StoreEvent, StoreEventHandlers, StoreOpenOptions,
   StoreCapabilities, StoreMeta, StoreTime, SweepRequest, SweepResult, UpdateRequest, UpdateResult,
 } from '../../src/index.js';
 
@@ -13,6 +14,7 @@ describe('contract', () => {
     expectTypeOf<keyof Store>().toEqualTypeOf<
       'contractVersion' | 'capabilities' | 'open' | 'close' | 'now' | 'add' | 'claim' | 'renew' | 'complete' | 'fail' |
       'release' | 'sweep' | 'cancel' | 'remove' | 'update' | 'get' | 'list' | 'counts' | 'setPaused' | 'isPaused' | 'subscribe' |
+      'subscribeEvents' | 'changedSince' |
       'stats' | 'getAttempts' | 'clean' | 'obliterate' | 'redrive' | 'setProgress' | 'registerWorker' | 'heartbeatWorker' |
       'unregisterWorker' | 'listWorkers' | 'purgeWorkers' | 'ensureNamespaceMeta' | 'getNamespaceMeta' | 'putSchedule' |
       'getSchedule' | 'listSchedules' | 'deleteSchedule' | 'listDueSchedules' | 'fireSchedule'
@@ -195,6 +197,27 @@ describe('contract', () => {
       deleteSchedule: unused, listDueSchedules: unused, fireSchedule: unused,
     };
     void store;
+  });
+
+  it('contract: the event and change feed additions are optional and a 1.0 store still fits', () => {
+    expectTypeOf<Store['subscribeEvents']>().toEqualTypeOf<
+      ((scope: Scope, handlers: StoreEventHandlers) => Promise<() => Promise<void>>) | undefined
+    >();
+    expectTypeOf<Store['changedSince']>().toEqualTypeOf<((scope: Scope, req: ChangedSinceRequest) => Promise<ChangedSinceResult>) | undefined>();
+    expectTypeOf<Parameters<Store['open']>>().toEqualTypeOf<[opts?: StoreOpenOptions]>();
+    expectTypeOf<StoreOpenOptions>().toEqualTypeOf<{ publish?: boolean; podId?: string }>();
+    expectTypeOf<SetProgressRequest['publish']>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<JobChange['state']>().toEqualTypeOf<JobState>();
+    expectTypeOf<ChangedSinceResult>().toEqualTypeOf<
+      { expired: false; changes: JobChange[]; cursor: string; more: boolean } | { expired: true }
+    >();
+    expectTypeOf<StoreEvent['progress']>().toEqualTypeOf<string | undefined>();
+    // a store written for 1.0 opens without options and has neither new method
+    type OneZeroOpen = { open(): Promise<void> };
+    expectTypeOf<OneZeroOpen>().toExtend<Pick<Store, 'open'>>();
+    const op: StoreEvent['op'] = 'claim';
+    const custom: StoreEvent['op'] = 'some-future-op';
+    void [op, custom];
   });
 
   it('contract: types are exported from the package entry', () => {

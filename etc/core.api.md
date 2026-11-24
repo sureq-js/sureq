@@ -251,6 +251,23 @@ export class CapabilityError extends SureQError {
 }
 
 // @beta
+export interface ChangedSinceRequest {
+    cursor: string | null;
+    limit: number;
+    lookbackMs: number;
+}
+
+// @beta
+export type ChangedSinceResult = {
+    expired: false;
+    changes: JobChange[];
+    cursor: string;
+    more: boolean;
+} | {
+    expired: true;
+};
+
+// @beta
 export interface ClaimBlocked {
     reason: 'paused';
 }
@@ -357,6 +374,7 @@ export type DeadLetterReason = 'exhausted' | 'unrecoverable' | 'retryRejected' |
 // @public
 export function defineCapabilities(c: CapabilitiesInput): StoreCapabilities & {
     readonly listIds: boolean;
+    readonly events: boolean;
 };
 
 // @beta
@@ -775,6 +793,15 @@ export type JobCancelResult<J = Job> = {
     job: J;
 };
 
+// @beta
+export interface JobChange {
+    attempt: number;
+    jobId: string;
+    rev: number;
+    state: JobState;
+    updatedAt: StoreTime;
+}
+
 // @public
 export interface JobContext {
     readonly attempt: number;
@@ -1055,6 +1082,7 @@ export class MemoryStore implements Store {
     cancel(scope: Scope, req: CancelRequest): Promise<CancelResult>;
     readonly capabilities: StoreCapabilities & {
         readonly listIds: boolean;
+        readonly events: boolean;
     };
     claim(scope: Scope, req: ClaimRequest): Promise<ClaimResult>;
     clean(scope: Scope, req: CleanRequest): Promise<CleanResult>;
@@ -2034,6 +2062,7 @@ export interface SetProgressRequest {
     field?: 'progress' | 'batchProgress';
     id: string;
     progress: Payload;
+    publish?: boolean;
     token: number;
 }
 
@@ -2076,6 +2105,7 @@ export interface Store {
     }): Promise<AddOutcome[]>;
     cancel(scope: Scope, req: CancelRequest): Promise<CancelResult>;
     readonly capabilities: StoreCapabilities;
+    changedSince?(scope: Scope, req: ChangedSinceRequest): Promise<ChangedSinceResult>;
     claim(scope: Scope, req: ClaimRequest): Promise<ClaimResult>;
     clean(scope: Scope, req: CleanRequest): Promise<CleanResult>;
     close(): Promise<void>;
@@ -2106,7 +2136,7 @@ export interface Store {
     }): Promise<ListWorkersResult>;
     now(): Promise<StoreTime>;
     obliterate(scope: Scope, req: ObliterateRequest): Promise<ObliterateResult>;
-    open(): Promise<void>;
+    open(opts?: StoreOpenOptions): Promise<void>;
     purgeWorkers(ns: NamespaceScope, req: {
         staleIntervals: number;
         limit: number;
@@ -2127,6 +2157,7 @@ export interface Store {
     setProgress(scope: Scope, req: SetProgressRequest): Promise<SetProgressResult>;
     stats(scope: Scope, req: Record<string, never>): Promise<StatsResult>;
     subscribe?(scope: Scope, onWake: () => void): Promise<() => Promise<void>>;
+    subscribeEvents?(scope: Scope, handlers: StoreEventHandlers): Promise<() => Promise<void>>;
     sweep(scope: Scope, req: SweepRequest): Promise<SweepResult>;
     unregisterWorker(ns: NamespaceScope, req: {
         workerId: string;
@@ -2146,6 +2177,7 @@ export interface StoreCapabilities {
     readonly claimConstraints: boolean;
     readonly deadlines: boolean;
     readonly durable: boolean;
+    readonly events?: boolean;
     readonly externalTransaction: boolean;
     readonly flows: boolean;
     readonly limits: {
@@ -2237,6 +2269,34 @@ export interface StoreErrorOptions {
     retryable: boolean;
 }
 
+// @beta
+export interface StoreEvent {
+    at: StoreTime;
+    attempt?: number;
+    from?: JobState;
+    jobId?: string;
+    op: StoreEventOp | (string & {});
+    podId: string;
+    progress?: string;
+    queue: string;
+    reason?: string;
+    rev: number;
+    to?: JobState;
+    workerId?: string;
+}
+
+// @beta
+export interface StoreEventHandlers {
+    onEvent(e: StoreEvent): void;
+    onStatus(s: {
+        connected: boolean;
+        gap: boolean;
+    }): void;
+}
+
+// @beta
+export type StoreEventOp = 'add' | 'claim' | 'complete' | 'fail' | 'release' | 'sweep' | 'cancel' | 'remove' | 'update' | 'setProgress' | 'setPaused' | 'redrive' | 'fireSchedule';
+
 // @public
 export class StoreFormatError extends SureQError {
     constructor(opts: {
@@ -2277,6 +2337,12 @@ export class StoreNotReadyError extends StoreError {
         cause?: unknown;
     });
     readonly code = "STORE_NOT_READY";
+}
+
+// @beta
+export interface StoreOpenOptions {
+    podId?: string;
+    publish?: boolean;
 }
 
 // @public
