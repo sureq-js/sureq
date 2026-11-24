@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { ClaimRequest, ClaimResult, JobRecord, JobState, NewJob, Scope, Store, StoreCapabilities } from '@sureq/core';
+import type { ClaimRequest, ClaimResult, JobRecord, JobState, NewJob, Scope, Store, StoreCapabilities, StoreOpenOptions } from '@sureq/core';
 import type { HarnessContext, StoreHandle, TestClock } from './types.js';
 
 /** What a group test sees: one store, a unique namespace and helpers. */
@@ -32,6 +32,11 @@ export interface TestEnv {
   reopen(): Promise<Store>;
   /** A store straight from `createStore`, not opened by the harness; the group's clock unless one is given. */
   freshStore(opts?: { clock?: TestClock | null }): Promise<Store>;
+  /**
+   * A store object on the same data, opened with `opts`. A shared store gives a new object each call (closed when the
+   * test ends); any other store has one object per data set, so `store` itself is opened again with `opts`.
+   */
+  openWith(opts: StoreOpenOptions): Promise<Store>;
 }
 
 /** What the harness knows about one group run. */
@@ -132,6 +137,15 @@ export function makeEnv(run: GroupRun): { env: TestEnv; dispose: () => Promise<v
     },
     async freshStore(opts = {}) {
       return (await open(opts.clock === undefined ? run.clock : opts.clock)).store;
+    },
+    async openWith(opts) {
+      if (!caps.shared) {
+        await store.open(opts);
+        return store;
+      }
+      const h = await open(run.clock);
+      await h.store.open(opts);
+      return h.store;
     },
   };
 

@@ -35,6 +35,17 @@ For your own store, return your store from `createStore` instead, opened or not:
 - Each test uses its own namespace, `conf-<id>`, and removes its jobs when it ends. `ctx.scopeId` is unique per call: use it as a key prefix or a database schema name.
 - Long tests, such as the real-time groups, take longer than a runner's default timeout. Raise it; for Vitest, `testTimeout: 600_000`. The suite enforces its own limit per test and reports a timeout as a failure.
 
+## Event groups
+
+Two groups run only for a store that declares their capability; for any other store their tests are skipped as not applicable, and the run can still be conformant.
+
+| Group | Runs when | Checks |
+|---|---|---|
+| `events` | `capabilities.events` | `subscribeEvents`: a record reaches a subscriber on another store object after the write, the `op`, `from`, `to`, `reason`, `rev`, `attempt`, `workerId` and `podId` of every write the [store contract](01-store-contract.md) lists, nothing for a refused write, a store opened with `publish: false` or a `setProgress` with `publish: false`, and only the subscriber's own queue. |
+| `changefeed` | `capabilities.changeFeed` | `changedSince`: changes in change order, a cursor that resumes after the changes it covered, `lookbackMs` returning changes again, paging that ends with `more: false`, and a malformed cursor refused with `StoreRequestError`. |
+
+The `events` group opens store objects with `{ publish: true, podId: 'A' }` and `{ publish: true, podId: 'B' }` (and one with `publish: false`). For a `shared` store each is a new object from `createStore`; for any other store the group's one object is opened again with the new options, so `open` must apply the options it is given each time it is called. A store that `createStore` returns already open is opened again the same way. Records are awaited for up to 2 s × `timeScale`. The change feed may report every change of a job or only its latest one: the tests check the order of each job's last change and that it matches the stored job.
+
 ## Options
 
 `ConformanceOptions`:

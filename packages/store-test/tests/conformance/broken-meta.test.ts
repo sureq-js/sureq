@@ -28,6 +28,7 @@ const COLLATERAL: Record<string, { reason: string; titles: readonly string[] | '
   sweepNeverReclaims: {
     reason: 'each of these needs sweep to reclaim an expired lease, or to see the obliterating marker of the queue it is given',
     titles: [
+      'events: each transition publishes the op, states and revision the contract lists',
       'admin: obliterate marker blocks add and claim',
       'contract: fence check order superseded, not-active, expired, and rejection changes nothing including rev',
       'claim: second claim of the same job after release or sweep issues a larger token, and tokens are unique across jobs',
@@ -71,6 +72,7 @@ const COLLATERAL: Record<string, { reason: string; titles: readonly string[] | '
   ignoredFencingToken: {
     reason: 'each of these also sends a stale token to a fenced write',
     titles: [
+      'events: a write that does not commit publishes nothing',
       'contract: a repeat after the job was claimed again is rejected superseded; after removal it returns the original outcome with repeated true while the tombstone lives (finalsTtl) and not-active after it expired',
       'contract: fence check order superseded, not-active, expired, and rejection changes nothing including rev',
       'fencing: stale token from a previous incarnation of a reused id is rejected',
@@ -233,14 +235,15 @@ const COLLATERAL: Record<string, { reason: string; titles: readonly string[] | '
   fifoBroken: {
     reason: 'first: true is a seq order within a priority too, and the idem and meta claim tests take jobs in seq order',
     titles: [
+      'changefeed: changes come in change order with a resumable cursor',
       'claim: first true job is claimed before older jobs of the same priority',
       'idem: store round-trips idempotencyKey and exposes seq',
       'meta: claim skips records newer than maxFormat and leaves them unchanged',
     ],
   },
   fakeAtomicAdd: {
-    reason: 'none',
-    titles: [],
+    reason: 'the event check of a refused write also sends an atomic batch with a rejected duplicate',
+    titles: ['events: a write that does not commit publishes nothing'],
   },
   nonAtomicAdd: {
     reason: 'none',
@@ -308,13 +311,22 @@ const COLLATERAL: Record<string, { reason: string; titles: readonly string[] | '
     ],
   },
   nonAtomicFire: {
-    reason: 'its job goes in through add, so it also lacks the scheduleKey and scheduledFor the store must stamp, lets a singletonKey through, and takes neither the batch form nor its checks',
+    reason: 'its job goes in through add, so it also lacks the scheduleKey and scheduledFor the store must stamp, lets a singletonKey through, takes neither the batch form nor its checks, and publishes its job as an add',
     titles: [
+      'events: each transition publishes the op, states and revision the contract lists',
       'schedule-fire: fire advances nextRunAt, bumps rev, and inserts the job atomically',
       'schedule-fire: a fired job with a singletonKey is refused and changes nothing',
       'reserved: fireSchedule with both job and jobs is a StoreRequestError',
       'reserved: fireSchedule with jobs inserts all of them and returns their ids',
     ],
+  },
+  dropsEvents: {
+    reason: 'it only drops event records, which no other group reads',
+    titles: [],
+  },
+  unorderedChanges: {
+    reason: 'it only reorders change feed pages, which no other group reads',
+    titles: [],
   },
   lostWrites: {
     reason: 'every seventh write is dropped, so any test that makes seven or more writes on the group store can fail',

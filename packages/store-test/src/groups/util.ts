@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type { ClaimRequest, JobRecord, JobState, NewJob, NewSchedule, ObliterateResult, Scope, Store, SweepRequest } from '@sureq/core';
 import type { TestEnv } from '../harness.js';
 
-/** Every method of the store contract, `subscribe` aside. */
+/** Every method of the store contract, the optional channels `subscribe`, `subscribeEvents` and `changedSince` aside. */
 export const CONTRACT_METHODS = [
   'open', 'close', 'now', 'add', 'claim', 'renew', 'complete', 'fail', 'release', 'sweep', 'cancel', 'remove', 'update', 'get', 'list', 'counts',
   'setPaused', 'isPaused', 'stats', 'getAttempts', 'clean', 'obliterate', 'redrive', 'setProgress', 'registerWorker', 'heartbeatWorker',
@@ -10,7 +10,7 @@ export const CONTRACT_METHODS = [
   'listSchedules', 'deleteSchedule', 'listDueSchedules', 'fireSchedule',
 ] as const satisfies readonly (keyof Store)[];
 // Fails to compile when the contract gains a method this list does not have.
-type Unlisted = Exclude<keyof Store, 'contractVersion' | 'capabilities' | 'subscribe' | (typeof CONTRACT_METHODS)[number]>;
+type Unlisted = Exclude<keyof Store, 'contractVersion' | 'capabilities' | 'subscribe' | 'subscribeEvents' | 'changedSince' | (typeof CONTRACT_METHODS)[number]>;
 const _complete: [Unlisted] extends [never] ? true : false = true;
 void _complete;
 

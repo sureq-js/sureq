@@ -1,12 +1,14 @@
 import { adminGroup } from './admin.js';
 import { batchGroup } from './batch.js';
 import { cancelGroup } from './cancel.js';
+import { changefeedGroup } from './changefeed.js';
 import { capabilitiesGroup } from './capabilities.js';
 import { claimGroup } from './claim.js';
 import { clockGroup } from './clock.js';
 import { contractGroup } from './contract.js';
 import { dedupGroup } from './dedup.js';
 import { dlqGroup } from './dlq.js';
+import { eventsGroup } from './events.js';
 import { fencingGroup } from './fencing.js';
 import { gpauseGroup } from './gpause.js';
 import { historyGroup } from './history.js';
@@ -29,4 +31,4 @@ import type { ConformanceGroup } from './types.js';
 import { workersGroup } from './workers.js';
 
 /** Every group, in execution order. */
-export const GROUPS: ConformanceGroup[] = [contractGroup, capabilitiesGroup, claimGroup, leaseGroup, leaseConfigGroup, fencingGroup, progressGroup, sweepGroup, historyGroup, dlqGroup, poisonGroup, releaseGroup, batchGroup, cancelGroup, gpauseGroup, clockGroup, dedupGroup, singletonGroup, idemGroup, workersGroup, mergeGroup, metaGroup, statsGroup, scheduleGroup, adminGroup, retentionGroup, reservedGroup, stressGroup];
+export const GROUPS: ConformanceGroup[] = [contractGroup, capabilitiesGroup, claimGroup, leaseGroup, leaseConfigGroup, fencingGroup, progressGroup, sweepGroup, historyGroup, dlqGroup, poisonGroup, releaseGroup, batchGroup, cancelGroup, gpauseGroup, clockGroup, dedupGroup, singletonGroup, idemGroup, workersGroup, mergeGroup, metaGroup, statsGroup, scheduleGroup, adminGroup, retentionGroup, reservedGroup, eventsGroup, changefeedGroup, stressGroup];

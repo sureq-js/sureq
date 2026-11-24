@@ -256,5 +256,16 @@
   "dlq: a superseded dead letter stays a dead letter until it is removed",
   "meta: a paused claim reports blocked only for jobs within maxFormat",
   "workers: cleanup judges each record by its own heartbeat interval",
-  "schedule-fire: a fired job with a singletonKey is refused and changes nothing"
+  "schedule-fire: a fired job with a singletonKey is refused and changes nothing",
+  "events: a completed job on store A reaches a subscriber on store B",
+  "events: a write that does not commit publishes nothing",
+  "events: publish false suppresses the record",
+  "events: each transition publishes the op, states and revision the contract lists",
+  "events: repeated progress of one attempt publishes distinct revisions",
+  "events: setProgress with publish false publishes nothing",
+  "events: pause and resume publish setPaused records",
+  "events: a subscriber hears only its own queue",
+  "changefeed: changes come in change order with a resumable cursor",
+  "changefeed: lookback returns changes again and paging ends with more false",
+  "changefeed: a malformed cursor is refused"
 ]

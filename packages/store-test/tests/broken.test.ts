@@ -46,6 +46,8 @@ describe('broken stores', { timeout: 120_000 }, () => {
   it('broken: holdIgnored is caught', () => caught('holdIgnored'));
   it('broken: unfencedProgress is caught', () => caught('unfencedProgress'));
   it('broken: obliterateWithoutMarker is caught', () => caught('obliterateWithoutMarker'));
+  it('broken: dropsEvents is caught', () => caught('dropsEvents'));
+  it('broken: unorderedChanges is caught', () => caught('unorderedChanges'));
 
   it('broken: a renew that reports success on an expired lease loses the renew and sweep race', async () => {
     // renew answers ok for a lease that ran out without extending it, so the sweep takes the job too: both win
