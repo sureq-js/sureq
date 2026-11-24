@@ -53,6 +53,22 @@ describe('mapPgError', () => {
     }
     expect(mapPgError(new globalThis.Error('something else'), 'claim', true)).not.toBeInstanceOf(StoreUnavailableError);
   });
+  it('leaves the brackets out of the message when the error has no code', () => {
+    const e = mapPgError(new globalThis.Error('Connection terminated'), 'claim', true);
+    expect(e.message).toBe('The store is unavailable during claim');
+    expect(e.message).not.toContain('undefined');
+    expect(mapPgError(pgError('08006'), 'claim', true).message).toBe('The store is unavailable during claim (08006)');
+  });
+  it('maps a call on a pool the store already ended to StoreUnavailableError whose outcome is known', () => {
+    for (const sent of [true, false]) {
+      const e = mapPgError(new globalThis.Error('Cannot use a pool after calling end on the pool'), 'complete', sent) as StoreUnavailableError;
+      expect(e).toBeInstanceOf(StoreUnavailableError);
+      expect(e.outcomeUnknown).toBe(false);
+      expect(e.message).not.toContain('undefined');
+    }
+    // matched by the exact message only
+    expect(mapPgError(new globalThis.Error('Cannot use a pool after calling end on the pool!'), 'complete', true)).not.toBeInstanceOf(StoreUnavailableError);
+  });
   it('maps serialization failures and deadlocks to a transient StoreUnavailableError whose outcome is known', () => {
     for (const code of ['40001', '40P01']) {
       const e = mapPgError(pgError(code), 'complete', true) as StoreUnavailableError;

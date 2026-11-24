@@ -14,6 +14,10 @@ const CONNECTION_LOSS_MESSAGES = new Set([
   'Client was closed and is not queryable',
 ]);
 
+// pg-pool raises this, also without a `code`, for a call that asks the pool for a connection after the store closed it
+// (the second phase of an operation that was still running): nothing of that call was sent.
+const POOL_ENDED_MESSAGE = 'Cannot use a pool after calling end on the pool';
+
 function isConnectionLoss(err: unknown): boolean {
   return err instanceof globalThis.Error && CONNECTION_LOSS_MESSAGES.has(err.message);
 }
@@ -33,8 +37,17 @@ export function mapPgError(err: unknown, operation: string, sent: boolean, detai
   if (isSureQError(err)) return err as Error;
   const code = field(err, 'code');
   const extra = details ? { details } : {};
+  if (err instanceof globalThis.Error && err.message === POOL_ENDED_MESSAGE) {
+    return new StoreUnavailableError(`The store was closed during ${operation}`, {
+      operation,
+      retryable: true,
+      outcomeUnknown: false,
+      cause: err,
+      ...extra,
+    });
+  }
   if ((code !== undefined && (code === '57P01' || code.startsWith('08') || SOCKET_CODES.has(code))) || isConnectionLoss(err)) {
-    return new StoreUnavailableError(`The store is unavailable during ${operation} (${code})`, {
+    return new StoreUnavailableError(`The store is unavailable during ${operation}${code ? ` (${code})` : ''}`, {
       operation,
       retryable: true,
       outcomeUnknown: sent,

@@ -5,6 +5,7 @@ import pg from 'pg';
 import { Queue, StoreError, StoreUnavailableError } from '@sureq/core';
 import type { ClaimRequest, NewJob, Scope } from '@sureq/core';
 import { migrate } from '../src/migrations/runner.js';
+import { END_GRACE_MS } from '../src/connection.js';
 import { channelName } from '../src/sql/ident.js';
 import { PostgresStore, type PostgresStoreOptions } from '../src/index.js';
 import { dropSchema, freshSchema, pgUrl } from './helpers/pg.js';
@@ -82,10 +83,14 @@ async function listenerPid(applicationName: string): Promise<number | undefined>
   return rows[0]?.pid as number | undefined;
 }
 
-/** A TCP proxy in front of the test server: `cut` drops every connection and stops accepting new ones. */
-async function proxy(): Promise<{ url: string; accepted: () => number; cut: () => Promise<void>; reopen: () => Promise<void>; end: () => Promise<void> }> {
+/**
+ * A TCP proxy in front of the test server: `cut` drops every connection and stops accepting new ones; `freeze` keeps
+ * them open but passes nothing on, either way, like a peer that has gone silent.
+ */
+async function proxy(): Promise<{ url: string; accepted: () => number; cut: () => Promise<void>; freeze: () => void; reopen: () => Promise<void>; end: () => Promise<void> }> {
   const target = new URL(url);
   const sockets = new Set<Socket>();
+  const pairs: [Socket, Socket][] = [];
   let accepted = 0;
   let server: Server;
   let port = 0;
@@ -101,6 +106,7 @@ async function proxy(): Promise<{ url: string; accepted: () => number; cut: () =
         inbound.on('close', () => outbound.destroy());
         outbound.on('close', () => inbound.destroy());
         inbound.pipe(outbound).pipe(inbound);
+        pairs.push([inbound, outbound]);
       });
       server.listen(port, '127.0.0.1', () => {
         port = (server.address() as { port: number }).port;
@@ -117,7 +123,15 @@ async function proxy(): Promise<{ url: string; accepted: () => number; cut: () =
   const via = new URL(url);
   via.hostname = '127.0.0.1';
   via.port = String(port);
-  return { url: via.toString(), accepted: () => accepted, cut: stop, reopen: start, end: stop };
+  const freeze = (): void => {
+    for (const [inbound, outbound] of pairs) {
+      inbound.unpipe(outbound);
+      outbound.unpipe(inbound);
+      inbound.pause();
+      outbound.pause();
+    }
+  };
+  return { url: via.toString(), accepted: () => accepted, cut: stop, freeze, reopen: start, end: stop };
 }
 
 describe('notify', () => {
@@ -360,6 +374,23 @@ describe('notify', () => {
       expect(rejections).toEqual([]);
     } finally {
       process.off('unhandledRejection', onRejection);
+      await via.end();
+    }
+  });
+
+  it('pg: close returns within the grace period when the server behind the listener has gone silent', async () => {
+    const via = await proxy();
+    try {
+      const store = new PostgresStore({ connectionString: url, schema, listen: { connectionString: via.url } });
+      await store.open();
+      await store.subscribe(scope(), () => {});
+      expect(via.accepted()).toBe(1);
+      // the server never sees the listener's goodbye, and never answers it: end() alone would wait for the OS
+      via.freeze();
+      const started = Date.now();
+      await store.close();
+      expect(Date.now() - started).toBeLessThan(END_GRACE_MS + 1_500);
+    } finally {
       await via.end();
     }
   });

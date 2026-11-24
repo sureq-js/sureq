@@ -1,5 +1,6 @@
 import pg from 'pg';
 import { StoreRequestError } from '@sureq/core';
+import { END_GRACE_MS } from './connection.js';
 import { mapPgError } from './errors.js';
 import { quoteIdent } from './sql/ident.js';
 import { query } from './sql/query.js';
@@ -120,6 +121,52 @@ function call(entry: Entry): void {
   }
 }
 
+const positive = (value: number | undefined): number | undefined => (typeof value === 'number' && value > 0 ? value : undefined);
+
+/**
+ * The listener's connection settings: `config` with keep-alive on and a bounded connect. The listener idles for long
+ * stretches, so keep-alive is what notices a dead peer, and a bounded connect never hangs a close. These are set last,
+ * so settings copied from a given pool cannot turn them off; a positive timeout or keep-alive delay given is kept.
+ */
+export function listenerConfig(config: pg.ClientConfig): pg.ClientConfig {
+  return {
+    ...config,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: positive(config.keepAliveInitialDelayMillis) ?? 10_000,
+    connectionTimeoutMillis: positive(config.connectionTimeoutMillis) ?? 10_000,
+  };
+}
+
+/** The socket of a `pg.Client`, which `pg` keeps on a field its types leave out. */
+interface ClientInternals {
+  connection?: { stream?: { destroy?: () => void } };
+}
+
+/**
+ * Ends `client`, waiting at most `graceMs` for the server to see it off. A peer that has gone silent (a dropped
+ * network, a black-holed host) never answers, and `end` would wait for the operating system to give up on the
+ * socket, many minutes later; past the grace period the socket is destroyed instead.
+ */
+export async function endClient(client: pg.Client, graceMs = END_GRACE_MS): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const ended = await Promise.race([
+    client.end().then(
+      () => true,
+      () => true,
+    ),
+    new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), graceMs);
+    }),
+  ]);
+  clearTimeout(timer);
+  if (ended) return;
+  try {
+    (client as unknown as ClientInternals).connection?.stream?.destroy?.();
+  } catch {
+    // nothing more can be done for a socket that cannot be destroyed
+  }
+}
+
 /**
  * The one listening connection of a store: a dedicated `pg.Client`, never a pool connection. It `LISTEN`s on a
  * channel for its first subscriber and `UNLISTEN`s after its last. A lost connection is opened again with backoff
@@ -219,7 +266,7 @@ export class Listener {
   #lost(client: pg.Client): void {
     if (this.#client !== client) return;
     this.#client = undefined;
-    client.end().catch(() => {});
+    void endClient(client);
     this.#missed = true;
     if (this.#closed || this.#subs.size === 0 || this.#timer !== undefined) return;
     const base = Math.min(MAX_DELAY_MS, FIRST_DELAY_MS * 2 ** this.#failures);
@@ -232,7 +279,7 @@ export class Listener {
     this.#timer.unref?.();
   }
 
-  /** Stops listening for good: clears the reconnect timer and ends the connection. */
+  /** Stops listening for good: clears the reconnect timer and ends the connection, within `END_GRACE_MS`. */
   async close(): Promise<void> {
     this.#closed = true;
     if (this.#timer !== undefined) clearTimeout(this.#timer);
@@ -241,6 +288,6 @@ export class Listener {
     await this.#connecting?.catch(() => {});
     const client = this.#client;
     this.#client = undefined;
-    await client?.end().catch(() => {});
+    if (client) await endClient(client);
   }
 }

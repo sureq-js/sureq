@@ -25,6 +25,13 @@ export function checkConnectionOptions(opts: ConnectionOptions): void {
   }
 }
 
+/**
+ * How long a connection the store opens itself may take to start (its own pool, and the connection `migrate`, `status`
+ * and the command line take); without a bound, a host that never answers holds the caller until the operating system
+ * gives up. A pool the caller gives keeps its own settings.
+ */
+export const CONNECT_TIMEOUT_MS = 10_000;
+
 /** Takes a dedicated connection. */
 export async function lease(opts: ConnectionOptions): Promise<Lease> {
   checkConnectionOptions(opts);
@@ -32,7 +39,7 @@ export async function lease(opts: ConnectionOptions): Promise<Lease> {
     const client: PoolClient = await opts.pool.connect();
     return { client, release: async (broken = false) => client.release(broken) };
   }
-  const client = new pg.Client({ connectionString: opts.connectionString });
+  const client = new pg.Client({ connectionString: opts.connectionString, connectionTimeoutMillis: CONNECT_TIMEOUT_MS });
   // A dropped connection must not become an unhandled 'error' event; the pending query rejects instead.
   client.on('error', () => {});
   await client.connect();
@@ -97,7 +104,11 @@ export function connectionParams(opts: ResolvedOptions): pg.PoolConfig {
 
 /** The pool the store owns, for a `connectionString`. */
 export function createPool(opts: ResolvedOptions & { connectionString: string }): pg.Pool {
-  const pool = new pg.Pool({ connectionString: opts.connectionString, ...connectionParams(opts) });
+  const pool = new pg.Pool({
+    connectionString: opts.connectionString,
+    connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
+    ...connectionParams(opts),
+  });
   // An idle client that loses its connection must not become an unhandled 'error' event; the pool drops it. The
   // driver's message may quote SQL, so only its code is passed on.
   pool.on('error', (error: Error & { code?: unknown }) => {

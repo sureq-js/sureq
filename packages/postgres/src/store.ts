@@ -15,7 +15,7 @@ import { schemaCompat } from './compat.js';
 import { checkServerVersion, closeDeadlineMs, createPool, endPool } from './connection.js';
 import { mapPgError } from './errors.js';
 import { verify } from './migrations/runner.js';
-import { Listener, WakeCoalescer } from './notify.js';
+import { Listener, WakeCoalescer, listenerConfig } from './notify.js';
 import { add } from './ops/add.js';
 import { cancel, remove, update, type AdminContext } from './ops/admin.js';
 import { claim, isPaused, setPaused } from './ops/claim.js';
@@ -360,11 +360,9 @@ export class PostgresStore implements Store {
   /** Where the listener connects: `listen.connectionString`, else the store's own, else a copy of the given pool's settings. */
   #listenConfig(listen: { connectionString?: string }): pg.ClientConfig {
     const opts = this.#opts;
-    // the listener idles for long stretches: keep-alive notices a dead peer, and a bounded connect never hangs a close
-    const base: pg.ClientConfig = { application_name: opts.applicationName, keepAlive: true, connectionTimeoutMillis: 10_000 };
     const connectionString = listen.connectionString ?? opts.connectionString;
-    if (connectionString !== undefined) return { ...base, connectionString };
+    if (connectionString !== undefined) return listenerConfig({ application_name: opts.applicationName, connectionString });
     const given = (opts.pool as unknown as { options?: pg.ClientConfig }).options ?? {};
-    return { ...base, ...given };
+    return listenerConfig({ application_name: opts.applicationName, ...given });
   }
 }
