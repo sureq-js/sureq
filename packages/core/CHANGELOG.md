@@ -21,6 +21,7 @@ The store contract grows with fields and rules that later features and database 
 
 **Fixed**
 - A fire request with `jobs: undefined` is now the single form, like a request that leaves `jobs` out.
+- `MemoryStore.registerWorker` keeps an existing record's `startedAt` when a worker registers again under the same id, as the contract's upsert says; everything else is still replaced. A worker whose record was purged still starts over with a new `startedAt`.
 
 **Note:** a custom store written against 1.0 must keep the reserved fields and reject unknown request and `NewJob` fields to pass the new conformance suite. Code that builds a wrapper from `Parameters<Store['fireSchedule']>` now sees a union of the single and batch requests.
 

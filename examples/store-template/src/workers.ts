@@ -27,16 +27,18 @@ export function inNamespace<T>(backend: TemplateBackend, ready: () => void, op: 
 
 /*
  * SUREQ-CONTRACT: registerWorker
- * WHY: an upsert that keeps nothing of an old record: a worker whose record was purged registers again under the
- * same id with a new `startedAt`. `startedAt` and `lastHeartbeatAt` are both store now; a new record runs, idle.
+ * WHY: an upsert that keeps only the old record's `startedAt`, so a worker that registers again still shows when it
+ * started; a worker whose record was purged registers again under the same id with a new `startedAt`. A new record's
+ * `startedAt` and `lastHeartbeatAt` are both store now; the record runs, idle.
  */
 export function registerWorker(ns: NamespaceScope, req: RegisterWorkerRequest): Body<RegisterWorkerResult> {
   check('registerWorker', 'request', req, REGISTER, Object.keys(REGISTER).filter((k) => k !== 'names'));
   return (tx, now) => {
     const { names, ...rest } = req;
     // REPLACE-ME: one upsert keyed (namespace, worker_id): SQL INSERT ... ON CONFLICT DO UPDATE on a workers table, Redis HSET on a hash per namespace plus ZADD on a set by heartbeat, Mongo replaceOne with upsert.
-    tx.putWorker(ns.namespace, { ...rest, names: names ?? null, activeJobs: 0, status: 'running', startedAt: now, lastHeartbeatAt: now });
-    return { startedAt: now, now };
+    const startedAt = tx.getWorker(ns.namespace, req.workerId)?.startedAt ?? now;
+    tx.putWorker(ns.namespace, { ...rest, names: names ?? null, activeJobs: 0, status: 'running', startedAt, lastHeartbeatAt: now });
+    return { startedAt, now };
   };
 }
 

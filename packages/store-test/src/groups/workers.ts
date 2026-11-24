@@ -50,6 +50,25 @@ export const workersGroup: ConformanceGroup = {
       await rejectsRequest(env.store.registerWorker(ns(s), { ...reg(s), extra: 1 } as never), 'an unknown field');
     });
 
+    t.test('workers: re-register keeps the first startedAt', async (env) => {
+      const s = env.scope();
+      const first = await env.store.registerWorker(ns(s), reg(s));
+      await env.elapse(500);
+      await env.store.heartbeatWorker(ns(s), { workerId: 'w1', activeJobs: 2, concurrency: 2, status: 'paused', scheduler: true });
+      const req = reg(s, { concurrency: 5, labels: { zone: 'b' } });
+      const again = await env.store.registerWorker(ns(s), req);
+      assert.equal(again.startedAt, first.startedAt, 'the answer carries the first startedAt');
+      assert.ok(again.now - first.startedAt >= 500, 'now is store time');
+      // everything else is replaced, as on a first register
+      assert.deepEqual(await one(env, s, 'w1'), { ...req, activeJobs: 0, status: 'running', startedAt: first.startedAt, lastHeartbeatAt: again.now });
+      // a record that is gone starts over
+      await env.store.unregisterWorker(ns(s), { workerId: 'w1' });
+      await env.elapse(100);
+      const fresh = await env.store.registerWorker(ns(s), reg(s));
+      assert.equal(fresh.startedAt, fresh.now);
+      assert.ok(fresh.startedAt > first.startedAt, 'a new record gets a new startedAt');
+    }, { fakeClock: true });
+
     t.test('workers: heartbeat updates lastHeartbeatAt, activeJobs and status', async (env) => {
       const s = env.scope();
       const { startedAt } = await env.store.registerWorker(ns(s), reg(s));

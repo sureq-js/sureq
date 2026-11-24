@@ -7,6 +7,7 @@ All notable changes to `@sureq/store-test`, the conformance suite for SureQ stor
 ## Unreleased
 
 **Added**
+- `workers: re-register keeps the first startedAt`: registering again under the same id keeps the record's `startedAt` and replaces everything else; a record that is gone starts over.
 - The `reserved` group: reserved job and schedule fields and `ext` kept unchanged, release reasons, `dataVersion` patch, `pausedMs` on attempts, schedule `firstJob`, batch and ending fires, and unknown request fields rejected with `StoreRequestError`. A store written against 1.0 must keep the reserved fields and reject unknown fields to pass it.
 
 **Fixed**
