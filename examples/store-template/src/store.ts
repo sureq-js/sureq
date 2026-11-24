@@ -353,7 +353,7 @@ class TemplateStore implements Omit<Store, PendingOp> {
       rec.state = state;
       rec.runAt = now + delayMs;
       if (req.refundAttempt) rec.attempt -= 1;
-      if (req.reason === 'snooze') rec.snoozeCount += 1;
+      if (req.reason === 'snooze') rec.snoozeCount = (rec.snoozeCount ?? 0) + 1;
       rec.lastFinal = { token: req.token, kind: 'release', state, runAt: rec.runAt };
       rec.rev += 1;
       takeOrSkipKey(tx, scope, rec);

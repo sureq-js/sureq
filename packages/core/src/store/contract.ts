@@ -485,40 +485,40 @@ export interface JobRecord {
   */
   cancelReason: 'user' | null;
   /**
-  * Reserved: free-form labels given at add, kept as given.
+  * Reserved: free-form labels given at add, kept as given; absent reads as null.
   * @beta
   */
-  tags: string[] | null;
+  tags?: string[] | null;
   /**
-  * Reserved: opaque context given at add, kept as given.
+  * Reserved: opaque context given at add, kept as given; absent reads as null.
   * @beta
   */
-  context: Payload | null;
+  context?: Payload | null;
   /**
-  * Reserved: names of the codecs the job was written with, kept as given.
+  * Reserved: names of the codecs the job was written with, kept as given; absent reads as null.
   * @beta
   */
-  codec: string[] | null;
+  codec?: string[] | null;
   /**
-  * Reserved: opaque metadata given at add, kept as given.
+  * Reserved: opaque metadata given at add, kept as given; absent reads as null.
   * @beta
   */
-  meta: Payload | null;
+  meta?: Payload | null;
   /**
-  * Reserved: a JSON object given at add, kept as given; at most `EXT_MAX_BYTES` of UTF-8 JSON.
+  * Reserved: a JSON object given at add, kept as given (absent reads as null); at most `EXT_MAX_BYTES` of UTF-8 JSON.
   * @beta
   */
-  ext: Record<string, JsonValue> | null;
+  ext?: Record<string, JsonValue> | null;
   /**
-  * Reserved: how many schedule ticks were missed before this job, kept as given.
+  * Reserved: how many schedule ticks were missed before this job, kept as given; absent reads as null.
   * @beta
   */
-  missedTicks: number | null;
+  missedTicks?: number | null;
   /**
-  * Reserved: how many times the job was snoozed; 0 until a store counts them.
+  * Reserved: how many times the job was snoozed; 0 until a store counts them; absent reads as 0.
   * @beta
   */
-  snoozeCount: number;
+  snoozeCount?: number;
 }
 
 /**

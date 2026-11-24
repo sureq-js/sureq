@@ -57,6 +57,26 @@ describe('contract', () => {
     expectTypeOf<NonNullable<JobRecord['lastFinal']>['kind']>().toEqualTypeOf<'complete' | 'fail' | 'release'>();
   });
 
+  it('contract: a JobRecord built without the reserved fields still compiles', () => {
+    // a custom store written before the reserved fields existed builds records like this one
+    const rec: JobRecord = {
+      formatVersion: 1, namespace: 'n', queue: 'q', id: 'a', name: null, data: 'x', dataVersion: null, state: 'waiting',
+      priority: 0, seq: 1, runAt: 0, attempt: 0, maxAttempts: 1, crashCount: 0, lease: null, token: 0, lastFinal: null,
+      result: null, error: null, backoff: null, timeout: null, idempotencyKey: null, workerId: null, uniqueWhile: 'pending',
+      singletonKey: null, singletonHeld: false, rev: 1, createdAt: 0, startedAt: null, finishedAt: null, deadLetter: null,
+      retainUntil: null, keep: null, progress: null, batchProgress: null, redriveCount: 0, lastError: null,
+      attemptsTruncated: 0, scheduleKey: null, scheduledFor: null, cancelReason: null,
+    };
+    void rec;
+    expectTypeOf<JobRecord['tags']>().toEqualTypeOf<string[] | null | undefined>();
+    expectTypeOf<JobRecord['context']>().toEqualTypeOf<Payload | null | undefined>();
+    expectTypeOf<JobRecord['codec']>().toEqualTypeOf<string[] | null | undefined>();
+    expectTypeOf<JobRecord['meta']>().toEqualTypeOf<Payload | null | undefined>();
+    expectTypeOf<JobRecord['missedTicks']>().toEqualTypeOf<number | null | undefined>();
+    expectTypeOf<JobRecord['snoozeCount']>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<undefined>().toExtend<JobRecord['ext']>();
+  });
+
   it('contract: NewJob requires only id, data, formatVersion and maxAttempts', () => {
     const ok: NewJob = { id: 'a', data: 'x', formatVersion: 1, maxAttempts: 1 };
     void ok;

@@ -6,10 +6,10 @@ The store contract stays experimental and may change in a minor release until it
 
 ## Unreleased
 
-The store contract grows with fields and rules that later features and database stores need. Every change is additive and `contractVersion` stays `1`: a queue run on the memory store behaves as before.
+The store contract grows with fields and rules that later features and database stores need. Every new field is optional on the types a custom store builds, and `contractVersion` stays `1`: a queue run on the memory store behaves as before, and a store written against 1.0 still compiles (see the note for one request type that widens).
 
 **Added**
-- Reserved job fields `tags`, `context`, `codec`, `meta`, `ext` and `missedTicks` on `NewJob` and `JobRecord`. A store keeps each unchanged, defaults it to `null`, and keeps it through claim, retry, release, sweep and redrive. `ext` is JSON, at most `EXT_MAX_BYTES` (16 KiB) once serialized; a bigger or malformed value is a `StoreRequestError`.
+- Reserved job fields `tags`, `context`, `codec`, `meta`, `ext` and `missedTicks` on `NewJob` and `JobRecord`, and `snoozeCount` on `JobRecord`. All are optional, so a record built without them still compiles; core reads a missing field as `null` (`snoozeCount` as `0`). A store that implements them keeps each unchanged, defaults it to `null`, and keeps it through claim, retry, release, sweep and redrive. `ext` is JSON, at most `EXT_MAX_BYTES` (16 KiB) once serialized; a bigger or malformed value is a `StoreRequestError`.
 - Release reasons `shutdown`, `pause`, `gate`, `rate-limit`, `snooze` and `data-version`, recorded on the attempt. Only `snooze` increments `snoozeCount`; an unknown reason is a `StoreRequestError`.
 - `update` can patch `dataVersion` on a waiting job.
 - `pausedMs` on every request that closes an attempt (`complete`, `fail`, `release`, `cancel`, `sweep`), and optional `reason` and `pausedMs` on attempt records.
@@ -23,7 +23,7 @@ The store contract grows with fields and rules that later features and database 
 - A fire request with `jobs: undefined` is now the single form, like a request that leaves `jobs` out.
 - `MemoryStore.registerWorker` keeps an existing record's `startedAt` when a worker registers again under the same id, as the contract's upsert says; everything else is still replaced. A worker whose record was purged still starts over with a new `startedAt`.
 
-**Note:** a custom store written against 1.0 must keep the reserved fields and reject unknown request and `NewJob` fields to pass the new conformance suite. Code that builds a wrapper from `Parameters<Store['fireSchedule']>` now sees a union of the single and batch requests.
+**Note:** a custom store written against 1.0 must keep the reserved fields and reject unknown request and `NewJob` fields to pass the new conformance suite. Code that builds a wrapper from `Parameters<Store['fireSchedule']>` now sees a union of the single and batch requests. `ReleaseRequest.reason`, which a store reads, widens from `'shutdown' | 'pause'` to every release reason above: an exhaustive `switch` over it in a custom store stops compiling, although core itself still sends only `shutdown` and `pause`.
 
 ## 1.0.3 - 2026-11-24
 
