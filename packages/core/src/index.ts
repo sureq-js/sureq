@@ -89,7 +89,7 @@ export type { AddResult, BulkOutcome, DuplicateInfo, HandlerMap, JobCancelResult
 export type { FilterContext, FilterFn, FilterVerdict } from './queue/filter.js';
 export type {
   AddOptions, BatchWorkerOptions, BulkOptions, DuplicateRule, MetricsOptions, ProcessSignal, ProducerOptions, QueueOptions, SchedulerOptions, ShutdownOptions, WorkerOptions,
-  JobDefaults, LeaseOptions, PollingOptions, ReconnectOptions, TimeoutOptions,
+  JobDefaults, LeaseOptions, PollingOptions, EventsOptions, ReconnectOptions, TimeoutOptions,
 } from './queue/options.js';
 export type { BackoffFn, BackoffSpec, StoredBackoff, Jitter } from './retry/backoff.js';
 export type { Worker, BatchWorker, JobHandler, Listener } from './worker/worker.js';

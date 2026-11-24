@@ -480,6 +480,14 @@ export interface EventOrigin {
     workerId?: string;
 }
 
+// @public
+export interface EventsOptions {
+    pollIntervalMs?: Duration | undefined;
+    progressThrottleMs?: Duration | undefined;
+    publish?: boolean | undefined;
+    subscribe?: boolean | 'auto' | undefined;
+}
+
 // @beta
 export const EXT_MAX_BYTES = 16384;
 
@@ -1705,7 +1713,6 @@ export interface QueueOptions<D = unknown> extends TimeoutOptions, ShutdownOptio
         keep?: Keep;
     };
     defaultJobOptions?: JobDefaults;
-    // Warning: (ae-forgotten-export) The symbol "EventsOptions" needs to be exported by the entry point index.d.ts
     events?: EventsOptions;
     filter?: FilterFn<D>;
     filterTimeoutMs?: number;

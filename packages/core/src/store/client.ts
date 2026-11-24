@@ -50,6 +50,8 @@ export class StoreClient {
   #policy: ReconnectPolicy | undefined;
   #callTimeoutMs: number | undefined;
   #publish: boolean | undefined;
+  /** The publish value the last successful `store.open` was given. */
+  #openedPublish: boolean | undefined;
   /** This pod's id for the store, made once per client. */
   readonly podId: string = uuidv7();
   readonly #listeners = new Set<(e: ConnectionEvent) => void>();
@@ -110,7 +112,22 @@ export class StoreClient {
         message: `this store object already publishes with events.publish ${this.#publish}; got ${publish}`,
       }]);
     }
+    const fresh = this.#publish === undefined;
     this.#publish = publish;
+    // A store opened by an earlier generation of queues is told the new setting: a later `open` call's options apply.
+    if (fresh && this.#opened && this.#openedPublish !== publish) {
+      const prior = this.#opening;
+      this.#opening = (async () => {
+        await prior;
+        try {
+          await this.store.open({ publish, podId: this.podId });
+          this.#openedPublish = publish;
+        } catch (e) {
+          this.#opening = prior;
+          throw this.#failed(wrapStoreError('open', e));
+        }
+      })();
+    }
   }
 
   onConnection(fn: (e: ConnectionEvent) => void): Unsubscribe {
@@ -151,7 +168,9 @@ export class StoreClient {
       const [lo, hi] = SUPPORTED_CONTRACT_VERSIONS;
       if (!(v >= lo && v <= hi)) throw new StoreContractVersionError({ core: SUPPORTED_CONTRACT_VERSIONS, store: v });
       try {
-        await this.store.open({ publish: this.#publish ?? true, podId: this.podId });
+        const publish = this.#publish ?? true;
+        await this.store.open({ publish, podId: this.podId });
+        this.#openedPublish = publish;
         this.#opened = true;
       } catch (e) {
         this.#opening = undefined;

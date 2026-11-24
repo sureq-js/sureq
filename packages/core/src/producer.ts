@@ -26,7 +26,7 @@ export class Producer<D = unknown, R = unknown> extends QueueBase<D, R, Producer
 }
 
 export type {
-  ProducerOptions, QueueOptions, TimeoutOptions, JobDefaults, MetricsOptions, ProcessSignal, ReconnectOptions, SchedulerOptions, ShutdownOptions,
+  ProducerOptions, QueueOptions, TimeoutOptions, JobDefaults, MetricsOptions, ProcessSignal, EventsOptions, ReconnectOptions, SchedulerOptions, ShutdownOptions,
 } from './queue/options.js';
 export type { QueueBase } from './queue/base.js';
 export type { AddResult, BulkOutcome, DuplicateInfo, JobCancelResult, QueueClient } from './queue/base.js';

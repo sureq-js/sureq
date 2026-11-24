@@ -82,4 +82,17 @@ describe('events options', () => {
     const withEvents = await run(true);
     expect(withEvents.every((r) => r['publish'] === true)).toBe(true);
   });
+
+  it('events options: a store reused after its queues closed is reopened with the new publish setting', async () => {
+    const inner = new MemoryStore();
+    const opens: Array<{ publish?: boolean }> = [];
+    const { store } = spyStore(inner, { open: async (o) => (opens.push(o ?? {}), inner.open(o)) });
+    const a = new Queue('a', { store, logger: silent, events: { publish: true } });
+    await a.ready();
+    await a.close();
+    const b = new Queue('b', { store, logger: silent, events: { publish: false } });
+    closers.push(b);
+    await b.ready();
+    expect(opens.map((o) => o.publish)).toEqual([true, false]);
+  });
 });
