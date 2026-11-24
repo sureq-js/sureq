@@ -114,7 +114,7 @@ function scheduleValues(s: NewSchedule, arg: (v: unknown, type?: string) => stri
     ['queued_ticks', arg(s.queuedTicks, 'bigint[]')],
     ['run_count', arg(s.runCount, 'bigint')],
     ['definition_hash', arg(s.definitionHash, 'text')],
-    ['definition_version', arg(s.definitionVersion, 'int')],
+    ['definition_version', arg(s.definitionVersion, 'bigint')],
     ['missed', arg(s.missed ?? null, 'text')],
     ['tolerance_ms', arg(s.tolerance ?? null, 'bigint')],
     ['catch_up', arg(json(s.catchUp), 'jsonb')],

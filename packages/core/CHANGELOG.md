@@ -19,6 +19,9 @@ The store contract grows with fields and rules that later features and database 
 - The capability flag `listIds`. A store written before it exists may leave it out; core reads a missing flag as `false`, a present one must be a boolean, and `defineCapabilities` and `MemoryStore` set it to `false`.
 - `StoreVersionError` (`STORE_VERSION`, a `StoreError`; `found`, `minimum`), `MigrationChecksumError` (`MIGRATION_CHECKSUM`; `version`) and `MigrationLockTimeoutError` (`MIGRATION_LOCK_TIMEOUT`; `waitedMs`), and the `'schema'` record kind for `StoreFormatError`.
 
+**Changed**
+- `maxAttempts`, worker `concurrency` and `maxCrashes` accept whole numbers up to 2147483647 (the signed 32-bit range `priority` already had), down from `Number.MAX_SAFE_INTEGER`; a larger value is an `InvalidOptionError`. The memory store applies the same range to the counts and versions in store requests (`priority`, `maxAttempts`, `dataVersion`, `formatVersion`, `missedTicks`, `concurrency`, `activeJobs`, `pid`, `maxCrashes`), so a value that works on it works on every store. A schedule's `version` still takes any safe integer. No realistic setting is affected: 2147483647 attempts at one a second take 68 years.
+
 **Fixed**
 - A fire request with `jobs: undefined` is now the single form, like a request that leaves `jobs` out.
 - `MemoryStore.registerWorker` keeps an existing record's `startedAt` when a worker registers again under the same id, as the contract's upsert says; everything else is still replaced. A worker whose record was purged still starts over with a new `startedAt`.

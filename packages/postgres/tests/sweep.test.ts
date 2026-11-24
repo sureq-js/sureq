@@ -293,7 +293,7 @@ describe('sweep', () => {
 
   it('sweep: request checks', async () => {
     const sc = scope();
-    for (const bad of [{ limit: 0 }, { limit: 1001 }, { maxCrashes: 0 }, { failError: 5 }, { maxFormat: 0 }, { history: { host: 'x' } },
+    for (const bad of [{ limit: 0 }, { limit: 1001 }, { maxCrashes: 0 }, { maxCrashes: 2_147_483_648 }, { failError: 5 }, { maxFormat: 0 }, { history: { host: 'x' } },
       { deadLetter: { reason: 'exhausted' } }, { retention: { discard: true, retainMs: 1 } }, { extra: 1 }]) {
       await expect(store.sweep(sc, sweepReq(bad as Partial<SweepRequest>)), JSON.stringify(bad)).rejects.toThrow(StoreRequestError);
     }

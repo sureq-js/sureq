@@ -72,7 +72,7 @@ const COLUMNS: Record<string, Record<string, string>> = {
     namespace: 'text', queue: 'text', key: 'text', format_version: 'int4', rev: 'int8', kind: 'text', cron: 'text', tz: 'text',
     every_ms: 'int8', anchor_at: 'timestamptz', template_name: 'text', template_data: 'bytea', template_opts: 'jsonb',
     overlap: 'text', max_queued: 'int4', paused: 'bool', next_run_at: 'timestamptz', last_fired_for: 'timestamptz',
-    last_job_id: 'text', queued_ticks: '_int8', run_count: 'int8', definition_hash: 'text', definition_version: 'int4',
+    last_job_id: 'text', queued_ticks: '_int8', run_count: 'int8', definition_hash: 'text', definition_version: 'int8',
     created_at: 'timestamptz', updated_at: 'timestamptz', missed: 'text', tolerance_ms: 'int8', catch_up: 'jsonb',
     start_at: 'timestamptz', end_at: 'timestamptz', limit: 'int4', ended_reason: 'text', ext: 'jsonb',
   },

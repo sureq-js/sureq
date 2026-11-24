@@ -13,6 +13,7 @@ import { DEFAULT_BUCKETS } from '../metrics/catalogue.js';
 import type { AlertRules, ResolvedAlerts } from '../metrics/alerts.js';
 import { deadLetterKeepMs, parseJobKeep, resolveRetention, type JobKeep, type Keep, type ResolvedRetention, type RetentionOptions } from '../retention/policy.js';
 import { MAX_TIMER_MS, platform } from '../platform/index.js';
+import { INT32_MAX, INT32_MIN } from '../util/int32.js';
 
 export const QUEUE_NAME_RE = /^[A-Za-z0-9_.-]{1,100}$/;
 export const NAMESPACE_RE = /^[A-Za-z0-9_.-]{1,64}$/;
@@ -482,8 +483,8 @@ function resolveDeadLetter(v: unknown, add?: (issue: ConfigIssue) => void): Reso
 const MiB = 1_048_576;
 
 /** Priority range: a signed 32-bit integer. Higher runs first. */
-export const MIN_PRIORITY = -2_147_483_648;
-export const MAX_PRIORITY = 2_147_483_647;
+export const MIN_PRIORITY = INT32_MIN;
+export const MAX_PRIORITY = INT32_MAX;
 
 /** Options that may be set once per queue as `defaultJobOptions`. */
 export interface JobDefaults {
@@ -503,7 +504,7 @@ const QUEUE_LEVEL = ['onDuplicate', 'uniqueWhile'];
 /** The per-job policy options, shared by `defaultJobOptions` and `add`. */
 export const jobPolicySchema: Schema<JobDefaults> = {
   fields: {
-    maxAttempts: { kind: 'integer', min: 1, max: Number.MAX_SAFE_INTEGER },
+    maxAttempts: { kind: 'integer', min: 1, max: INT32_MAX },
     backoff: { kind: 'unknown' },
     priority: { kind: 'integer', min: MIN_PRIORITY, max: MAX_PRIORITY },
   },
@@ -753,7 +754,7 @@ let hostDefault: string | undefined;
 export const workerOptionsSchema: Schema<ResolvedWorkerOptions> = {
   fields: {
     autorun: { kind: 'boolean', default: true },
-    concurrency: { kind: 'integer', min: 1, max: Number.MAX_SAFE_INTEGER, default: 1 },
+    concurrency: { kind: 'integer', min: 1, max: INT32_MAX, default: 1 },
     workerId: { kind: 'string' },
     ...pollingFields,
     ...leaseFields,
@@ -975,7 +976,7 @@ export const queueSchema: Schema<Omit<ResolvedQueueOptions, 'store' | 'logger'> 
     logger: { kind: 'unknown' },
     ...pollingFields,
     ...leaseFields,
-    maxCrashes: { kind: 'integer', min: 1, max: Number.MAX_SAFE_INTEGER, default: 3 },
+    maxCrashes: { kind: 'integer', min: 1, max: INT32_MAX, default: 3 },
     ...timeoutFields,
     reconnect: { kind: 'object', schema: reconnectSchema as unknown as Schema<Record<string, unknown>> },
     scheduler: { kind: 'object', schema: schedulerSchema as unknown as Schema<Record<string, unknown>> },

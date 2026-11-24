@@ -345,7 +345,7 @@ export function checkSweep(scope: unknown, req: unknown, maxClaimLimit: number):
   const op = 'sweep';
   fields(op, 'request', req, SWEEP_KEYS);
   int(op, 'limit', req['limit'], 1, maxClaimLimit);
-  int(op, 'maxCrashes', req['maxCrashes'], 1);
+  int(op, 'maxCrashes', req['maxCrashes'], 1, INT32_MAX);
   payload(op, 'failError', req['failError'], false);
   payload(op, 'poisonError', req['poisonError'], false);
   optional(req['maxFormat'], () => int(op, 'maxFormat', req['maxFormat'], 1));

@@ -161,7 +161,7 @@ CREATE TABLE schedules (
   queued_ticks bigint[] NOT NULL DEFAULT '{}',
   run_count bigint NOT NULL DEFAULT 0,
   definition_hash text NOT NULL,
-  definition_version int NOT NULL DEFAULT 0,
+  definition_version bigint NOT NULL DEFAULT 0,
   created_at timestamptz NOT NULL,
   updated_at timestamptz NOT NULL,
   -- Reserved for later features: kept as given.

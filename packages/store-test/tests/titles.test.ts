@@ -24,9 +24,9 @@ describe('titles', () => {
       }
     }
     expect(counts).toEqual({
-      contract: 49, capabilities: 9, claim: 26, lease: 12, 'lease-config': 2, fencing: 14, progress: 5, sweep: 14, poison: 5, release: 5, batch: 9,
+      contract: 50, capabilities: 9, claim: 26, lease: 12, 'lease-config': 2, fencing: 14, progress: 5, sweep: 14, poison: 5, release: 5, batch: 9,
       cancel: 8, gpause: 6, clock: 9, dedup: 13, singleton: 10, idem: 2, merge: 4, meta: 8, history: 12, dlq: 13, stress: 2, metrics: 2, age: 4, stats: 2,
-      'schedule-store': 5, 'schedule-fire': 13, workers: 7, admin: 13, retention: 13, reserved: 23,
+      'schedule-store': 6, 'schedule-fire': 13, workers: 7, admin: 13, retention: 13, reserved: 23,
     });
   });
 });

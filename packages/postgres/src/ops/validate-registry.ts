@@ -86,7 +86,7 @@ export function checkPutSchedule(scope: unknown, req: unknown, maxIdBytes: numbe
   if (!Array.isArray(ticks) || !ticks.every((n) => Number.isSafeInteger(n))) bad(op, 'queuedTicks must be an array of integers');
   int(op, 'runCount', s['runCount'], 0);
   checkId(op, s['definitionHash'], undefined, 'definitionHash');
-  int(op, 'definitionVersion', s['definitionVersion'], 0, INT32_MAX);
+  int(op, 'definitionVersion', s['definitionVersion'], 0);
   checkScheduleReserved(op, s);
 }
 

@@ -37,6 +37,10 @@ console.log('schema at version', report.current)
 another schema than `sureq`. The role that migrates must be able to create the schema (or, when it exists, create in
 it); the role the app runs as only reads and writes the tables and uses the sequences.
 
+After it creates tables, `migrate` runs `ANALYZE` on them, so the planner uses the indexes from the first job on. If
+you apply the SQL from `print` with your own tool, run `ANALYZE` on the new tables afterwards: until autovacuum gets
+to a table that was never analyzed, the first burst of adds can be many times slower.
+
 ## 2. Run a queue on it
 
 ```ts
@@ -103,6 +107,14 @@ notifications. If your app goes through such a pooler:
 
 `listen: false` only stops this store from listening; it still sends wake-ups when it adds jobs, so pods that do
 listen are still woken by it.
+
+## Limits
+
+Counts and versions are stored as `integer` columns, so they range from -2147483648 to 2147483647: `priority`,
+`maxAttempts`, `maxCrashes`, `concurrency` and the stored format and data versions. Core checks the same range on
+every store, so a value that works on the memory store works here too. A schedule's `version` may be any safe
+integer, such as a millisecond timestamp. Do not change the column types: the store checks the range itself and
+reads every column with the type the migrations created.
 
 ## License
 

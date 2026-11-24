@@ -7,6 +7,7 @@ import type {
 } from '../contract.js';
 import type { StoreOp } from './hooks.js';
 import { EXT_MAX_BYTES } from '../contract.js';
+import { INT32_MAX, INT32_MIN } from '../../util/int32.js';
 import { STATES } from './transitions.js';
 
 // Every check throws StoreRequestError before the store reads or writes anything.
@@ -123,7 +124,7 @@ function checkReserved(op: StoreOp, job: Fields): void {
   optional(job['context'], () => payload(op, 'context', job['context'], true));
   optional(job['meta'], () => payload(op, 'meta', job['meta'], true));
   optional(job['missedTicks'], () => {
-    if (job['missedTicks'] !== null) int(op, 'missedTicks', job['missedTicks'], 0);
+    if (job['missedTicks'] !== null) int(op, 'missedTicks', job['missedTicks'], 0, INT32_MAX);
   });
   checkExt(op, job['ext']);
 }
@@ -141,14 +142,14 @@ function checkNewJob(job: unknown, maxIdBytes: number, op: StoreOp = 'add'): voi
   if (HISTORY_KEY.test(job['id'] as string)) bad(op, 'id must not end in "#" and digits');
   optionalString(op, 'name', job['name']);
   payload(op, 'data', job['data'], false);
-  if (job['dataVersion'] !== undefined && job['dataVersion'] !== null) int(op, 'dataVersion', job['dataVersion']);
-  int(op, 'formatVersion', job['formatVersion'], 1);
-  optional(job['priority'], () => int(op, 'priority', job['priority']));
+  if (job['dataVersion'] !== undefined && job['dataVersion'] !== null) int(op, 'dataVersion', job['dataVersion'], INT32_MIN, INT32_MAX);
+  int(op, 'formatVersion', job['formatVersion'], 1, INT32_MAX);
+  optional(job['priority'], () => int(op, 'priority', job['priority'], INT32_MIN, INT32_MAX));
   optional(job['first'], () => oneOf(op, 'first', job['first'], [true, false]));
   optional(job['delayMs'], () => checkDuration(op, 'delayMs', job['delayMs'], 0));
   optional(job['runAt'], () => int(op, 'runAt', job['runAt'], 0));
   if (job['delayMs'] !== undefined && job['runAt'] !== undefined) bad(op, 'delayMs and runAt cannot both be set');
-  int(op, 'maxAttempts', job['maxAttempts'], 1);
+  int(op, 'maxAttempts', job['maxAttempts'], 1, INT32_MAX);
   optional(job['backoff'], () => payload(op, 'backoff', job['backoff'], true));
   optional(job['timeout'], () => payload(op, 'timeout', job['timeout'], true));
   optional(job['keep'], () => payload(op, 'keep', job['keep'], true));
@@ -217,7 +218,7 @@ export function checkRedrive(req: unknown): asserts req is RedriveRequest {
   } else checkDeadLetterFilter(op, 'filter', filter);
   optional(req['resetAttempts'], () => oneOf(op, 'resetAttempts', req['resetAttempts'], [true, false]));
   optional(req['delayMs'], () => checkDuration(op, 'delayMs', req['delayMs'], 0));
-  optional(req['priority'], () => int(op, 'priority', req['priority']));
+  optional(req['priority'], () => int(op, 'priority', req['priority'], INT32_MIN, INT32_MAX));
 }
 
 const CLEANABLE = ['completed', 'failed', 'cancelled', 'waiting', 'delayed'];
@@ -262,10 +263,10 @@ export function checkUpdate(req: unknown): asserts req is UpdateRequest {
   fields(op, 'patch', patch, PATCH_KEYS);
   if (Object.keys(patch).length === 0) bad(op, 'patch must set at least one field');
   optional(patch['data'], () => payload(op, 'data', patch['data'], false));
-  optional(patch['priority'], () => int(op, 'priority', patch['priority']));
+  optional(patch['priority'], () => int(op, 'priority', patch['priority'], INT32_MIN, INT32_MAX));
   optional(patch['delayMs'], () => checkDuration(op, 'delayMs', patch['delayMs'], 0));
   optional(patch['runAt'], () => int(op, 'runAt', patch['runAt'], 0));
-  if (patch['dataVersion'] !== undefined && patch['dataVersion'] !== null) int(op, 'dataVersion', patch['dataVersion']);
+  if (patch['dataVersion'] !== undefined && patch['dataVersion'] !== null) int(op, 'dataVersion', patch['dataVersion'], INT32_MIN, INT32_MAX);
   if (patch['delayMs'] !== undefined && patch['runAt'] !== undefined) bad(op, 'delayMs and runAt cannot both be set');
 }
 
@@ -393,7 +394,7 @@ export function checkSweep(req: unknown, limits: StoreCapabilities['limits']): a
   const op = 'sweep';
   fields(op, 'request', req, SWEEP_KEYS);
   int(op, 'limit', req['limit'], 1, limits.maxClaimLimit);
-  int(op, 'maxCrashes', req['maxCrashes'], 1);
+  int(op, 'maxCrashes', req['maxCrashes'], 1, INT32_MAX);
   payload(op, 'failError', req['failError'], false);
   payload(op, 'poisonError', req['poisonError'], false);
   optional(req['maxFormat'], () => int(op, 'maxFormat', req['maxFormat'], 1));
@@ -411,7 +412,7 @@ export function checkNamespace(op: StoreOp, ns: unknown): asserts ns is Namespac
 export function checkEnsureMeta(req: unknown): asserts req is EnsureNamespaceMetaRequest {
   const op = 'ensureNamespaceMeta';
   fields(op, 'request', req, ENSURE_META_KEYS);
-  for (const key of ['current', 'minReadable', 'maxReadable']) int(op, key, req[key], 1);
+  for (const key of ['current', 'minReadable', 'maxReadable']) int(op, key, req[key], 1, INT32_MAX);
   const { current, minReadable, maxReadable } = req as unknown as EnsureNamespaceMetaRequest;
   if (minReadable > current || current > maxReadable) bad(op, 'versions must satisfy minReadable <= current <= maxReadable');
   checkId(op, req['sureqVersion'], undefined, 'sureqVersion');
@@ -438,7 +439,7 @@ export function checkPutSchedule(req: unknown, limits: StoreCapabilities['limits
   const s = req['schedule'];
   fields(op, 'schedule', s, SCHEDULE_KEYS);
   checkId(op, s['key'], MAX_SCHEDULE_KEY_BYTES, 'key');
-  int(op, 'formatVersion', s['formatVersion'], 1);
+  int(op, 'formatVersion', s['formatVersion'], 1, INT32_MAX);
   oneOf(op, 'kind', s['kind'], ['cron', 'every']);
   if (s['kind'] === 'cron' ? s['cron'] === undefined : s['everyMs'] === undefined) bad(op, `kind ${String(s['kind'])} needs ${s['kind'] === 'cron' ? 'cron' : 'everyMs'}`);
   for (const name of ['cron', 'tz']) optional(s[name], () => checkId(op, s[name], undefined, name));
@@ -476,7 +477,7 @@ function checkScheduleReserved(op: StoreOp, s: Fields): void {
   });
   opt('startAt', () => int(op, 'startAt', s['startAt'], 0));
   opt('endAt', () => int(op, 'endAt', s['endAt'], 0));
-  opt('limit', () => int(op, 'limit', s['limit'], 0));
+  opt('limit', () => int(op, 'limit', s['limit'], 0, INT32_MAX));
   opt('endedReason', () => oneOf(op, 'endedReason', s['endedReason'], ['endAt', 'limit']));
   checkExt(op, s['ext']);
 }
@@ -548,12 +549,12 @@ export function checkRegisterWorker(req: unknown): asserts req is RegisterWorker
   if (names !== undefined && (!Array.isArray(names) || !names.every((n) => n === null || typeof n === 'string'))) {
     bad(op, 'names must be an array of strings or null');
   }
-  int(op, 'concurrency', req['concurrency'], 1);
+  int(op, 'concurrency', req['concurrency'], 1, INT32_MAX);
   checkId(op, req['sureqVersion'], undefined, 'sureqVersion');
-  int(op, 'formatVersion', req['formatVersion'], 1);
+  int(op, 'formatVersion', req['formatVersion'], 1, INT32_MAX);
   int(op, 'heartbeatIntervalMs', req['heartbeatIntervalMs'], 1);
   if (typeof req['host'] !== 'string') bad(op, 'host must be a string');
-  nullable(req['pid'], () => int(op, 'pid', req['pid'], 0));
+  nullable(req['pid'], () => int(op, 'pid', req['pid'], 0, INT32_MAX));
   const labels = req['labels'];
   if (typeof labels !== 'object' || labels === null || Array.isArray(labels) || !Object.values(labels).every((v) => typeof v === 'string')) {
     bad(op, 'labels must be an object of strings');
@@ -565,8 +566,8 @@ export function checkHeartbeatWorker(req: unknown): asserts req is HeartbeatWork
   const op = 'heartbeatWorker';
   fields(op, 'request', req, ['workerId', 'activeJobs', 'concurrency', 'status', 'scheduler']);
   checkId(op, req['workerId'], undefined, 'workerId');
-  int(op, 'activeJobs', req['activeJobs'], 0);
-  int(op, 'concurrency', req['concurrency'], 1);
+  int(op, 'activeJobs', req['activeJobs'], 0, INT32_MAX);
+  int(op, 'concurrency', req['concurrency'], 1, INT32_MAX);
   oneOf(op, 'status', req['status'], WORKER_STATUS);
   oneOf(op, 'scheduler', req['scheduler'], [true, false]);
 }

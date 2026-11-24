@@ -20,7 +20,10 @@ Check that your database gives you these before you write code:
 3. **Unique insert**: two inserts of one id leave exactly one record.
 4. **A server clock** you can read in the same atomic step that writes a lease or a due time.
 5. **Strong reads**: a read right after a write sees the write. No replica lag.
-6. **Integers of at least 53 bits** for times, `seq` and tokens.
+6. **Integers of at least 53 bits** for times, `seq`, tokens, revisions and a schedule's `definitionVersion` (a deploy may
+   use a millisecond timestamp). Counts and versions need only signed 32 bits: core never sends `priority`,
+   `maxAttempts`, `dataVersion`, `formatVersion`, `missedTicks`, `concurrency`, `activeJobs`, `pid` or `maxCrashes`
+   outside -2147483648 to 2147483647, and the conformance suite checks that a store keeps the ends of that range.
 
 ## How each operation maps to a database
 
