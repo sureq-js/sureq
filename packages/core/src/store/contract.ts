@@ -80,7 +80,8 @@ export interface Store {
   readonly capabilities: StoreCapabilities;
   /**
   * Connect and check the schema. Calls before `open` throw `StoreRequestError`. `opts.publish: false` makes this store
-  * object publish no event records; `opts.podId` names the process in the records it does publish.
+  * object publish no event records; `opts.podId` names the process in the records it does publish. `open` may be called
+  * again: the options of the later call apply, and subscriptions made earlier stay live.
   * @beta
   */
   open(opts?: StoreOpenOptions): Promise<void>;
@@ -277,7 +278,8 @@ export interface Store {
   * Optional event channel, declared with the `events` capability; resolves to an unsubscribe function.
   *
   * Delivers every record the store publishes for the scope, from any store object, including its own, after the write
-  * commits. A write that does not commit publishes nothing. `onStatus({ connected: true, gap: false })` is called once at
+  * commits. A write that does not commit publishes nothing. The records of one job arrive in the order its writes
+  * committed; there is no order across jobs. `onStatus({ connected: true, gap: false })` is called once at
   * the start; `{ connected: false, gap: true }` when the channel drops; `{ connected: true, gap: true }` when it is back.
   * Records carry no job data, result, error or snapshot, and correctness never depends on them.
   * @beta

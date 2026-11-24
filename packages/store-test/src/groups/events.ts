@@ -108,8 +108,20 @@ function carriesNoJobData(e: StoreEvent, label: string): void {
   assert.doesNotMatch(JSON.stringify(e), /data-|result-|error-/, `${label}: a record carries no job data, result or error`);
 }
 
-/** Records of `r` about `jobId`, after a marker record proved the channel delivered what came before. */
+/**
+ * Records of `r` about `jobId` still unconsumed. The records of one job arrive in the order its writes committed, so once
+ * a later write of the same job is heard, every record of its earlier writes has arrived too.
+ */
 const about = (r: Recorder, jobId: string): StoreEvent[] => r.events.filter((e) => e.jobId === jobId);
+
+/**
+ * Wait the delivery window and check no record matching `unwanted` arrives. Only for records no later write of the same
+ * job can prove absent (another queue's jobs, queue records); there is no order across jobs to lean on.
+ */
+async function quiet(env: TestEnv, r: Recorder, unwanted: (e: StoreEvent) => boolean, what: string): Promise<void> {
+  const heard = await eventually(() => r.events.some(unwanted), 200 * env.timeScale);
+  assert.equal(heard, false, what);
+}
 
 export const eventsGroup: ConformanceGroup = {
   name: 'events',
@@ -150,9 +162,18 @@ export const eventsGroup: ConformanceGroup = {
           const out = await a.add(s, [x, env.job({ id: held.id, onDuplicate: 'reject' }), z], { atomic: true });
           assert.deepEqual(out.map((o) => o.status), ['not-applied', 'duplicate', 'not-applied'], 'the atomic batch is refused');
         }
-        const marker = await addVia(a, s, jobWith(env));
-        await r.take(marker.id, 'add', 'marker');
-        assert.deepEqual([...about(r, held.id), ...about(r, x.id), ...about(r, z.id)], [], 'the refused writes published nothing');
+        // a later write of each job that does commit: once heard, any record of the refused writes would have arrived first
+        assert.ok((await a.complete(s, { id: held.id, token: lease.token, result: null })).ok);
+        await r.take(held.id, 'complete', 'the committed complete');
+        assert.deepEqual(about(r, held.id), [], 'the refused complete and the refused duplicate published nothing');
+        if (env.caps.transactions) {
+          for (const job of [x, z]) {
+            await addVia(a, s, job);
+            assert.ok((await a.cancel(s, { id: job.id })).ok);
+            await r.take(job.id, 'cancel', 'the committed cancel');
+            assert.deepEqual(about(r, job.id).map((e) => e.op), ['add'], 'only the committed add, not one of the rolled-back batch');
+          }
+        }
       } finally {
         await r.off();
       }
@@ -168,8 +189,9 @@ export const eventsGroup: ConformanceGroup = {
         const lease = await claimVia(env, c, s, silent.id);
         assert.ok((await c.complete(s, { id: silent.id, token: lease.token, result: null })).ok);
         const a = await env.openWith(A);
-        const marker = await addVia(a, s, jobWith(env));
-        await r.take(marker.id, 'add', 'marker');
+        // a later write of the same job by a publishing store: once heard, the silent writes would have arrived first
+        assert.ok((await a.remove(s, { id: silent.id })).removed);
+        await r.take(silent.id, 'remove', 'the published remove');
         assert.deepEqual(about(r, silent.id), [], 'the store opened with publish false published nothing');
         assert.deepEqual(r.events.filter((e) => e.podId === 'C'), [], 'no record names the silent store');
       } finally {
@@ -257,7 +279,7 @@ export const eventsGroup: ConformanceGroup = {
         await claimVia(env, a, s, j7.id);
         await step('cancel active', j7.id, 'cancel', ok(() => a.cancel(s, { id: j7.id })), { from: 'active', to: ['cancelled'] });
 
-        // update, then each duplicate action against the waiting holder
+        // update, then each duplicate action against the waiting holder; a store has no merged (a core merge is a replace)
         const j8 = jobWith(env);
         const held = await addVia(a, s, j8);
         await r.take(j8.id, 'add', 'add the holder');
@@ -332,12 +354,12 @@ export const eventsGroup: ConformanceGroup = {
         assert.deepEqual(await a.setPaused(s, true), { changed: true });
         assert.deepEqual(await a.setPaused(s, true), { changed: false });
         assert.deepEqual(await a.setPaused(s, false), { changed: true });
-        const paused = await r.take(null, 'setPaused', 'pause');
-        const resumed = await r.take(null, 'setPaused', 'resume');
-        const marker = await addVia(a, s, jobWith(env));
-        await r.take(marker.id, 'add', 'marker');
         const until = await a.now();
-        assert.deepEqual([paused.reason, resumed.reason], ['paused', 'resumed']);
+        // queue records carry no job, so they are told apart by reason, not by arrival order
+        const both = [await r.take(null, 'setPaused', 'first setPaused'), await r.take(null, 'setPaused', 'second setPaused')];
+        assert.deepEqual(both.map((e) => e.reason).sort(), ['paused', 'resumed'], 'one paused and one resumed record');
+        const paused = both.find((e) => e.reason === 'paused')!;
+        const resumed = both.find((e) => e.reason === 'resumed')!;
         for (const e of [paused, resumed]) {
           assert.equal(e.queue, s.queue);
           assert.equal(e.podId, 'A');
@@ -345,7 +367,7 @@ export const eventsGroup: ConformanceGroup = {
           carriesNoJobData(e, 'setPaused');
         }
         assert.ok(Number.isInteger(paused.rev) && resumed.rev > paused.rev, `the queue record's revision moves on (${paused.rev}, ${resumed.rev})`);
-        assert.deepEqual(r.events.filter((e) => e.op === 'setPaused'), [], 'a pause that changed nothing published nothing');
+        await quiet(env, r, (e) => e.op === 'setPaused', 'a pause that changed nothing published nothing');
       } finally {
         await r.off();
       }
@@ -364,11 +386,9 @@ export const eventsGroup: ConformanceGroup = {
           ids.push((await addVia(a, s, jobWith(env))).id);
           await recs[i]!.take(ids[i]!, 'add', `queue ${i}`);
         }
-        // a last write to the first queue: once it is heard, anything misdelivered there has arrived too
-        const marker = await addVia(a, mine, jobWith(env));
-        await recs[0]!.take(marker.id, 'add', 'marker');
+        // another queue's jobs have no later write here to prove their records absent, so wait the delivery window
         for (const [i, r] of recs.entries()) {
-          assert.deepEqual(r.events, [], `subscriber ${i} heard no other queue's jobs (${ids.join(', ')})`);
+          await quiet(env, r, () => true, `subscriber ${i} heard no other queue's jobs (${ids.join(', ')})`);
           assert.deepEqual(r.statuses, [STATUS_START]);
         }
       } finally {

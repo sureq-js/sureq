@@ -1084,6 +1084,7 @@ export class MemoryStore implements Store {
         readonly listIds: boolean;
         readonly events: boolean;
     };
+    changedSince(scope: Scope, req: ChangedSinceRequest): Promise<ChangedSinceResult>;
     claim(scope: Scope, req: ClaimRequest): Promise<ClaimResult>;
     clean(scope: Scope, req: CleanRequest): Promise<CleanResult>;
     close(): Promise<void>;
