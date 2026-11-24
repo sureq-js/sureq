@@ -289,7 +289,28 @@ async function applyPending(client: pg.ClientBase, schema: string, migrations: r
     report.applied.push(m.version);
     report.current = m.version;
   }
+  if (report.applied.length > 0) await analyzeNew(client, schema);
   return report;
+}
+
+/**
+ * Analyzes the schema's tables that Postgres never analyzed (`reltuples` -1), such as the ones a first migration
+ * created. Without statistics the planner can scan a whole queue for each add until autovacuum gets to the table, which
+ * made a fresh install's first burst about 16 times slower. Tables that already have statistics are left alone, so a
+ * later migration never analyzes a large table. Best effort: the migrations are committed, and autovacuum analyzes the
+ * tables later anyway, so a failure here does not fail `migrate`.
+ */
+async function analyzeNew(client: pg.ClientBase, schema: string): Promise<void> {
+  try {
+    const { rows } = await client.query<{ relname: string }>(
+      `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = $1 AND c.relkind = 'r' AND c.reltuples < 0`,
+      [schema],
+    );
+    if (rows.length > 0) await client.query(`ANALYZE ${rows.map((r) => `${quoteIdent(schema)}.${quoteIdent(r.relname)}`).join(', ')}`);
+  } catch {
+    // see above: statistics are an optimisation, and autovacuum gathers them later
+  }
 }
 
 export async function status(opts: StatusOptions & InternalMigrationOptions): Promise<MigrationStatus> {

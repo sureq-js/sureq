@@ -57,6 +57,18 @@ describe('migrations', () => {
     expect(again).toMatchObject({ applied: [], skipped: [1, 2, 3], current: 3 });
   });
 
+  it('migrations: a fresh install leaves no table unanalyzed, so the first burst gets index plans', async () => {
+    // reltuples -1 is a table Postgres never analyzed: its planner guesses can scan a whole queue for each add
+    const schema = schemaName('analyze');
+    await migrate({ pool, schema });
+    const tables = await rows<{ relname: string; reltuples: number }>(
+      `SELECT c.relname, c.reltuples FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = $1 AND c.relkind = 'r'`,
+      [schema],
+    );
+    expect(tables.map((t) => t.relname)).toContain('jobs');
+    expect(tables.filter((t) => t.reltuples < 0).map((t) => t.relname)).toEqual([]);
+  });
+
   it('migrations: 20 concurrent migrate calls apply each migration exactly once', async () => {
     const schema = schemaName();
     const migrations = fixtureSet('basic');
