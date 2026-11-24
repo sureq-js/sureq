@@ -118,4 +118,38 @@ describe('bin', () => {
     expect(r.code).toBe(1);
     expect(r.stderr).not.toMatch(/\n\s+at /);
   });
+
+  it('bin: flags a command does not take are usage errors', async () => {
+    for (const args of [['status', '--dry-run'], ['print', '--dry-run'], ['status', '--target', '1']]) {
+      const r = await run(args);
+      expect(r.code, args.join(' ')).toBe(2);
+      expect(r.stderr).toMatch(/usage/i);
+    }
+  });
+
+  it('bin: print equals a connected migrate --dry-run on a fresh schema', async () => {
+    const schema = schemaName();
+    for (const extra of [[], ['--target', '1']]) {
+      const printed = await run(['print', '--schema', schema, ...extra]);
+      const dry = await run(['migrate', '--dry-run', '--schema', schema, '--url', url, ...extra]);
+      expect(printed.code).toBe(0);
+      expect(dry.code).toBe(0);
+      expect(printed.stdout).toBe(dry.stdout);
+    }
+    expect(await schemaExists(schema)).toBe(false);
+  });
+
+  it('bin: the process exits promptly on success and on connection errors', async () => {
+    const schema = schemaName();
+    for (const args of [
+      ['status', '--url', url, '--schema', schema],
+      ['status', '--url', 'postgres://127.0.0.1:1/nope'],
+      ['migrate', '--url', 'postgres://127.0.0.1:1/nope'],
+    ]) {
+      const started = Date.now();
+      const r = await run(args);
+      expect(r.code, args.join(' ')).toBe(1);
+      expect(Date.now() - started).toBeLessThan(5_000);
+    }
+  });
 });

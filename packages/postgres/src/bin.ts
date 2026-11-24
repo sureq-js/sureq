@@ -58,6 +58,12 @@ async function main(argv: string[]): Promise<number> {
     process.stderr.write(`${command === undefined ? 'Missing command' : `Unknown command: ${positionals.join(' ')}`}\n\n${USAGE}`);
     return 2;
   }
+  const misplaced =
+    values['dry-run'] && command !== 'migrate' ? '--dry-run' : values.target !== undefined && command === 'status' ? '--target' : undefined;
+  if (misplaced !== undefined) {
+    process.stderr.write(`${misplaced} does not apply to ${command}\n\n${USAGE}`);
+    return 2;
+  }
   let target: number | undefined;
   try {
     target = parseTarget(values.target);
