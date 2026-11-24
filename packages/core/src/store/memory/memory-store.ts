@@ -10,13 +10,14 @@ import {
   type ListWorkersResult, type NamespaceScope, type NewJob, type ObliterateRequest, type ObliterateResult, type PutScheduleRequest,
   type PutScheduleResult, type RedriveOutcome, type RedriveRequest, type RegisterWorkerRequest, type RegisterWorkerResult,
   type ReleaseRequest, type ReleaseResult, type RemoveResult, type RenewRequest, type RenewResult, type ScheduleRecord, type Scope,
-  type SetProgressRequest, type SetProgressResult, type StatsResult, type StoreMeta, type StoredAttempt, type SweepRequest, type SweepResult,
+  type SetProgressRequest, type SetProgressResult, type StatsResult, type StoreEvent, type StoreEventHandlers, type StoreOpenOptions, type StoreMeta, type StoredAttempt, type SweepRequest, type SweepResult,
   type SweptJob, type UpdateRequest, type UpdateResult,
 } from '../contract.js';
 import { cleansDeadLetters, selectClean } from './admin.js';
 import { RecordMap, applyReplace, findHolder, releaseHold, supersede, takeOrSkipHold, unsupersede, type DedupState } from './dedup.js';
 import { fence, type FinalKind, type Verdict } from './fence.js';
 import { closeAttempt, closeOpenAttempt, noteRenew, openAttempt, type AttemptEnd, type HistoryExt } from './history.js';
+import { MemoryEventBus, progressText } from './events.js';
 import { checkStamp } from './format.js';
 import type { FaultHooks, StoreOp, StoreSnapshot, Tombstone } from './hooks.js';
 import { DelayedHeap, OrderedIndex } from './ordered-index.js';
@@ -49,6 +50,8 @@ interface ScopeData extends DedupState {
   lowSeq: number;
   lastToken: number;
   paused: boolean;
+  /** Counts pause changes: the `rev` of a `setPaused` event. */
+  pauseRev: number;
   /** Set while an `obliterate` is under way: every write in `MARKED` (and a starting renew) is refused. */
   obliterating: boolean;
   subscribers: Set<Subscriber>;
@@ -136,7 +139,8 @@ export class MemoryStore implements Store {
   /** The contract version this store implements: `STORE_CONTRACT_VERSION`. */
   readonly contractVersion = STORE_CONTRACT_VERSION;
   /** Transactions, skip-locked claims and notify; not durable and not shared between processes. */
-  readonly capabilities = defineCapabilities({ transactions: true, skipLocked: true, notify: true, ttl: false, durable: false, shared: false });
+  readonly capabilities = defineCapabilities({ transactions: true, skipLocked: true, notify: true, events: true, ttl: false, durable: false, shared: false });
+  readonly #bus = new MemoryEventBus();
   readonly #clock: () => number;
   readonly #faults: FaultHooks | undefined;
   readonly #finalsTtl: number;
@@ -159,10 +163,14 @@ export class MemoryStore implements Store {
 
   /**
    * Start serving calls. Nothing to connect to; calls before `open` throw `StoreRequestError`.
+   * `publish` (default `false`) turns event publishing on; `podId` (default `'memory'`) is stamped on every event.
    * @beta
    */
-  async open(): Promise<void> {
-    return this.#run('open', () => void (this.#opened = true));
+  async open(opts?: StoreOpenOptions): Promise<void> {
+    return this.#run('open', () => {
+      this.#bus.configure({ publish: opts?.publish ?? false, podId: opts?.podId ?? 'memory' });
+      this.#opened = true;
+    });
   }
 
   /**
@@ -173,6 +181,7 @@ export class MemoryStore implements Store {
     return this.#run('close', () => {
       this.#opened = false;
       for (const ns of this.#namespaces.values()) for (const data of ns.queues.values()) data.subscribers.clear();
+      this.#bus.clear();
     });
   }
 
@@ -303,10 +312,11 @@ export class MemoryStore implements Store {
   async setPaused(scope: Scope, paused: boolean): Promise<{ changed: boolean }> {
     return this.#run('setPaused', () => {
       checkPaused(paused);
-      const { data } = this.#begin('setPaused', scope);
+      const { now, data } = this.#begin('setPaused', scope);
       const changed = data.paused !== paused;
       data.paused = paused;
       if (changed && !paused) this.#wake(data);
+      if (changed) this.#emit(scope, { queue: scope.queue, op: 'setPaused', reason: paused ? 'paused' : 'resumed', rev: ++data.pauseRev, at: now });
       return { changed };
     });
   }
@@ -336,7 +346,7 @@ export class MemoryStore implements Store {
       checkPutSchedule(req, this.capabilities.limits);
       const { now, data } = this.#begin('putSchedule', scope);
       if (req.firstJob) checkSafe('putSchedule', req.firstJob.runAt ?? now + (req.firstJob.delayMs ?? 0), 'job runAt');
-      const ctx = this.#scheduleJobs(scope, data, req.schedule.key, now);
+      const ctx = this.#scheduleJobs(scope, data, req.schedule.key, now, 'add');
       const res = putSchedule(data.schedules, scope, req, now, ctx);
       if (ctx.added()) this.#wake(data);
       return res;
@@ -344,14 +354,15 @@ export class MemoryStore implements Store {
   }
 
   /** The job side of a schedule write: inserts with `ignore` semantics and stamps the schedule fields on a new job. */
-  #scheduleJobs(scope: Scope, data: ScopeData, key: string, now: number): FireContext & { added(): boolean } {
+  #scheduleJobs(scope: Scope, data: ScopeData, key: string, now: number, op: 'add' | 'fireSchedule'): FireContext & { added(): boolean } {
     let added = false;
     return {
       insert: (job, scheduledFor) => {
         const o = this.#addOne(scope, data, { ...job, onDuplicate: 'ignore' }, now, []) as Exclude<AddOutcome, { status: 'not-applied' }>;
         if (o.status === 'added') {
           added = true;
-          Object.assign(data.records.get(o.job.id)!, { scheduleKey: key, scheduledFor });
+          const rec = Object.assign(data.records.get(o.job.id)!, { scheduleKey: key, scheduledFor });
+          this.#emitJob(scope, now, rec, op, undefined, rec.state);
         }
         return o.job.id;
       },
@@ -440,7 +451,7 @@ export class MemoryStore implements Store {
       checkFire(req, this.capabilities.limits);
       const { now, data } = this.#begin('fireSchedule', scope);
       for (const job of isBatchFire(req) ? req.jobs : [req.job]) checkSafe('fireSchedule', job.runAt ?? now + (job.delayMs ?? 0), 'job runAt');
-      const ctx = this.#scheduleJobs(scope, data, req.key, now);
+      const ctx = this.#scheduleJobs(scope, data, req.key, now, 'fireSchedule');
       const res = fire(data.schedules, req, now, ctx);
       if (ctx.added()) this.#wake(data);
       return res;
@@ -631,6 +642,37 @@ export class MemoryStore implements Store {
     });
   }
 
+  /**
+   * One record per job transition, delivered after the write when `open` was given `publish: true`; the first status is
+   * `{ connected: true, gap: false }`. A throwing handler is ignored. Resolves to an unsubscribe function.
+   * @beta
+   */
+  async subscribeEvents(scope: Scope, handlers: StoreEventHandlers): Promise<() => Promise<void>> {
+    return this.#run('subscribeEvents', () => {
+      if (typeof handlers?.onEvent !== 'function' || typeof handlers.onStatus !== 'function') bad('subscribeEvents', 'handlers must have onEvent and onStatus functions');
+      this.#begin('subscribeEvents', scope);
+      const off = this.#bus.subscribe(scope, handlers);
+      return async () => off();
+    });
+  }
+
+  /** Publish one job's record for `op` (store time `now`, the record's `rev` and `attempt` after the write). */
+  #emit(scope: Scope, event: Omit<StoreEvent, 'podId'>): void {
+    if (this.#bus.enabled) this.#bus.publish(scope, [{ ...event, podId: this.#bus.podId }]);
+  }
+
+  #emitJob(
+    scope: Scope, now: number, rec: JobRecord, op: StoreEvent['op'], from: JobState | undefined, to: JobState | undefined,
+    extra: { reason?: string | undefined; workerId?: string | undefined; progress?: string } = {},
+  ): void {
+    if (!this.#bus.enabled) return;
+    const { reason, workerId, progress } = extra;
+    this.#emit(scope, {
+      queue: scope.queue, jobId: rec.id, op, ...(from && { from }), ...(to && { to }), ...(reason !== undefined && { reason }), rev: rec.rev,
+      ...(op !== 'remove' && { attempt: rec.attempt }), at: now, ...(workerId !== undefined && { workerId }), ...(progress !== undefined && { progress }),
+    });
+  }
+
   /** @internal Deep copy of everything the store holds, for tests only. */
   dump(): StoreSnapshot {
     const meta: Record<string, StoreMeta> = {};
@@ -700,6 +742,10 @@ export class MemoryStore implements Store {
       outcomes.push(outcome);
     }
     if (outcomes.some((o) => o.status === 'added' || (o.status === 'duplicate' && o.action === 'replaced'))) this.#wake(data);
+    for (const o of outcomes) {
+      if (o.status === 'added') this.#emitJob(scope, now, o.job, 'add', undefined, o.job.state);
+      else if (o.status === 'duplicate') this.#emitJob(scope, now, o.job, 'add', o.existingState, o.job.state, { reason: `duplicate:${o.action}` });
+    }
     return outcomes;
   }
 
@@ -892,6 +938,7 @@ export class MemoryStore implements Store {
       rec.lastFinal = null;
       if (req.history !== false) rec.attemptsTruncated += openAttempt(this.#rows(data, rec.id), rec, now, req.workerId, req.history);
       rec.rev += 1;
+      this.#emitJob(scope, now, rec, 'claim', 'waiting', 'active', { workerId: req.workerId });
       jobs.push(structuredClone(rec));
     }
     for (const rec of setAside) this.#index(data, rec);
@@ -929,6 +976,7 @@ export class MemoryStore implements Store {
     if (verdict.verdict === 'reject') return { ok: false, reason: verdict.reason };
     verdict.rec[req.field ?? 'progress'] = { value: structuredClone(req.progress), updatedAt: now };
     verdict.rec.rev += 1;
+    if (req.publish !== false) this.#emitJob(scope, now, verdict.rec, 'setProgress', 'active', 'active', { workerId: verdict.rec.workerId ?? undefined, progress: progressText(req.progress) });
     return { ok: true, now };
   }
 
@@ -947,6 +995,7 @@ export class MemoryStore implements Store {
     rec.lastFinal = { token: req.token, kind: 'complete', state: 'completed' };
     rec.rev += 1;
     this.#retain(scope, data, rec, now, req.retention);
+    this.#emitJob(scope, now, rec, 'complete', 'active', 'completed', { workerId: rec.workerId ?? undefined });
     return { ok: true, now };
   }
 
@@ -973,6 +1022,7 @@ export class MemoryStore implements Store {
       this.#index(data, rec);
       takeOrSkipHold(data, rec);
       rec.lastFinal = { token: req.token, kind: 'fail', state: 'delayed', runAt: rec.runAt };
+      this.#emitJob(scope, now, rec, 'fail', 'active', 'delayed', { workerId: rec.workerId ?? undefined });
       return { ok: true, state: 'delayed', runAt: rec.runAt, now };
     }
     markDeadLetter(rec, now, req.deadLetter, req.deadLetter ? req.deadLetter.reason ?? 'exhausted' : 'exhausted');
@@ -980,6 +1030,7 @@ export class MemoryStore implements Store {
     rec.finishedAt = now;
     rec.lastFinal = { token: req.token, kind: 'fail', state: 'failed' };
     this.#retain(scope, data, rec, now, req.retention);
+    this.#emitJob(scope, now, rec, 'fail', 'active', 'failed', { workerId: rec.workerId ?? undefined, reason: rec.deadLetter === null ? undefined : 'dead-letter' });
     return { ok: true, state: 'failed', now };
   }
 
@@ -1006,6 +1057,7 @@ export class MemoryStore implements Store {
     this.#index(data, rec);
     takeOrSkipHold(data, rec);
     if (state === 'waiting') this.#wake(data);
+    this.#emitJob(scope, now, rec, 'release', 'active', state, { workerId: rec.workerId ?? undefined, reason: req.reason });
     return { ok: true, state, runAt: rec.runAt, now };
   }
 
@@ -1046,6 +1098,7 @@ export class MemoryStore implements Store {
       rec.lastFinal = null;
       rec.rev += 1;
       if (failed) this.#retain(scope, data, rec, now, req.retention);
+      this.#emitJob(scope, now, rec, 'sweep', 'active', rec.state, { workerId: previousOwner, reason: failed && rec.deadLetter !== null ? 'dead-letter' : undefined });
       const { id, token, attempt, crashCount } = rec;
       swept.push({ id, token, previousOwner, action: failed ? 'failed' : 'requeued', attempt, crashCount });
     }
@@ -1075,6 +1128,7 @@ export class MemoryStore implements Store {
       rec.rev += 1;
       this.#index(data, rec);
       takeOrSkipHold(data, rec);
+      this.#emitJob(scope, now, rec, 'redrive', 'failed', state);
       return { id, status: 'redriven', state, viaDeadLetter };
     });
     if (outcomes.some((o) => o.status === 'redriven' && o.state === 'waiting')) this.#wake(data);
@@ -1117,6 +1171,7 @@ export class MemoryStore implements Store {
     if (rec.state !== 'waiting' && rec.state !== 'delayed') return { ok: false, reason: 'not-editable' };
     if (rec.rev !== req.expectedRev) return { ok: false, reason: 'conflict' };
     const { patch } = req;
+    const from = rec.state;
     const runAt = patch.runAt ?? (patch.delayMs === undefined ? undefined : now + patch.delayMs);
     if (runAt !== undefined && runAt > Number.MAX_SAFE_INTEGER) bad('update', 'delayMs puts runAt beyond the safe integer range');
     this.#unindex(data, rec);
@@ -1130,6 +1185,7 @@ export class MemoryStore implements Store {
     }
     rec.rev += 1;
     this.#index(data, rec);
+    this.#emitJob(scope, now, rec, 'update', from, rec.state);
     return { ok: true, job: structuredClone(rec) };
   }
 
@@ -1142,10 +1198,12 @@ export class MemoryStore implements Store {
       const old = data.history.get(req.id);
       if (!old || old.deadLetter === null) return { removed: false, reason: 'not-found' };
       this.#dropHistory(data, req.id);
+      this.#emitJob(scope, now, { ...old, id: req.id }, 'remove', old.state, undefined);
       return { removed: true, previousState: old.state };
     }
     if (rec.state === 'active') return { removed: false, reason: 'active' };
     this.#deleteJob(scope, data, rec, now);
+    this.#emitJob(scope, now, rec, 'remove', rec.state, undefined);
     return { removed: true, previousState: rec.state };
   }
 
@@ -1196,6 +1254,7 @@ export class MemoryStore implements Store {
     rec.cancelReason = 'user';
     rec.rev += 1;
     this.#retain(scope, data, rec, now, req.retention);
+    this.#emitJob(scope, now, rec, 'cancel', previousState, 'cancelled');
     return { ok: true, previousState: previousState as 'waiting' | 'delayed' | 'active' };
   }
 
@@ -1364,7 +1423,7 @@ export class MemoryStore implements Store {
     if (!data) {
       data = {
         records: new RecordMap(), history: new Map(), attempts: new Map(), holders: new Map(), names: new Map(), delayed: new DelayedHeap(), leases: new DelayedHeap(), claims: new Map(),
-        nextSeq: 0, lowSeq: 0, lastToken: 0, paused: false, obliterating: false, subscribers: new Set(), schedules: new Map(),
+        nextSeq: 0, lowSeq: 0, lastToken: 0, paused: false, pauseRev: 0, obliterating: false, subscribers: new Set(), schedules: new Map(),
       };
       ns.queues.set(scope.queue, data);
     }

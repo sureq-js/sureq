@@ -56,7 +56,7 @@ describe('store call deadline', () => {
     useFakeTime();
     const store = new MemoryStore();
     const open = store.open.bind(store);
-    vi.spyOn(store, 'open').mockImplementation(() => new Promise((r) => setTimeout(r, 1500)).then(open));
+    vi.spyOn(store, 'open').mockImplementation(() => new Promise((r) => setTimeout(r, 1500)).then(() => open()));
     const write = vi.spyOn(store, 'setPaused');
     const client = new StoreClient(store);
     client.attach(true);

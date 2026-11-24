@@ -1114,7 +1114,7 @@ export class MemoryStore implements Store {
     }): Promise<ListWorkersResult>;
     now(): Promise<number>;
     obliterate(scope: Scope, req: ObliterateRequest): Promise<ObliterateResult>;
-    open(): Promise<void>;
+    open(opts?: StoreOpenOptions): Promise<void>;
     purgeWorkers(ns: NamespaceScope, req: {
         staleIntervals: number;
         limit: number;
@@ -1135,6 +1135,7 @@ export class MemoryStore implements Store {
     setProgress(scope: Scope, req: SetProgressRequest): Promise<SetProgressResult>;
     stats(scope: Scope, req: Record<string, never>): Promise<StatsResult>;
     subscribe(scope: Scope, onWake: () => void): Promise<() => Promise<void>>;
+    subscribeEvents(scope: Scope, handlers: StoreEventHandlers): Promise<() => Promise<void>>;
     sweep(scope: Scope, req: SweepRequest): Promise<SweepResult>;
     unregisterWorker(ns: NamespaceScope, req: {
         workerId: string;
