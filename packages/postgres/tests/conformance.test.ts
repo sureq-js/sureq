@@ -28,35 +28,40 @@ afterAll(async () => {
   await dropSchema(url, schema);
 });
 
-runStoreConformance({
-  name: 'PostgresStore',
-  runner: { describe, it, before: beforeAll, after: afterAll },
-  // the opt-in stress group too
-  groups: ['stress'],
-  createStore: async (ctx) => {
-    const { url, schema } = await backend();
-    const make = (): PostgresStore =>
-      new PostgresStore({
-        connectionString: url,
-        schema,
-        // wake-ups arrive with the listener; until then core polls
-        listen: false,
-        ...(ctx.clock && { clock: () => ctx.clock!.now() }),
-      });
-    const store = make();
-    await store.open();
-    const reopened: PostgresStore[] = [];
-    return {
-      store,
-      reopen: async () => {
-        const next = make();
-        reopened.push(next);
-        return next;
-      },
-      cleanup: async () => {
-        await Promise.all([store, ...reopened].map((s) => s.close()));
-      },
-    };
-  },
-  core: (store, { namespace, queue }) => new Queue(queue, { store, namespace, logger: false }),
-});
+function conformance(name: string, listen: boolean, groups: string[]): void {
+  runStoreConformance({
+    name,
+    runner: { describe, it, before: beforeAll, after: afterAll },
+    groups,
+    createStore: async (ctx) => {
+      const { url, schema } = await backend();
+      const make = (): PostgresStore =>
+        new PostgresStore({
+          connectionString: url,
+          schema,
+          ...(!listen && { listen: false }),
+          ...(ctx.clock && { clock: () => ctx.clock!.now() }),
+        });
+      const store = make();
+      await store.open();
+      const reopened: PostgresStore[] = [];
+      return {
+        store,
+        reopen: async () => {
+          const next = make();
+          reopened.push(next);
+          return next;
+        },
+        cleanup: async () => {
+          await Promise.all([store, ...reopened].map((s) => s.close()));
+        },
+      };
+    },
+    core: (store, { namespace, queue }) => new Queue(queue, { store, namespace, logger: false }),
+  });
+}
+
+// wake-ups over LISTEN/NOTIFY, with the opt-in stress group too
+conformance('PostgresStore', true, ['stress']);
+// polling only
+conformance('PostgresStore (listen: false)', false, []);

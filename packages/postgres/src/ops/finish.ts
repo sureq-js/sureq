@@ -1,5 +1,7 @@
 import type { CompleteRequest, CompleteResult, FailRequest, FailResult, ReleaseRequest, ReleaseResult, Scope } from '@sureq/core';
+import { WOKE, wakeCte } from '../notify.js';
 import { epochMs } from '../sql/clock.js';
+import { channelName } from '../sql/ident.js';
 import { finalsInsert, fromMs, ts } from './add-sql.js';
 import { paramsOf } from './admin.js';
 import { capCte, closeAttemptCte, droppedCount, historyMax, trimCte } from './attempts.js';
@@ -29,6 +31,8 @@ interface Closer {
   gone: (alias: string) => string;
   /** The final state a deleted job's tombstone records. */
   goneState?: string;
+  /** A wake-up on `channel` (SQL) when `rows` (a query over `upd`) returns a row. */
+  wake?: { channel: string; rows: string } | undefined;
 }
 
 /** The statement of a finishing write: the fence, the cap, the job update or delete, the tombstone and the attempt row. */
@@ -72,8 +76,9 @@ function closerStatement(
       DELETE FROM ${jobs} j USING go WHERE j.seq = go.seq AND ${c.gone('go')}
       RETURNING j.namespace, j.queue, go.id AS old_id, j.seq, $4::bigint AS final_token, '${c.kind}'::text AS final_kind,
         ${c.goneState ?? 'NULL'}::text AS final_state, NULL::timestamptz AS final_run_at, ${T} AS finished_at),
-    fin AS (${finalsInsert(ctx.schema, 'del', T, ttl)})${attemptCtes}
-    SELECT ${VERDICT_COLUMNS}, COALESCE((SELECT out_state FROM upd), (SELECT final_state FROM del)) AS out_state,
+    fin AS (${finalsInsert(ctx.schema, 'del', T, ttl)})${attemptCtes}${c.wake ? `,
+    ${wakeCte(c.wake.channel, c.wake.rows)}` : ''}
+    SELECT ${VERDICT_COLUMNS}${c.wake ? `, ${WOKE}` : ''}, COALESCE((SELECT out_state FROM upd), (SELECT final_state FROM del)) AS out_state,
       (SELECT out_run_at FROM upd) AS out_run_at
     FROM v`;
 }
@@ -181,6 +186,10 @@ export async function fail(ctx: FencedContext, scope: Scope, req: FailRequest): 
       finalState: `CASE WHEN ${R} THEN 'delayed' ELSE 'failed' END`,
       gone: (alias) => (discard ? `NOT (${retry(alias)})` : 'false'),
       goneState: `'failed'`,
+      // a retry due at once is claimable now
+      wake: req.retryInMs === 0
+        ? { channel: arg(channelName(scope.namespace, scope.queue), 'text'), rows: `SELECT 1 FROM upd WHERE upd.out_state = 'delayed'` }
+        : undefined,
     };
     return { closer, ranges: checks };
   });
@@ -189,7 +198,6 @@ export async function fail(ctx: FencedContext, scope: Scope, req: FailRequest): 
   if (v.verdict === 'repeat') {
     return { ok: true, state: v.state as 'delayed' | 'failed', ...(v.runAt !== undefined && { runAt: v.runAt }), now: v.now, repeated: true };
   }
-  // A retry due at once is claimable now: this is where a wake notify goes once the store listens.
   if (row['out_state'] === 'delayed') return { ok: true, state: 'delayed', runAt: Number(row['out_run_at']), now: v.now };
   return { ok: true, state: 'failed', now: v.now };
 }
@@ -216,12 +224,13 @@ export async function release(ctx: FencedContext, scope: Scope, req: ReleaseRequ
       set,
       finalState: `'${state}'`,
       gone: () => 'false',
+      // a job given back to waiting is claimable now
+      wake: state === 'waiting' ? { channel: arg(channelName(scope.namespace, scope.queue), 'text'), rows: 'SELECT 1 FROM upd' } : undefined,
     };
     return { closer, ranges: [{ ms: delayMs, what: 'delayMs puts runAt' }] };
   });
   const v = judge('release', scope, row, ranges);
   if (v.verdict === 'reject') return { ok: false, reason: v.reason };
   if (v.verdict === 'repeat') return { ok: true, state: v.state as 'waiting' | 'delayed', runAt: v.runAt!, now: v.now, repeated: true };
-  // A job given back to waiting is claimable now: this is where a wake notify goes once the store listens.
   return { ok: true, state, runAt: Number(row['out_run_at']), now: v.now };
 }

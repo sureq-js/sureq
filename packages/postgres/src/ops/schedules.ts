@@ -156,7 +156,6 @@ export async function putSchedule(ctx: ScheduleContext, scope: Scope, req: PutSc
         scheduleKey: schedule.key,
         scheduledFor: schedule.nextRunAt,
       });
-      // A first job due now is claimable: this is where a wake notify goes once the store listens.
     }
     return { ok: true, schedule };
   });

@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
+import { Queue } from '@sureq/core';
 import { migrate, status, verify } from '../src/migrations/runner.js';
 import { SHIPPED } from '../src/migrations/files.js';
 import { PostgresStore } from '../src/store.js';
@@ -199,9 +200,10 @@ describe('schema', () => {
       parsed.password = password;
       const roleUrl = parsed.toString();
 
-      store = new PostgresStore({ connectionString: roleUrl, schema, listen: false });
+      store = new PostgresStore({ connectionString: roleUrl, schema });
       await store.open();
       expect(typeof (await store.now())).toBe('number');
+
 
       client = new pg.Client({ connectionString: roleUrl });
       await client.connect();
@@ -242,6 +244,25 @@ describe('schema', () => {
         await c.query(`DELETE FROM ${s}.${table}`);
       }
       expect((await c.query(`SELECT count(*)::int AS n FROM ${s}.attempts`)).rows[0]).toEqual({ n: 0 });
+      // A whole queue workload as that role: add, a worker that runs every job to completion, and wake-ups.
+      const sc = { namespace: 'rt', queue: 'work' };
+      let wakes = 0;
+      const off = await store.subscribe(sc, () => void wakes++);
+      const queue = new Queue<{ n: number }>(sc.queue, { store, namespace: sc.namespace, logger: false });
+      try {
+        let done = 0;
+        const worker = queue.process(async (job) => ({ twice: job.data.n * 2 }), { concurrency: 2 });
+        worker.on('completed', () => void done++);
+        await queue.addBulk([1, 2, 3].map((n) => ({ data: { n } })));
+        const until = Date.now() + 20_000;
+        while ((done < 3 || wakes === 0) && Date.now() < until) await new Promise((r) => setTimeout(r, 20));
+        expect(done).toBe(3);
+        expect(wakes).toBeGreaterThan(0);
+        expect((await queue.getCounts()).completed).toBe(3);
+      } finally {
+        await queue.close();
+        await off();
+      }
       const ddl = await c.query(`CREATE TABLE ${s}.not_allowed (x int)`).then(() => undefined, (e: { code?: string }) => e.code);
       expect(ddl).toBe('42501');
     } finally {

@@ -25,7 +25,7 @@ beforeAll(async () => {
   schema = freshSchema('fenced');
   s = `"${schema}"`;
   await migrate({ pool, schema });
-  store = new PostgresStore({ connectionString: url, schema, listen: false, clock: () => time, finalsTtlMs: FINALS_TTL });
+  store = new PostgresStore({ connectionString: url, schema, listen: false, wakeCoalesceMs: 0, clock: () => time, finalsTtlMs: FINALS_TTL });
   await store.open();
 });
 

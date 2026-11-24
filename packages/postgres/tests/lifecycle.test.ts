@@ -216,15 +216,22 @@ describe('lifecycle', () => {
     expect(new PostgresStore({ pool, schema, listen: false }).capabilities.notify).toBe(false);
   });
 
-  it('pg: operations not built yet throw StoreRequestError naming only the method', async () => {
-    const store = new PostgresStore({ pool, schema, listen: false });
-    await store.open();
+  it('pg: subscribe with listen false, before open or with a bad scope throws StoreRequestError', async () => {
+    const sc = { namespace: 'n', queue: 'q' };
+    const quiet = new PostgresStore({ pool, schema, listen: false });
+    expect(await caught(() => quiet.subscribe(sc, () => {}))).toBeInstanceOf(StoreRequestError);
+    await quiet.open();
+    const listening = new PostgresStore({ pool, schema });
+    await listening.open();
     try {
-      const error = await caught(() => store.subscribe({ namespace: 'n', queue: 'q' }, () => {}));
+      const error = await caught(() => quiet.subscribe(sc, () => {}));
       expect(error).toBeInstanceOf(StoreRequestError);
-      expect((error as Error).message).toBe('subscribe is not implemented yet');
+      expect((error as Error).message).toBe('subscribe needs wake-ups, which listen: false turns off');
+      expect(await caught(() => listening.subscribe({ namespace: '', queue: 'q' }, () => {}))).toBeInstanceOf(StoreRequestError);
+      expect(await caught(() => listening.subscribe(sc, 'x' as never))).toBeInstanceOf(StoreRequestError);
     } finally {
-      await store.close();
+      await quiet.close();
+      await listening.close();
     }
   });
 

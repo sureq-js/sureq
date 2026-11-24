@@ -24,7 +24,8 @@ beforeAll(async () => {
   schema = freshSchema('admin');
   s = `"${schema}"`;
   await migrate({ pool, schema });
-  store = new PostgresStore({ connectionString: url, schema, listen: false, finalsTtlMs: TTL, clock: () => time });
+  // every add sends its own wake in its own statement, so no trailing wake lands in a recorded call
+  store = new PostgresStore({ connectionString: url, schema, listen: false, wakeCoalesceMs: 0, finalsTtlMs: TTL, clock: () => time });
   await store.open();
 });
 

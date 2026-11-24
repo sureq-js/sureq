@@ -2,6 +2,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { QueueObliteratingError, StoreRequestError } from '@sureq/core';
 import type { ClaimRequest, ClaimResult, Scope } from '@sureq/core';
 import { mapPgError } from '../errors.js';
+import { WOKE, wakeCte } from '../notify.js';
+import { channelName } from '../sql/ident.js';
 import { query } from '../sql/query.js';
 import { clockCte, epochMs } from '../sql/clock.js';
 import { regclass, ts } from './add-sql.js';
@@ -180,15 +182,17 @@ export async function claim(ctx: ClaimContext, scope: Scope, req: ClaimRequest):
 /** Sets the queue's pause flag, adding its `queues` row when missing; `changed` is false when it already had that value. */
 export async function setPaused(ctx: ReadContext, scope: Scope, paused: boolean): Promise<{ changed: boolean }> {
   checkPaused(scope, paused);
-  const params: unknown[] = [scope.namespace, scope.queue, paused];
+  const params: unknown[] = [scope.namespace, scope.queue, paused, channelName(scope.namespace, scope.queue)];
   const sql = `WITH ${clockCte(params, ctx.clock)},
     up AS (
       INSERT INTO ${ts(ctx.schema, 'queues')} AS k (namespace, queue, paused, updated_at)
       VALUES ($1, $2, $3::boolean, ${T})
       ON CONFLICT (namespace, queue) DO UPDATE SET paused = EXCLUDED.paused, rev = k.rev + 1, updated_at = EXCLUDED.updated_at
       WHERE k.paused IS DISTINCT FROM EXCLUDED.paused
-      RETURNING k.xmax = 0 AS inserted)
-    SELECT COALESCE((SELECT NOT inserted OR $3::boolean FROM up), false) AS changed`;
+      RETURNING k.xmax = 0 AS inserted),
+    -- a resume makes the queue's waiting jobs claimable again
+    ${wakeCte('$4::text', 'SELECT 1 FROM up WHERE NOT up.inserted AND NOT $3::boolean')}
+    SELECT COALESCE((SELECT NOT inserted OR $3::boolean FROM up), false) AS changed, ${WOKE}`;
   try {
     return { changed: (await query(ctx.pool, sql, params)).rows[0]?.['changed'] === true };
   } catch (error) {

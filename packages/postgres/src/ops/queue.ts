@@ -4,6 +4,8 @@ import type {
 } from '@sureq/core';
 import type pg from 'pg';
 import { mapPgError } from '../errors.js';
+import { WOKE, wakeCte } from '../notify.js';
+import { channelName } from '../sql/ident.js';
 import { clockCte, epochMs } from '../sql/clock.js';
 import { query, retryConflict } from '../sql/query.js';
 import { finalsInsert, ts } from './add-sql.js';
@@ -146,8 +148,9 @@ function redriveStatement(ctx: AdminContext, scope: Scope, req: RedriveRequest):
     upd AS (
       UPDATE ${jobs} j SET ${set.join(',\n        ')}
       FROM mv WHERE j.seq = mv.seq AND j.state = 'failed'
-      RETURNING j.seq)
-    SELECT g.obliterating, g.in_range, cur.ord, cur.want_id, cur.seq, cur.state, cur.dead_letter_at IS NOT NULL AS via_dead_letter,
+      RETURNING j.seq),
+    ${wakeCte(arg(channelName(scope.namespace, scope.queue), 'text'), `SELECT 1 FROM upd WHERE ${(req.delayMs ?? 0) === 0}`)}
+    SELECT g.obliterating, g.in_range, ${WOKE}, cur.ord, cur.want_id, cur.seq, cur.state, cur.dead_letter_at IS NOT NULL AS via_dead_letter,
       EXISTS (SELECT 1 FROM mv JOIN upd ON upd.seq = mv.seq WHERE mv.seq = cur.seq AND mv.ord = cur.ord) AS moved,
       cur.hseq IS NOT NULL AND EXISTS (
         SELECT 1 FROM ${jobs} h WHERE h.seq = cur.hseq AND h.namespace = $1 AND h.queue = $2 AND h.id = cur.want_id AND h.superseded) AS history
@@ -169,7 +172,6 @@ export async function redrive(ctx: AdminContext, scope: Scope, req: RedriveReque
   if (head['obliterating'] === true) throw new QueueObliteratingError({ queue: scope.queue });
   if (head['in_range'] !== true) throw new StoreRequestError('delayMs puts runAt beyond the safe integer range', { operation: 'redrive' });
   const state = (req.delayMs ?? 0) > 0 ? 'delayed' : 'waiting';
-  // A job redriven to waiting is claimable now: this is where a wake notify goes once the store listens.
   return rows
     .filter((r) => r['ord'] !== null && r['ord'] !== undefined)
     .map((r): RedriveOutcome => {

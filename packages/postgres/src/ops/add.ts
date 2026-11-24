@@ -3,6 +3,8 @@ import type { Pool } from 'pg';
 import { QueueObliteratingError, StoreError, StoreRequestError } from '@sureq/core';
 import type { AddOutcome, JobRecord, NewJob, Scope } from '@sureq/core';
 import { mapPgError } from '../errors.js';
+import { WOKE, commitWaking, wakeCte, wakeIn, type WakeCoalescer } from '../notify.js';
+import { channelName } from '../sql/ident.js';
 import { query, retryConflict } from '../sql/query.js';
 import { clockCte, epochMs } from '../sql/clock.js';
 import { planAdd, type AddPlan, type Sim } from './add-plan.js';
@@ -19,6 +21,8 @@ export interface AddContext {
   maxIdBytes: number;
   /** Queues whose `queues` row this store object has already made sure of. */
   ensured: Set<string>;
+  /** Coalesces the wake-ups of this store's adds. */
+  wake: WakeCoalescer;
 }
 
 const OP = 'add';
@@ -43,12 +47,31 @@ export async function add(ctx: AddContext, scope: Scope, jobs: NewJob[], opts?: 
   checkAdd(scope, jobs, opts, ctx.maxIdBytes);
   const atomic = opts?.atomic === true;
   const key = `${scope.namespace}\u0000${scope.queue}`;
+  const channel = channelName(scope.namespace, scope.queue);
+  const ticket = ctx.wake.begin(channel);
+  // a coalesced add leaves its wake to the trailing one, which waits for this add to resolve
+  const wake = ticket.inline ? channel : undefined;
+  try {
+    return await addTries(ctx, scope, jobs, atomic, key, wake);
+  } finally {
+    ticket.done();
+  }
+}
+
+async function addTries(
+  ctx: AddContext,
+  scope: Scope,
+  jobs: NewJob[],
+  atomic: boolean,
+  key: string,
+  wake: string | undefined,
+): Promise<AddOutcome[]> {
   for (let attempt = 1; ; attempt++) {
     // each try that failed wrote nothing, so only the last one decides whether the outcome is unknown
     const progress: Progress = { sent: false };
     try {
       if (!overlaps(jobs)) {
-        const fast = await addFast(ctx, scope, jobs, !ctx.ensured.has(key), progress);
+        const fast = await addFast(ctx, scope, jobs, !ctx.ensured.has(key), progress, wake);
         if (fast.status === 'done') {
           ctx.ensured.add(key);
           return fast.outcomes;
@@ -56,7 +79,7 @@ export async function add(ctx: AddContext, scope: Scope, jobs: NewJob[], opts?: 
         if (fast.status === 'no-queue-row') ctx.ensured.delete(key);
       }
       // a whole try of the slow path is one read and one transaction; a conflict rolls it all back
-      const outcomes = await retryConflict(() => addSlow(ctx, scope, jobs, atomic, progress));
+      const outcomes = await retryConflict(() => addSlow(ctx, scope, jobs, atomic, progress, wake));
       ctx.ensured.add(key);
       return outcomes;
     } catch (error) {
@@ -107,7 +130,14 @@ export const isHolderConflict = (error: unknown): boolean => {
  * inputs' ids or keys; when there is one it writes nothing (no sequence value is taken) and answers `conflict`. A
  * unique-index error is left only for a concurrent add that commits a holder this statement could not see.
  */
-async function addFast(ctx: AddContext, scope: Scope, jobs: readonly NewJob[], ensureQueue: boolean, progress: Progress): Promise<FastResult> {
+async function addFast(
+  ctx: AddContext,
+  scope: Scope,
+  jobs: readonly NewJob[],
+  ensureQueue: boolean,
+  progress: Progress,
+  wake: string | undefined,
+): Promise<FastResult> {
   const { schema } = ctx;
   const params: unknown[] = [scope.namespace, scope.queue, ctx.finalsTtlMs];
   const clock = clockCte(params, ctx.clock);
@@ -121,6 +151,8 @@ async function addFast(ctx: AddContext, scope: Scope, jobs: readonly NewJob[], e
     : '';
   const marker = ensureQueue ? 'COALESCE((SELECT obliterating FROM q), (SELECT obliterating FROM qi))' : '(SELECT obliterating FROM q)';
   const go = '(SELECT obliterating = false AND NOT too_far AND NOT hit FROM g)';
+  if (wake !== undefined) params.push(wake);
+  const wakes = wake === undefined ? '' : `,\n    ${wakeCte(`$${params.length}::text`, 'SELECT 1 FROM ins')}`;
   const sql = `WITH ${clock},
     ${input},
     x AS (SELECT EXISTS (
@@ -141,8 +173,9 @@ async function addFast(ctx: AddContext, scope: Scope, jobs: readonly NewJob[], e
       t,
       '$3',
     )},
-    ${insertCte(schema, ['$1', '$2'], t, go)}
-    SELECT g.obliterating AS queue_obliterating, g.too_far AS queue_too_far, g.hit AS queue_hit, ins.* FROM g LEFT JOIN ins ON true`;
+    ${insertCte(schema, ['$1', '$2'], t, go)}${wakes}
+    SELECT g.obliterating AS queue_obliterating, g.too_far AS queue_too_far, g.hit AS queue_hit${wake === undefined ? '' : `, ${WOKE}`}, ins.*
+    FROM g LEFT JOIN ins ON true`;
   let rows: Record<string, unknown>[];
   progress.sent = true;
   try {
@@ -167,7 +200,14 @@ async function addFast(ctx: AddContext, scope: Scope, jobs: readonly NewJob[], e
  * duplicate) its answer stands, as of that statement. Otherwise one transaction locks the rows, plans again over what
  * it locked and writes the plan.
  */
-async function addSlow(ctx: AddContext, scope: Scope, jobs: readonly NewJob[], atomic: boolean, progress: Progress): Promise<AddOutcome[]> {
+async function addSlow(
+  ctx: AddContext,
+  scope: Scope,
+  jobs: readonly NewJob[],
+  atomic: boolean,
+  progress: Progress,
+  wake: string | undefined,
+): Promise<AddOutcome[]> {
   progress.sent = false;
   const peek = await readAndPlan(ctx, ctx.pool, scope, jobs, atomic, false);
   if (!needsWrite(peek)) return answer(peek, jobs);
@@ -179,7 +219,9 @@ async function addSlow(ctx: AddContext, scope: Scope, jobs: readonly NewJob[], a
     const { plan, now } = await readAndPlan(ctx, client, scope, jobs, atomic, true);
     if (needsWrite({ plan, now })) await writePlan(ctx, client, scope, plan, now);
     const outcomes = answer({ plan, now }, jobs);
-    await client.query(plan.rejectedAt === undefined ? 'COMMIT' : 'ROLLBACK');
+    if (plan.rejectedAt !== undefined) await client.query('ROLLBACK');
+    // the wake goes with the commit, so the rows stay locked no longer than without it
+    else await commitWaking(client, wake !== undefined && makesClaimable(plan) ? wake : undefined);
     return outcomes;
   } catch (error) {
     try {
@@ -192,6 +234,11 @@ async function addSlow(ctx: AddContext, scope: Scope, jobs: readonly NewJob[], a
   } finally {
     client.release(broken);
   }
+}
+
+/** A plan that commits a new or replaced job. */
+function makesClaimable(plan: AddPlan): boolean {
+  return plan.rejectedAt === undefined && plan.inserts.length + plan.replaced.length > 0;
 }
 
 interface Planned {
@@ -241,6 +288,8 @@ export async function insertScheduled(
   const { plan, now } = await readAndPlan(ctx, client, scope, ignoring, true, true);
   for (const sim of plan.inserts) Object.assign(sim.rec, stamp);
   if (needsWrite({ plan, now })) await writePlan(ctx, client, scope, plan, now);
+  // never coalesced: delivered when the caller's transaction commits
+  if (makesClaimable(plan)) await wakeIn(client, channelName(scope.namespace, scope.queue));
   return answer({ plan, now }, ignoring).map((o) => (o.status === 'not-applied' ? '' : o.job.id));
 }
 

@@ -2,6 +2,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { QueueObliteratingError, StoreRequestError } from '@sureq/core';
 import type { Scope, SweepRequest, SweepResult, SweptJob } from '@sureq/core';
 import { mapPgError } from '../errors.js';
+import { WOKE, wakeCte } from '../notify.js';
+import { channelName } from '../sql/ident.js';
 import { clockCte } from '../sql/clock.js';
 import { query } from '../sql/query.js';
 import { fromMs, ts } from './add-sql.js';
@@ -63,7 +65,6 @@ export async function sweep(ctx: FencedContext & { maxClaimLimit: number }, scop
     if (head['skipped'] !== true || swept.length >= req.limit || delay === undefined) break;
     await sleep(delay);
   }
-  // A requeued job is claimable now: this is where a wake notify goes once the store listens.
   return { swept, now };
 }
 
@@ -178,8 +179,9 @@ function sweepStatement(ctx: FencedContext, scope: Scope, req: SweepRequest): { 
         -- always true, but it makes failing and del run to their end first, freeing the keys they give up: do not remove
         AND (SELECT count(*) FROM failing) + (SELECT count(*) FROM del) >= 0
       RETURNING j.seq),
-    upd AS (SELECT seq FROM failing UNION ALL SELECT seq FROM requeued)${attemptCtes}
-    SELECT g.obliterating, g.keep_ok, g.retain_ok, ${NOW_MS} AS now,
+    upd AS (SELECT seq FROM failing UNION ALL SELECT seq FROM requeued)${attemptCtes},
+    ${wakeCte(arg(channelName(scope.namespace, scope.queue), 'text'), 'SELECT 1 FROM requeued')}
+    SELECT g.obliterating, g.keep_ok, g.retain_ok, ${NOW_MS} AS now, ${WOKE},
       EXISTS (SELECT 1 FROM ${jobs} j WHERE ${expired} AND j.seq NOT IN (SELECT seq FROM due)) AS skipped, x.id, x.token, x.lease_owner, x.failed,
       CASE WHEN x.lease_held THEN x.attempt - 1 ELSE x.attempt END AS new_attempt,
       CASE WHEN x.lease_held THEN x.crash_count ELSE x.crash_count + 1 END AS new_crash_count

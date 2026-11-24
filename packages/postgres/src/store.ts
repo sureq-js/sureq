@@ -1,3 +1,5 @@
+import { setTimeout as sleep } from 'node:timers/promises';
+import type pg from 'pg';
 import type { Pool } from 'pg';
 import { StoreRequestError, defineCapabilities } from '@sureq/core';
 import type {
@@ -14,6 +16,7 @@ import { schemaCompat } from './compat.js';
 import { checkServerVersion, createPool } from './connection.js';
 import { mapPgError } from './errors.js';
 import { verify } from './migrations/runner.js';
+import { Listener, WakeCoalescer } from './notify.js';
 import { add } from './ops/add.js';
 import { cancel, remove, update, type AdminContext } from './ops/admin.js';
 import { claim, isPaused, setPaused } from './ops/claim.js';
@@ -30,8 +33,10 @@ import {
 } from './ops/schedules.js';
 import { counts, get, list, stats } from './ops/read.js';
 import { sweep } from './ops/sweep.js';
+import { checkScope } from './ops/validate.js';
 import { resolveOptions, type PostgresStoreOptions, type PostgresStoreWarning, type ResolvedOptions } from './options.js';
 import { clockCte, epochMs } from './sql/clock.js';
+import { channelName } from './sql/ident.js';
 import { query } from './sql/query.js';
 
 const pools = new WeakMap<PostgresStore, Pool>();
@@ -39,10 +44,6 @@ const pools = new WeakMap<PostgresStore, Pool>();
 /** @internal Tests only: the pool an open store uses, or undefined when it is not open. */
 export function poolOf(store: PostgresStore): Pool | undefined {
   return pools.get(store);
-}
-
-function notYet(method: string): never {
-  throw new StoreRequestError(`${method} is not implemented yet`, { operation: method });
 }
 
 /** A SureQ store on Postgres 15 to 18. Run `migrate()` first; `open()` checks the schema and never changes it. */
@@ -59,6 +60,10 @@ export class PostgresStore implements Store {
   readonly #ensured = new Set<string>();
   #opening: Promise<void> | undefined;
   #closing: Promise<void> | undefined;
+  /** Coalesces the wake-ups of this store's adds; one per open. */
+  #wake: WakeCoalescer | undefined;
+  /** The listening connection, opened by the first `subscribe`. */
+  #listener: Listener | undefined;
 
   constructor(options: PostgresStoreOptions) {
     this.#opts = resolveOptions(options);
@@ -117,6 +122,7 @@ export class PostgresStore implements Store {
       throw error;
     }
     this.#pool = pool;
+    this.#wake = new WakeCoalescer(pool, opts.wakeCoalesceMs);
     pools.set(this, pool);
   }
 
@@ -128,7 +134,10 @@ export class PostgresStore implements Store {
     }
   }
 
-  /** Stops serving calls and ends the pool the store created; a pool passed in is left open. Closing twice is harmless. */
+  /**
+   * Stops serving calls, ends the listening connection and the pool the store created; a pool passed in is left open.
+   * Closing twice is harmless.
+   */
   async close(): Promise<void> {
     if (this.#opening) await this.#opening.catch(() => {});
     if (this.#closing) return this.#closing;
@@ -136,8 +145,18 @@ export class PostgresStore implements Store {
     if (!pool) return;
     this.#pool = undefined;
     pools.delete(this);
-    if (this.#opts.pool !== undefined) return;
-    this.#closing = pool.end().finally(() => {
+    this.#wake?.close();
+    this.#wake = undefined;
+    const listener = this.#listener;
+    this.#listener = undefined;
+    const owned = this.#opts.pool === undefined;
+    this.#closing = (async () => {
+      await listener?.close();
+      if (!owned) return;
+      // `end` drops the requests still waiting for a connection, which would then never settle: let them get one first
+      while (pool.waitingCount > 0) await sleep(5);
+      await pool.end();
+    })().finally(() => {
       this.#closing = undefined;
     });
     return this.#closing;
@@ -175,7 +194,7 @@ export class PostgresStore implements Store {
     const pool = this.#ready('add');
     const { schema, clock, finalsTtlMs } = this.#opts;
     const maxIdBytes = this.capabilities.limits.maxIdBytes;
-    return add({ pool, schema, clock, finalsTtlMs, maxIdBytes, ensured: this.#ensured }, scope, jobs, opts);
+    return add({ pool, schema, clock, finalsTtlMs, maxIdBytes, ensured: this.#ensured, wake: this.#wake! }, scope, jobs, opts);
   }
   /**
    * Claims up to `limit` effective waiting jobs (due delayed ones included) by priority then `seq`, in one statement
@@ -319,7 +338,30 @@ export class PostgresStore implements Store {
   #schedules(operation: string): ScheduleContext {
     return { ...this.#admin(operation), maxIdBytes: this.capabilities.limits.maxIdBytes };
   }
-  async subscribe(_scope: Scope, _onWake: () => void): Promise<() => Promise<void>> {
-    return notYet('subscribe');
+  /**
+   * Calls `onWake` when a job of the scope may have become claimable (an add, an immediate retry, a release or sweep
+   * back to waiting, a redrive, a resume), and once after the listening connection was lost and is back. A hint only:
+   * wakes may be spurious, coalesced or lost. Resolves to the unsubscribe.
+   */
+  async subscribe(scope: Scope, onWake: () => void): Promise<() => Promise<void>> {
+    checkScope('subscribe', scope);
+    if (typeof onWake !== 'function') throw new StoreRequestError('onWake must be a function', { operation: 'subscribe' });
+    this.#ready('subscribe');
+    if (this.#opts.listen === false) {
+      throw new StoreRequestError('subscribe needs wake-ups, which listen: false turns off', { operation: 'subscribe' });
+    }
+    this.#listener ??= new Listener(this.#listenConfig(this.#opts.listen));
+    return this.#listener.subscribe(channelName(scope.namespace, scope.queue), onWake);
+  }
+
+  /** Where the listener connects: `listen.connectionString`, else the store's own, else a copy of the given pool's settings. */
+  #listenConfig(listen: { connectionString?: string }): pg.ClientConfig {
+    const opts = this.#opts;
+    // the listener idles for long stretches: keep-alive notices a dead peer, and a bounded connect never hangs a close
+    const base: pg.ClientConfig = { application_name: opts.applicationName, keepAlive: true, connectionTimeoutMillis: 10_000 };
+    const connectionString = listen.connectionString ?? opts.connectionString;
+    if (connectionString !== undefined) return { ...base, connectionString };
+    const given = (opts.pool as unknown as { options?: pg.ClientConfig }).options ?? {};
+    return { ...base, ...given };
   }
 }
