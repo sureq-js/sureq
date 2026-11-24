@@ -28,8 +28,8 @@
     "test:dist": "npm run test:dist --workspaces --if-present",
     "check:pkg": "npm run check:pkg --workspaces --if-present",
     "check:licenses": "node scripts/check-licenses.mjs",
-    "api:check": "npm run build && api-extractor run -c packages/core/api-extractor.json && api-extractor run -c packages/core/api-extractor.producer.json && api-extractor run -c packages/store-test/api-extractor.json && node scripts/check-api-any.mjs",
-    "api:update": "npm run build && api-extractor run --local -c packages/core/api-extractor.json && api-extractor run --local -c packages/core/api-extractor.producer.json && api-extractor run --local -c packages/store-test/api-extractor.json && node scripts/check-api-any.mjs"
+    "api:check": "npm run build && api-extractor run -c packages/core/api-extractor.json && api-extractor run -c packages/core/api-extractor.producer.json && api-extractor run -c packages/store-test/api-extractor.json && api-extractor run -c packages/postgres/api-extractor.json && node scripts/check-api-any.mjs",
+    "api:update": "npm run build && api-extractor run --local -c packages/core/api-extractor.json && api-extractor run --local -c packages/core/api-extractor.producer.json && api-extractor run --local -c packages/store-test/api-extractor.json && api-extractor run --local -c packages/postgres/api-extractor.json && node scripts/check-api-any.mjs"
   },
   "overrides": {
     "minimatch": "^11.0.8"

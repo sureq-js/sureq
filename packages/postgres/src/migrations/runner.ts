@@ -7,8 +7,11 @@ import { mapPgError } from '../errors.js';
 import { quoteIdent } from '../sql/ident.js';
 import { SHIPPED, type Migration } from './files.js';
 
+/** Options of `migrate`. Give exactly one of `pool` and `connectionString`. */
 export interface MigrateOptions {
+  /** A `pg` pool you own; it is not ended. */
   pool?: Pool;
+  /** Where to connect; the connection is closed when the call ends. */
   connectionString?: string;
   /** Default `'sureq'`. */
   schema?: string;
@@ -19,22 +22,37 @@ export interface MigrateOptions {
   /** How long to wait for the migration lock. Default 60 000. */
   lockTimeoutMs?: number;
 }
+/** What `migrate` did. */
 export interface MigrationReport {
+  /** Versions this call applied; empty with `dryRun`. */
   applied: number[];
+  /** Versions up to the target that were already applied. */
   skipped: number[];
+  /** The newest applied version when the call ends; `0` when none is. */
   current: number;
+  /** With `dryRun`: the SQL that would run, in order. */
   sql?: string[];
 }
+/** Options of `status` and `verify`. Give exactly one of `pool` and `connectionString`. */
 export interface StatusOptions {
+  /** A `pg` pool you own; it is not ended. */
   pool?: Pool;
+  /** Where to connect; the connection is closed when the call ends. */
   connectionString?: string;
+  /** Default `'sureq'`. */
   schema?: string;
 }
+/** Options of `verify`: the same as those of `status`. */
 export type VerifyOptions = StatusOptions;
+/** The migrations of a schema. */
 export interface MigrationStatus {
+  /** The newest applied version; `0` when none is. */
   current: number;
+  /** The newest version this build ships. */
   latest: number;
+  /** Shipped versions not applied yet. */
   pending: number[];
+  /** Whether every applied migration still matches the file this build ships. */
   checksumOk: boolean;
 }
 

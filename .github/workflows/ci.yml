@@ -141,10 +141,57 @@ jobs:
       # the skill samples compile with the TypeScript this job installed
       - run: npm exec -w @sureq/core -- vitest run tests/skill/samples.test.ts
 
+  # the Postgres store on the oldest and newest supported server; the weekly workflow covers the versions between
+  postgres:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: [15, 18]
+    services:
+      postgres:
+        image: postgres:${{ matrix.pg }}
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      SUREQ_PG_URL: postgresql://postgres:postgres@localhost:5432/postgres
+      SUREQ_PG_HEAVY: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # what the embedded test server gets: room for the parallel test files, and no statement or idle transaction
+      # left waiting without bound; max_connections needs a restart
+      - name: Configure the Postgres server
+        env:
+          PG: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$PG" psql -U postgres -c "ALTER SYSTEM SET max_connections = 300" \
+            -c "ALTER DATABASE postgres SET statement_timeout = '60s'" \
+            -c "ALTER DATABASE postgres SET idle_in_transaction_session_timeout = '120s'"
+          docker restart "$PG"
+          for i in $(seq 1 30); do docker exec "$PG" pg_isready -U postgres && exit 0; sleep 2; done
+          echo "Postgres did not come back after the restart"; exit 1
+      - run: npm ci
+      - run: npm run build
+      - run: npm test -w @sureq/postgres
+      - run: npm run test:conformance -w @sureq/postgres
+
   # the one check the main branch requires: every job passed, or was skipped for a documentation-only change
   ci:
     if: always()
-    needs: [changes, docs, test, conformance, stress, types]
+    needs: [changes, docs, test, conformance, stress, types, postgres]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed or was skipped
