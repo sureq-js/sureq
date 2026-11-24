@@ -58,6 +58,7 @@ export type { Jsonify } from './serialize/jsonify.js';
 export { consoleLogger, pinoLogger } from './logger/logger.js';
 export type { Logger, LogLevel, LogFields, PinoLike } from './logger/logger.js';
 export type { QueueEvents, WorkerEvents, ErrorEvent, ErrorSource, FailureReason, Unsubscribe, EventOrigin } from './events/types.js';
+export type { ClusterEvent, ClusterEventName, ClusterStatus } from './events/cluster-types.js';
 export type { Job, JobLease } from './job/job.js';
 export type { AttemptPage, AttemptRecord } from './history/attempts.js';
 export type { RedriveOptions, RedriveSummary } from './admin/redrive.js';

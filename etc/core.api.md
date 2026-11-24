@@ -322,6 +322,30 @@ export interface CleanResult {
     removed: number;
 }
 
+// @public
+export interface ClusterEvent {
+    at: number;
+    attempt?: number;
+    event: ClusterEventName;
+    eventId: string;
+    jobId?: string;
+    origin: EventOrigin;
+    progress?: JobProgress;
+    queue: string;
+    reason?: string;
+    state?: JobState;
+}
+
+// @public
+export type ClusterEventName = 'added' | 'duplicate' | 'active' | 'progress' | 'retrying' | 'completed' | 'failed' | 'deadLettered' | 'cancelled' | 'stalled' | 'paused' | 'resumed' | 'resync';
+
+// @public
+export interface ClusterStatus {
+    connected: boolean;
+    lastEventAt?: number;
+    mode: 'notify' | 'polling' | 'off';
+}
+
 // @beta
 export interface CompleteRequest {
     history?: HistoryOption;
