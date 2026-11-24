@@ -64,6 +64,8 @@ const COLLATERAL: Record<string, { reason: string; titles: readonly string[] | '
       'batch: an expired lease after started is swept as an ordinary crash',
       'batch: a swept held lease closes its attempt as released',
       'retention: age sets retainUntil from store time',
+      'reserved: fields survive claim, retrying fail, release, sweep and redrive',
+      'reserved: pausedMs on a closer is saved on the attempt record; a negative value is a StoreRequestError',
     ],
   },
   ignoredFencingToken: {
@@ -131,6 +133,8 @@ const COLLATERAL: Record<string, { reason: string; titles: readonly string[] | '
       'retention: clean deletes the superseded records of a reused id, and retainExpired expires them by their own retainUntil',
       'progress: batch jobs are written independently with their own tokens',
       'dlq: a superseded dead letter stays a dead letter until it is removed',
+      'reserved: pausedMs on a closer is saved on the attempt record; a negative value is a StoreRequestError',
+      'reserved: release accepts each reserved reason and records it in the attempt history',
     ],
   },
   perJobTokenReset: {
@@ -147,6 +151,8 @@ const COLLATERAL: Record<string, { reason: string; titles: readonly string[] | '
       'history: cancel without history closes the open record and adds none',
       'batch: claim with limit returns distinct tokens per job',
       'progress: batch jobs are written independently with their own tokens',
+      'reserved: pausedMs on a closer is saved on the attempt record; a negative value is a StoreRequestError',
+      'reserved: release accepts each reserved reason and records it in the attempt history',
     ],
   },
   failIgnoresMaxAttempts: {
@@ -277,7 +283,7 @@ const COLLATERAL: Record<string, { reason: string; titles: readonly string[] | '
     titles: [],
   },
   closeSkipsHistory: {
-    reason: 'the other history tests read the record complete should have closed',
+    reason: 'the other history tests, and the reserved test of pausedMs on the attempt record, read the record complete should have closed',
     titles: [
       'history: claim opens a running record with startedAt, workerId, token and waitMs',
       'history: rejected stale complete does not modify a crashed record',
@@ -285,6 +291,7 @@ const COLLATERAL: Record<string, { reason: string; titles: readonly string[] | '
       'history: waitMs and durationMs use store time under pod clock skew',
       'history: closer with no open record inserts one',
       'retention: keep none with the default grace keeps a result-only record for resultGrace, then the pass removes it',
+      'reserved: pausedMs on a closer is saved on the attempt record; a negative value is a StoreRequestError',
     ],
   },
   unconditionalRedrive: {
@@ -301,8 +308,13 @@ const COLLATERAL: Record<string, { reason: string; titles: readonly string[] | '
     ],
   },
   nonAtomicFire: {
-    reason: 'its job goes in through add, so it also lacks the scheduleKey and scheduledFor the store must stamp and lets a singletonKey through',
-    titles: ['schedule-fire: fire advances nextRunAt, bumps rev, and inserts the job atomically', 'schedule-fire: a fired job with a singletonKey is refused and changes nothing'],
+    reason: 'its job goes in through add, so it also lacks the scheduleKey and scheduledFor the store must stamp, lets a singletonKey through, and takes neither the batch form nor its checks',
+    titles: [
+      'schedule-fire: fire advances nextRunAt, bumps rev, and inserts the job atomically',
+      'schedule-fire: a fired job with a singletonKey is refused and changes nothing',
+      'reserved: fireSchedule with both job and jobs is a StoreRequestError',
+      'reserved: fireSchedule with jobs inserts all of them and returns their ids',
+    ],
   },
   lostWrites: {
     reason: 'every seventh write is dropped, so any test that makes seven or more writes on the group store can fail',
