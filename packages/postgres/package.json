@@ -55,7 +55,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --exclude tests/conformance.test.ts",
     "test:conformance": "vitest run tests/conformance.test.ts",
-    "test:stress": "vitest run tests/stress.test.ts",
+    "test:stress": "vitest run tests/conformance.test.ts -t \"stress: \"",
     "test:dist": "npm run build -w @sureq/core -w @sureq/postgres && vitest run -c vitest.dist.config.ts",
     "check:pkg": "npm run build -w @sureq/core -w @sureq/postgres && node ../../scripts/check-pkg.mjs"
   },

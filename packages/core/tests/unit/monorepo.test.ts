@@ -26,8 +26,21 @@ describe('monorepo', () => {
     }
   });
 
+  it('pkg: the root test scripts leave the Postgres store out; test:postgres runs it, and build and the API and package checks include it', () => {
+    const scripts = readJson('package.json')['scripts'];
+    for (const s of ['test', 'test:conformance', 'test:stress', 'test:gates', 'coverage']) {
+      expect(scripts[s], s).not.toMatch(/--workspaces|@sureq\/postgres/);
+    }
+    expect(scripts['test:postgres']).toBe('npm test -w @sureq/postgres && npm run test:conformance -w @sureq/postgres');
+    expect(scripts['build']).toContain('-w @sureq/postgres');
+    expect(scripts['api:check']).toContain('packages/postgres/api-extractor.json');
+    expect(scripts['check:pkg']).toContain('--workspaces');
+    // the package's own stress script runs the stress group of its conformance file
+    expect(readJson('packages/postgres/package.json')['scripts']['test:stress']).toBe('vitest run tests/conformance.test.ts -t "stress: "');
+  });
+
   it('pkg: test:gates runs the stress suite at 100k+ jobs across many pods, then chaos and shutdown', () => {
-    expect(readJson('package.json')['scripts']['test:gates']).toBe('npm run test:gates --workspaces --if-present');
+    expect(readJson('package.json')['scripts']['test:gates']).toBe('npm run test:gates -w @sureq/core -w @sureq/store-test -w store-template --if-present');
     const core = readJson('packages/core/package.json')['scripts'];
     const size = (key: string) => Number(new RegExp(`\\b${key}=(\\d+)`).exec(core['test:stress'])?.[1]);
     expect(size('SUREQ_STRESS_JOBS')).toBeGreaterThanOrEqual(100_000);
