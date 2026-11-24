@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { QueueObliteratingError, StoreRequestError } from '@sureq/core';
 import type { ClaimRequest, ClaimResult, Scope } from '@sureq/core';
 import { mapPgError } from '../errors.js';
@@ -22,6 +23,8 @@ export interface ClaimContext extends ReadContext {
 }
 
 const T = '(SELECT t FROM c)';
+/** Pauses before another look when every claimable row was locked (see `claim`). */
+const SKIPPED_RETRY_MS = [2, 5, 10, 20, 40];
 const NOW_MS = epochMs(T);
 
 /** The one claim statement and its parameters. */
@@ -125,6 +128,9 @@ function claimStatement(ctx: ClaimContext, scope: Scope, req: ClaimRequest): { s
           OR EXISTS (SELECT 1 FROM ${jobs} WHERE ${claimable} AND state = 'delayed' AND run_at <= ${T})) AS blocked)
     SELECT ${epochMs('c.t')} AS claim_now, g.paused AS claim_paused, g.obliterating AS claim_obliterating,
       g.too_far AS claim_too_far, g.recovered AS claim_recovered, (SELECT blocked FROM held) AS claim_blocked,
+      NOT EXISTS (SELECT 1 FROM pick) AND ${go} AND (
+        EXISTS (SELECT 1 FROM ${jobs} WHERE ${claimable} AND state = 'waiting')
+        OR EXISTS (SELECT 1 FROM ${jobs} WHERE ${claimable} AND state = 'delayed' AND run_at <= ${T})) AS claim_skipped,
       (SELECT ${epochMs('min(run_at)')} FROM ${jobs} WHERE namespace = $1 AND queue = $2 AND state = 'delayed'
         AND run_at > ${T}) AS claim_next_run_at,
       r.*
@@ -144,10 +150,18 @@ export async function claim(ctx: ClaimContext, scope: Scope, req: ClaimRequest):
   checkClaim(scope, req, ctx.maxClaimLimit);
   const { sql, params } = claimStatement(ctx, scope, req);
   let rows: Record<string, unknown>[];
-  try {
-    rows = (await query(ctx.pool, sql, params)).rows;
-  } catch (error) {
-    throw mapPgError(error, 'claim', true);
+  for (let pass = 0; ; pass++) {
+    try {
+      rows = (await query(ctx.pool, sql, params)).rows;
+    } catch (error) {
+      throw mapPgError(error, 'claim', true);
+    }
+    // Every claimable row was locked by another write (a replace, say, or another claim). Each holds a row for one
+    // statement or one short transaction, so a look a moment later finds the row again, or finds it taken. Only a claim
+    // that took nothing looks again: it has no jobs under its claimId, so the repeat is not a recovery.
+    const delay = SKIPPED_RETRY_MS[pass];
+    if (rows[0]?.['claim_skipped'] !== true || delay === undefined) break;
+    await sleep(delay);
   }
   const head = rows[0] ?? {};
   if (head['claim_obliterating'] === true) throw new QueueObliteratingError({ queue: scope.queue });

@@ -23,7 +23,7 @@ beforeAll(async () => {
   schema = freshSchema('claim');
   s = `"${schema}"`;
   await migrate({ pool, schema });
-  store = new PostgresStore({ connectionString: url, schema, listen: false, clock: () => time });
+  store = new PostgresStore({ connectionString: url, schema, listen: false, wakeCoalesceMs: 0, clock: () => time });
   await store.open();
 });
 
@@ -339,6 +339,27 @@ describe('claim', () => {
     const retry = await store.claim(sc, req({ limit: 5, claimId: 'kill' }));
     expect(retry.recovered).toBeUndefined();
     expect(retry.jobs).toHaveLength(5);
+  });
+
+  it('pg: a claim whose claimable rows are all locked by a short write looks again and takes the job', async () => {
+    const sc = scope();
+    const j = await one(sc);
+    const holder = await pool.connect();
+    try {
+      // a write holding the row for a moment, as a replace does
+      await holder.query('BEGIN');
+      await holder.query(`SELECT 1 FROM ${s}.jobs WHERE seq = $1 FOR UPDATE`, [j.seq]);
+      const pending = store.claim(sc, req());
+      await new Promise((r) => setTimeout(r, 15));
+      await holder.query('COMMIT');
+      expect(ids((await pending).jobs)).toEqual([j.id]);
+    } finally {
+      await holder.query('ROLLBACK').catch(() => {});
+      holder.release();
+    }
+    // nothing claimable: one statement, no second look
+    const { sql } = await recordSql(() => store.claim(scope(), req()));
+    expect(sql).toHaveLength(1);
   });
 
   it('pg: setPaused upserts the queue row and bumps rev only on a change', async () => {
