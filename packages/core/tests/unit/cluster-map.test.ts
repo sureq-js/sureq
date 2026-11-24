@@ -64,13 +64,15 @@ describe('cluster map', () => {
     expect(names(ev({ op: 'teleport' }))).toEqual([]);
   });
   it('cluster map: a polled change maps by state', () => {
-    const c = (state: JobChange['state'], attempt = 0): JobChange => ({ jobId: 'j1', state, attempt, rev: 3, updatedAt: 1000 });
-    for (const s of ['active', 'completed', 'failed', 'cancelled'] as const) expect(polledEventOf('ns', 'q', c(s))?.event).toBe(s);
-    expect(polledEventOf('ns', 'q', c('waiting'))?.event).toBe('added');
-    expect(polledEventOf('ns', 'q', c('delayed', 0))?.event).toBe('added');
-    expect(polledEventOf('ns', 'q', c('waiting', 1))?.event).toBe('retrying');
-    expect(polledEventOf('ns', 'q', c('delayed', 2))?.event).toBe('retrying');
-    expect(polledEventOf('ns', 'q', c('active', 1))).toMatchObject({ queue: 'q', jobId: 'j1', state: 'active', attempt: 1, at: 1000 });
+    const table: [JobChange['state'], number, string][] = [
+      ['active', 1, 'active'], ['completed', 1, 'completed'], ['failed', 2, 'failed'], ['cancelled', 0, 'cancelled'],
+      ['waiting', 0, 'added'], ['waiting', 1, 'retrying'], ['delayed', 0, 'added'], ['delayed', 2, 'retrying'],
+    ];
+    for (const [state, attempt, event] of table) {
+      expect(polledEventOf('ns', 'q', { jobId: 'j1', state, attempt, rev: 3, updatedAt: 1000 })).toEqual({
+        eventId: `ns:q:j1:3:${event}`, event, queue: 'q', jobId: 'j1', state, attempt, at: 1000, origin: { podId: '' },
+      });
+    }
   });
   it('cluster map: a pushed and a polled observation of one write have the same eventId', () => {
     const pairs: [StoreEvent, JobChange][] = [
@@ -80,7 +82,11 @@ describe('cluster map', () => {
       [ev({ op: 'add', to: 'waiting', attempt: 0 }), { jobId: 'j1', state: 'waiting', attempt: 0, rev: 3, updatedAt: 1000 }],
       [ev({ op: 'cancel', to: 'cancelled' }), { jobId: 'j1', state: 'cancelled', attempt: 0, rev: 3, updatedAt: 1000 }],
     ];
-    for (const [r, c] of pairs) expect(polledEventOf('ns', 'q', c)?.eventId).toBe(clusterEventsOf('ns', r)[0]!.eventId);
+    for (const [r, c] of pairs) {
+      const pushed = clusterEventsOf('ns', r);
+      expect(pushed).toHaveLength(1);
+      expect(polledEventOf('ns', 'q', c)?.eventId).toBe(pushed[0]!.eventId);
+    }
     expect(eventIdOf('ns', 'q', undefined, 7, 'paused')).toBe('ns:q:-:7:paused');
   });
   it('cluster map: events carry no data, result or error', () => {
