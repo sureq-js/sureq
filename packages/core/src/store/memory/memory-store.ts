@@ -11,19 +11,19 @@ import {
   type PutScheduleResult, type RedriveOutcome, type RedriveRequest, type RegisterWorkerRequest, type RegisterWorkerResult,
   type ReleaseRequest, type ReleaseResult, type RemoveResult, type RenewRequest, type RenewResult, type ScheduleRecord, type Scope,
   type SetProgressRequest, type SetProgressResult, type StatsResult, type StoreEvent, type StoreEventHandlers, type StoreOpenOptions, type StoreMeta, type StoredAttempt, type SweepRequest, type SweepResult,
-  type SweptJob, type UpdateRequest, type UpdateResult,
+  type ChangedSinceRequest, type ChangedSinceResult, type SweptJob, type UpdateRequest, type UpdateResult,
 } from '../contract.js';
 import { cleansDeadLetters, selectClean } from './admin.js';
 import { RecordMap, applyReplace, findHolder, releaseHold, supersede, takeOrSkipHold, unsupersede, type DedupState } from './dedup.js';
 import { fence, type FinalKind, type Verdict } from './fence.js';
 import { closeAttempt, closeOpenAttempt, noteRenew, openAttempt, type AttemptEnd, type HistoryExt } from './history.js';
-import { MemoryEventBus, progressText } from './events.js';
+import { MemoryChangeLog, MemoryEventBus, progressText } from './events.js';
 import { checkStamp } from './format.js';
 import type { FaultHooks, StoreOp, StoreSnapshot, Tombstone } from './hooks.js';
 import { DelayedHeap, OrderedIndex } from './ordered-index.js';
 import { canMove } from './transitions.js';
 import {
-  bad, checkAdd, checkCancel, checkClaim, checkClean, checkComplete, checkDeleteSchedule, checkEnsureMeta, checkFail, checkFire, checkGetAttempts, checkId,
+  bad, checkAdd, checkCancel, checkChangedSince, checkClaim, checkClean, checkComplete, checkDeleteSchedule, checkEnsureMeta, checkFail, checkFire, checkGetAttempts, checkId,
   checkIdRequest, checkList, checkListDue, checkListSchedules, checkNamespace, checkObliterate, checkPaused, checkPutSchedule, checkRedrive, checkRelease, checkRenew,
   checkScheduleKey, checkScope, checkSetProgress, checkStats, checkSweep, checkUpdate, checkRegisterWorker, checkHeartbeatWorker, checkWorkerId,
   checkListWorkers, checkPurgeWorkers, isBatchFire,
@@ -139,8 +139,9 @@ export class MemoryStore implements Store {
   /** The contract version this store implements: `STORE_CONTRACT_VERSION`. */
   readonly contractVersion = STORE_CONTRACT_VERSION;
   /** Transactions, skip-locked claims and notify; not durable and not shared between processes. */
-  readonly capabilities = defineCapabilities({ transactions: true, skipLocked: true, notify: true, events: true, ttl: false, durable: false, shared: false });
+  readonly capabilities = defineCapabilities({ transactions: true, skipLocked: true, notify: true, events: true, changeFeed: true, ttl: false, durable: false, shared: false });
   readonly #bus = new MemoryEventBus();
+  readonly #changes = new MemoryChangeLog();
   readonly #clock: () => number;
   readonly #faults: FaultHooks | undefined;
   readonly #finalsTtl: number;
@@ -656,6 +657,18 @@ export class MemoryStore implements Store {
     });
   }
 
+  /**
+   * Changes of the scope's jobs in change order; see `Store.changedSince`. The log holds the last 10 000 writes per scope.
+   * @beta
+   */
+  async changedSince(scope: Scope, req: ChangedSinceRequest): Promise<ChangedSinceResult> {
+    return this.#run('changedSince', () => {
+      checkChangedSince(req);
+      const { now } = this.#begin('changedSince', scope);
+      return this.#changes.query(scope, req, now);
+    });
+  }
+
   /** Publish one job's record for `op` (store time `now`, the record's `rev` and `attempt` after the write). */
   #emit(scope: Scope, event: Omit<StoreEvent, 'podId'>): void {
     if (this.#bus.enabled) this.#bus.publish(scope, [{ ...event, podId: this.#bus.podId }]);
@@ -665,6 +678,7 @@ export class MemoryStore implements Store {
     scope: Scope, now: number, rec: JobRecord, op: StoreEvent['op'], from: JobState | undefined, to: JobState | undefined,
     extra: { reason?: string | undefined; workerId?: string | undefined; progress?: string } = {},
   ): void {
+    if (op !== 'remove') this.#changes.append(scope, { jobId: rec.id, state: rec.state, attempt: rec.attempt, rev: rec.rev, updatedAt: now });
     if (!this.#bus.enabled) return;
     const { reason, workerId, progress } = extra;
     this.#emit(scope, {
@@ -976,7 +990,8 @@ export class MemoryStore implements Store {
     if (verdict.verdict === 'reject') return { ok: false, reason: verdict.reason };
     verdict.rec[req.field ?? 'progress'] = { value: structuredClone(req.progress), updatedAt: now };
     verdict.rec.rev += 1;
-    if (req.publish !== false) this.#emitJob(scope, now, verdict.rec, 'setProgress', 'active', 'active', { workerId: verdict.rec.workerId ?? undefined, progress: progressText(req.progress) });
+    if (req.publish === false) this.#changes.append(scope, { jobId: verdict.rec.id, state: verdict.rec.state, attempt: verdict.rec.attempt, rev: verdict.rec.rev, updatedAt: now });
+    else this.#emitJob(scope, now, verdict.rec, 'setProgress', 'active', 'active', { workerId: verdict.rec.workerId ?? undefined, progress: progressText(req.progress) });
     return { ok: true, now };
   }
 

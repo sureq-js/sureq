@@ -1,7 +1,7 @@
 import { StoreRequestError } from '../../errors/catalog.js';
 import type { StoreCapabilities } from '../capabilities.js';
 import type {
-  CancelRequest, ClaimRequest, CleanRequest, CompleteRequest, DeleteScheduleRequest, EnsureNamespaceMetaRequest, FailRequest, FireScheduleBatchRequest, FireScheduleRequest, GetAttemptsRequest,
+  CancelRequest, ChangedSinceRequest, ClaimRequest, CleanRequest, CompleteRequest, DeleteScheduleRequest, EnsureNamespaceMetaRequest, FailRequest, FireScheduleBatchRequest, FireScheduleRequest, GetAttemptsRequest,
   HeartbeatWorkerRequest, ListRequest, ListSchedulesRequest, NamespaceScope, NewJob, ObliterateRequest, Payload, PutScheduleRequest, RedriveRequest,
   RegisterWorkerRequest, ReleaseRequest, RenewRequest, Scope, SetProgressRequest, SweepRequest, UpdateRequest,
 } from '../contract.js';
@@ -582,4 +582,15 @@ export function checkPurgeWorkers(req: unknown): asserts req is { staleIntervals
   fields('purgeWorkers', 'request', req, ['staleIntervals', 'limit']);
   int('purgeWorkers', 'staleIntervals', req['staleIntervals'], 0);
   int('purgeWorkers', 'limit', req['limit'], 1, MAX_LIST_LIMIT);
+}
+
+const CHANGED_SINCE_KEYS = ['cursor', 'limit', 'lookbackMs'];
+
+/** A `changedSince` request: a cursor string or null, a limit of 1 to 1000, a lookback of 0 or more. */
+export function checkChangedSince(req: unknown): asserts req is ChangedSinceRequest {
+  const op = 'changedSince';
+  fields(op, 'request', req, CHANGED_SINCE_KEYS);
+  if (req['cursor'] !== null && typeof req['cursor'] !== 'string') bad(op, 'cursor must be a string or null');
+  int(op, 'limit', req['limit'], 1, 1000);
+  int(op, 'lookbackMs', req['lookbackMs'], 0);
 }
