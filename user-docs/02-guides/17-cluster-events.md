@@ -96,7 +96,7 @@ A store delivers events in one of two ways. `status().mode` tells you which one 
 Polling reads which jobs changed every `pollIntervalMs` (2 s by default). It has limits:
 
 - It reports states, not steps: `active`, `completed`, `failed`, `cancelled`, and `added` or `retrying` for a waiting or delayed job.
-- It never reports `progress`, `duplicate`, `stalled` or `deadLettered`.
+- It never reports `progress`, `duplicate`, `stalled`, `deadLettered`, `paused` or `resumed`.
 - A state that lasts shorter than the interval can be missed. A job that is claimed and completes between two polls shows only as `completed`.
 - A polled event has an empty `origin.podId`.
 - Each poll looks 5 s back. A write in a transaction that stays open longer than that can be reported late, or not at all.

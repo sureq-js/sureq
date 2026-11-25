@@ -198,7 +198,7 @@ new Queue('emails', { reconnect: { jitter: 0 } })
 
 ### events
 
-`EventsOptions`. `publish` is one setting per store object: the first queue or producer on it sets it, and a later one that gives another value throws `InvalidOptionError` (path `events.publish`) until the last one closes. A store that does not support events ignores it. See [Cluster events](../02-guides/17-cluster-events.md).
+`EventsOptions`. `publish` is one setting per store object: the first queue or producer on it sets it, and a later one that gives another value throws `InvalidOptionError` (path `events.publish`) until the last one closes. This check holds on every store, also one that does not support events: two queues with different `events.publish` on one store object throw even there, though the store publishes nothing either way. See [Cluster events](../02-guides/17-cluster-events.md).
 
 | Name | Type | Default | Meaning |
 |---|---|---|---|
