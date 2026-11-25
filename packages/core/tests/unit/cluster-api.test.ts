@@ -52,6 +52,26 @@ describe('cluster events', () => {
     expect(b.cluster.status()).toEqual({ mode: 'notify', connected: true, lastEventAt: got[0]!.at });
   });
 
+  it('events: a job id removed and added again within the dedupe window is delivered again on another pod', async () => {
+    const { a, b } = pods();
+    const got: ClusterEvent[] = [];
+    b.cluster.on('*', (e) => void got.push(e));
+    await connected(b);
+    a.process(async () => 1, live);
+    const run = async () => {
+      const done = new Promise<void>((r) => a.once('completed', () => r()));
+      await a.add(1, { id: 'again' });
+      await done;
+    };
+    await run();
+    expect(await a.remove('again')).toBe(true);
+    // Store time moves on, so the second life of the id is told apart from the first.
+    await new Promise((r) => setTimeout(r, 5));
+    await run();
+    const events = () => got.filter((e) => e.jobId === 'again').map((e) => e.event);
+    await vi.waitFor(() => expect(events()).toEqual(['added', 'active', 'completed', 'added', 'active', 'completed']));
+  });
+
   it('events: own event delivered once through cluster path', async () => {
     const store = new MemoryStore();
     const view = podView(store);

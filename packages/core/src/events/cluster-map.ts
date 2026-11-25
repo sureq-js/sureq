@@ -2,9 +2,12 @@ import type { JobChange, StoreEvent } from '../store/contract.js';
 import { deriveProgress } from '../job/progress.js';
 import type { ClusterEvent, ClusterEventName } from './cluster-types.js';
 
-/** The id shared by a pushed and a polled observation of one write. */
-export function eventIdOf(namespace: string, queue: string, jobId: string | undefined, rev: number, event: string): string {
-  return `${namespace}:${queue}:${jobId ?? '-'}:${rev}:${event}`;
+/**
+ * The id shared by a pushed and a polled observation of one write. It holds the write's store time (whole
+ * milliseconds) as well as its `rev`, since a job id removed and added again starts its `rev` over.
+ */
+export function eventIdOf(namespace: string, queue: string, jobId: string | undefined, rev: number, at: number, event: string): string {
+  return `${namespace}:${queue}:${jobId ?? '-'}:${rev}:${Math.floor(at)}:${event}`;
 }
 
 const retries = (to: string | undefined): boolean => to === 'waiting' || to === 'delayed';
@@ -12,7 +15,7 @@ const retries = (to: string | undefined): boolean => to === 'waiting' || to === 
 /** The cluster events one store event record stands for, in order. Unknown or silent ops give none. */
 export function clusterEventsOf(namespace: string, r: StoreEvent): ClusterEvent[] {
   const make = (event: ClusterEventName, extra: Partial<ClusterEvent> = {}): ClusterEvent => ({
-    eventId: eventIdOf(namespace, r.queue, r.jobId, r.rev, event),
+    eventId: eventIdOf(namespace, r.queue, r.jobId, r.rev, r.at, event),
     event,
     queue: r.queue,
     ...(r.jobId !== undefined && { jobId: r.jobId }),
@@ -59,7 +62,7 @@ export function polledEventOf(namespace: string, queue: string, c: JobChange): C
     default: return undefined;
   }
   return {
-    eventId: eventIdOf(namespace, queue, c.jobId, c.rev, event),
+    eventId: eventIdOf(namespace, queue, c.jobId, c.rev, c.updatedAt, event),
     event, queue, jobId: c.jobId, state: c.state, attempt: c.attempt, at: c.updatedAt, origin: { podId: '' },
   };
 }

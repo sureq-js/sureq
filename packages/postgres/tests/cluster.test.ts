@@ -85,6 +85,25 @@ describe('cluster events on postgres', () => {
     expect((await b.getJob(job.id))?.state).toBe('completed');
   });
 
+  it('events: a job id removed and added again within the dedupe window is delivered again on another pod on postgres', async () => {
+    const ns = `ns-${randomUUID()}`;
+    const a = pod(ns);
+    const b = pod(ns);
+    const heard = hear(b);
+    expect(await eventually(() => b.cluster.status().connected)).toBe(true);
+    a.process(async () => 'done');
+    const events = () => heard.filter((e) => e.jobId === 'again').map((e) => e.event);
+    await a.add({ n: 1 }, { id: 'again' });
+    expect(await eventually(() => events().includes('completed'))).toBe(true);
+    expect(await a.remove('again')).toBe(true);
+    // store time moves on, so the second life of the id is told apart from the first
+    await sleep(5);
+    await a.add({ n: 2 }, { id: 'again' });
+    expect(await eventually(() => events().length === 6)).toBe(true);
+    await sleep(300);
+    expect(events()).toEqual(['added', 'active', 'completed', 'added', 'active', 'completed']);
+  });
+
   it('events: listener kill switches to polling and back with resync', async () => {
     const ns = `ns-${randomUUID()}`;
     const via = await proxy(url);

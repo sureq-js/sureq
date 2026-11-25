@@ -16,7 +16,7 @@ describe('cluster map', () => {
     expect(names(ev({ op: 'add', to: 'waiting' }))).toEqual(['added']);
     expect(names(ev({ op: 'add', to: 'delayed' }))).toEqual(['added']);
     const [e] = clusterEventsOf('ns', ev({ op: 'add', to: 'waiting', workerId: 'w1', attempt: 0 }));
-    expect(e).toMatchObject({ eventId: 'ns:q:j1:3:added', queue: 'q', jobId: 'j1', state: 'waiting', attempt: 0, at: 1000, origin: { podId: 'pod-a', workerId: 'w1' } });
+    expect(e).toMatchObject({ eventId: 'ns:q:j1:3:1000:added', queue: 'q', jobId: 'j1', state: 'waiting', attempt: 0, at: 1000, origin: { podId: 'pod-a', workerId: 'w1' } });
   });
   it('cluster map: a duplicate add maps to duplicate with the action as reason', () => {
     for (const a of ['ignored', 'replaced', 'rejected']) {
@@ -56,7 +56,7 @@ describe('cluster map', () => {
     expect(clusterEventsOf('ns', ev({ op: 'setProgress', progress: '{nope' }))[0]).not.toHaveProperty('progress');
   });
   it('cluster map: a setPaused maps to paused or resumed without a job', () => {
-    expect(clusterEventsOf('ns', queueEv({ op: 'setPaused', reason: 'paused' }))).toMatchObject([{ event: 'paused', eventId: 'ns:q:-:3:paused' }]);
+    expect(clusterEventsOf('ns', queueEv({ op: 'setPaused', reason: 'paused' }))).toMatchObject([{ event: 'paused', eventId: 'ns:q:-:3:1000:paused' }]);
     expect(names(queueEv({ op: 'setPaused', reason: 'resumed' }))).toEqual(['resumed']);
   });
   it('cluster map: a fired schedule maps to added', () => {
@@ -75,7 +75,7 @@ describe('cluster map', () => {
     ];
     for (const [state, attempt, event] of table) {
       expect(polledEventOf('ns', 'q', { jobId: 'j1', state, attempt, rev: 3, updatedAt: 1000 })).toEqual({
-        eventId: `ns:q:j1:3:${event}`, event, queue: 'q', jobId: 'j1', state, attempt, at: 1000, origin: { podId: '' },
+        eventId: `ns:q:j1:3:1000:${event}`, event, queue: 'q', jobId: 'j1', state, attempt, at: 1000, origin: { podId: '' },
       });
     }
   });
@@ -92,7 +92,15 @@ describe('cluster map', () => {
       expect(pushed).toHaveLength(1);
       expect(polledEventOf('ns', 'q', c)?.eventId).toBe(pushed[0]!.eventId);
     }
-    expect(eventIdOf('ns', 'q', undefined, 7, 'paused')).toBe('ns:q:-:7:paused');
+    expect(eventIdOf('ns', 'q', undefined, 7, 2000, 'paused')).toBe('ns:q:-:7:2000:paused');
+  });
+  it('cluster map: one rev of one job id at another store time has another eventId', () => {
+    // A job id removed and added again starts its rev over: only the store time tells the two writes apart.
+    const [first] = clusterEventsOf('ns', ev({ op: 'add', to: 'waiting', rev: 1, at: 1000 }));
+    const [again] = clusterEventsOf('ns', ev({ op: 'add', to: 'waiting', rev: 1, at: 1001 }));
+    expect(first!.eventId).not.toBe(again!.eventId);
+    const polled = (updatedAt: number) => polledEventOf('ns', 'q', { jobId: 'j1', state: 'completed', attempt: 1, rev: 3, updatedAt })?.eventId;
+    expect(polled(1000)).not.toBe(polled(1001));
   });
   it('cluster map: events carry no data, result or error', () => {
     const ops = ['add', 'claim', 'complete', 'fail', 'sweep', 'cancel', 'setProgress', 'setPaused', 'fireSchedule'];

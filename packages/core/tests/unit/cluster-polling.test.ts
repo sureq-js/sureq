@@ -71,7 +71,7 @@ describe('cluster polling', () => {
     hold();
     const completed = got.find((e) => e.jobId === ok.id && e.event === 'completed')!;
     expect(completed).toEqual({
-      eventId: expect.stringMatching(new RegExp(`^default:ev:${ok.id}:\\d+:completed$`)),
+      eventId: expect.stringMatching(new RegExp(`^default:ev:${ok.id}:\\d+:\\d+:completed$`)),
       event: 'completed', queue: 'ev', jobId: ok.id, state: 'completed', attempt: 1, at: expect.any(Number), origin: { podId: '' },
     });
     expect(got.find((e) => e.jobId === bad.id && e.event === 'failed')).toMatchObject({ state: 'failed', origin: { podId: '' } });
