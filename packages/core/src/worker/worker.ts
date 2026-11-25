@@ -844,12 +844,15 @@ export class Worker<D = unknown, R = unknown> {
    */
   #progressChannel(rec: JobRecord, field: NonNullable<SetProgressRequest['field']>, signal: AbortSignal): ProgressChannel {
     const { client, scope, binding } = this.#host;
+    const { events } = this.#host.internals;
     const token = rec.lease!.token;
     return new ProgressChannel({
       intervalMs: this.#opts.progressInterval,
       now: () => platform.monotonicMs(),
-      write: async (p) => {
-        const res = await client.call('setProgress', scope, { id: rec.id, token, progress: p, ...(field === 'batchProgress' && { field }), ...(client.capabilities.events && { publish: true }) });
+      // `publish` is sent only to a store that declares `events`, and only while this queue publishes.
+      publishEveryMs: client.capabilities.events && events.publish ? events.progressThrottleMs : undefined,
+      write: async (p, publish) => {
+        const res = await client.call('setProgress', scope, { id: rec.id, token, progress: p, ...(field === 'batchProgress' && { field }), ...(publish !== undefined && { publish }) });
         this.#progressFailing = false;
         return res;
       },

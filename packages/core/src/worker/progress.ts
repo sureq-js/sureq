@@ -43,7 +43,13 @@ type Waiter = { resolve: () => void; reject: (e: unknown) => void };
 interface ChannelOptions {
   intervalMs: number;
   now: () => number;
-  write: (payload: string) => Promise<SetProgressResult>;
+  /** `publish` is `undefined` when the store is not asked to publish (nothing is sent), else whether this write publishes. */
+  write: (payload: string, publish: boolean | undefined) => Promise<SetProgressResult>;
+  /**
+   * The least time between two writes that publish a cluster event; the write `flush` sends at the end of the attempt
+   * always publishes. `undefined`: no write carries a publish flag.
+   */
+  publishEveryMs?: number | undefined;
   onWritten: (payload: string, updatedAt: number) => void;
   /** Returns the error the waiting calls reject with. */
   onRejected: (r: FencedRejection) => Promise<Error>;
@@ -57,10 +63,15 @@ interface ChannelOptions {
  */
 export class ProgressChannel {
   readonly #o: ChannelOptions;
-  #pending: { payload: string; waiters: Waiter[] } | undefined;
+  #pending: { payload: string; waiters: Waiter[]; again?: true } | undefined;
   #inFlight: Promise<void> | undefined;
   #timer: Timer | undefined;
   #lastSentAt = -Infinity;
+  #lastPublishedAt = -Infinity;
+  /** The value last written without publishing, while no later value was written: the end of the attempt publishes it. */
+  #unpublished: string | undefined;
+  /** `flush` began: every write from now on is the end of the attempt and publishes. */
+  #flushing = false;
   #closed: Error | undefined;
   /** The calls waiting on the write in flight. */
   #sending: Waiter[] = [];
@@ -85,13 +96,17 @@ export class ProgressChannel {
    * dropped: the channel closes and its calls reject with `reason`, else a StoreUnavailableError.
    */
   async flush(deadline: number | undefined, reason?: Error): Promise<void> {
+    this.#flushing = true;
     this.#timer?.cancel();
     this.#timer = undefined;
     for (;;) {
       if (this.#inFlight) {
         if (deadline !== undefined && (await this.#settlesBy(this.#inFlight, deadline))) continue;
-      } else if (this.#pending && !this.#closed) {
+      } else if (!this.#closed && (this.#pending || this.#unpublished !== undefined)) {
         if (deadline !== undefined) {
+          // The last value went out unpublished: send it again, so the final value is announced.
+          this.#pending ??= { payload: this.#unpublished!, waiters: [], again: true };
+          this.#unpublished = undefined;
           this.#send();
           continue;
         }
@@ -152,12 +167,18 @@ export class ProgressChannel {
     if (!sent || this.#inFlight) return;
     this.#pending = undefined;
     this.#sending = sent.waiters;
-    this.#lastSentAt = this.#o.now();
-    this.#inFlight = this.#o.write(sent.payload).then(
+    const sentAt = this.#o.now();
+    this.#lastSentAt = sentAt;
+    const every = this.#o.publishEveryMs;
+    const publish = every === undefined ? undefined : this.#flushing || sentAt - this.#lastPublishedAt >= every;
+    this.#inFlight = this.#o.write(sent.payload, publish).then(
       async (r) => {
         if (r.ok) {
+          if (publish) this.#lastPublishedAt = sentAt;
+          this.#unpublished = publish === false ? sent.payload : undefined;
           // Closed while the write was out: the attempt is over (or given back), so nothing is announced for it.
-          if (!this.#closed) this.#o.onWritten(sent.payload, r.now);
+          // A value written again to publish it was announced the first time.
+          if (!this.#closed && !sent.again) this.#o.onWritten(sent.payload, r.now);
           for (const w of sent.waiters) w.resolve();
           return;
         }
