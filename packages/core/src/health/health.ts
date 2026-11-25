@@ -75,6 +75,8 @@ export interface HealthHost {
   deadLetters(): { count: number; warnAbove: number } | undefined;
   /** This pod's running sweeper; the times are `platform.monotonicMs()` values. */
   sweeper(): { lastTickAt: number | undefined; startedAt: number; intervalMs: number } | undefined;
+  /** This queue object has cluster listeners and the store has neither live events nor a change feed. */
+  clusterUnavailable(): boolean;
 }
 
 /** A running worker whose loop has not ticked for longer than this is dead. */
@@ -197,6 +199,9 @@ function report(host: HealthHost, store: HealthReport['store']): HealthReport {
   const dl = host.deadLetters();
   if (dl && dl.count > dl.warnAbove) {
     warnings.push({ code: 'DEAD_LETTERS_HIGH', message: `${dl.count} dead letters, above deadLetter.warnAbove (${dl.warnAbove})` });
+  }
+  if (host.clusterUnavailable()) {
+    warnings.push({ code: 'CLUSTER_EVENTS_UNAVAILABLE', message: 'queue.cluster listeners receive nothing: the store has neither events nor a change feed' });
   }
   const alerts = host.alerts();
   const status = !live ? 'down' : !ready || lateJobs > 0 || paused || warnings.length > 0 || alerts.length > 0 ? 'degraded' : 'ok';

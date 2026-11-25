@@ -503,6 +503,7 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
       alerts: () => [],
       deadLetters: () => undefined,
       sweeper: () => undefined,
+      clusterUnavailable: () => false,
       ...this.hooks.health(),
     }, { timeoutMs });
   }

@@ -398,6 +398,7 @@ describe('health report', () => {
       alerts: () => [],
       deadLetters: () => undefined,
       sweeper: () => undefined,
+      clusterUnavailable: () => false,
     };
     const r = await buildHealth(host, { timeoutMs: 100 });
     expect(r).toMatchObject({ live: true, ready: false, store: { ok: false, error: 'unknown', state: 'connected', durable: true } });

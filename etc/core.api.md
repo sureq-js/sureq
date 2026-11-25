@@ -340,6 +340,9 @@ export interface ClusterEvent {
 export type ClusterEventName = 'added' | 'duplicate' | 'active' | 'progress' | 'retrying' | 'completed' | 'failed' | 'deadLettered' | 'cancelled' | 'stalled' | 'paused' | 'resumed' | 'resync';
 
 // @public
+export type ClusterListener = (e: ClusterEvent) => unknown;
+
+// @public
 export interface ClusterStatus {
     connected: boolean;
     lastEventAt?: number;
@@ -1421,6 +1424,7 @@ export class Queue<D = unknown, R = unknown, Names extends NameMap = Record<stri
     add(data: D, opts?: string extends keyof Names ? AddOptions<D> : AddOptions<D> & {
         name?: undefined;
     }): Promise<AddResult<D, R>>;
+    get cluster(): QueueCluster;
     getAlerts(): AlertEvent[];
     process(handler: JobHandler<D, R>, opts?: WorkerOptions): Worker<D, R>;
     process(handlers: HandlerMap<Names>, opts?: WorkerOptions): Worker;
@@ -1559,6 +1563,14 @@ export interface QueueClient<D = unknown, R = unknown> {
 // @public
 export class QueueClosedError extends SureQError {
     readonly code = "QUEUE_CLOSED";
+}
+
+// @public
+export interface QueueCluster {
+    off(event: ClusterEventName | '*', fn: ClusterListener): void;
+    on(event: ClusterEventName | '*', fn: ClusterListener): Unsubscribe;
+    once(event: ClusterEventName | '*', fn: ClusterListener): Unsubscribe;
+    status(): ClusterStatus;
 }
 
 // @public

@@ -38,6 +38,8 @@ import { PodMetrics, StatsCache } from '../metrics/metrics.js';
 import { AlertEvaluator, type AlertEvent } from '../metrics/alerts.js';
 import { QueueBase, until, type AddResult, type BaseInternals, type CloseDeadlines, type QueueHooks } from './base.js';
 import { platform, type Timer } from '../platform/index.js';
+import { hubFor } from '../events/cluster-hub.js';
+import { ClusterListeners, type QueueCluster } from '../events/cluster.js';
 
 export type { AddResult, BulkOutcome, DuplicateInfo, JobCancelResult, QueueClient } from './base.js';
 
@@ -114,12 +116,21 @@ export class Queue<D = unknown, R = unknown, Names extends NameMap = Record<stri
   readonly #alerts: AlertEvaluator | undefined;
   /** The evaluator's stop, begun when close starts. */
   #alertsStopped: Promise<void> | undefined;
+  /** This queue object's cluster listeners over the pod's shared hub. */
+  readonly #cluster: ClusterListeners;
 
   constructor(name: string, opts?: QueueOptions<D>) {
     const resolved = resolveQueueOptions(name, opts);
     super(name, resolved, resolved.store ?? new MemoryStore(), resolved.store === undefined, 'queue');
     const { client, scope, logger } = this.shared;
     const statsCache = new StatsCache(() => client.call('stats', scope, {}));
+    this.#cluster = new ClusterListeners({
+      hub: hubFor(client, scope), subscribe: resolved.events.subscribe, queue: name, logger,
+      reportError: (e) => this.events.reportError(e),
+      reportStore: (e) => {
+        if (!this.#gaveUp) this.report(e, 'store', { operation: 'subscribeEvents' });
+      },
+    });
     const { metrics: metricsOpts } = resolved;
     this.#internals = Object.freeze({
       ...this.shared,
@@ -184,6 +195,7 @@ export class Queue<D = unknown, R = unknown, Names extends NameMap = Record<stri
           return warnAbove === false || !latest ? undefined : { count: latest.deadLetters, warnAbove };
         },
         sweeper: () => this.#sweeper?.sweeper.ticks,
+        clusterUnavailable: () => this.#cluster.unavailable,
       }),
       podSamples: () => [...this.#internals.metrics.samples(), ...(this.#alerts?.samples() ?? [])],
       // first: no alert after close; an evaluation whose read hangs is given up at the deadline in close
@@ -201,8 +213,11 @@ export class Queue<D = unknown, R = unknown, Names extends NameMap = Record<stri
     const results = await Promise.allSettled([...this.#reported].filter((w) => w.state !== 'stopped').map((w) => w.close(opts)));
     this.#workers.clear();
     this.#syncSubscription();
+    // Only now: the final events of the jobs the workers just finished still reach this pod's listeners.
+    const clusterClosed = this.#cluster.close();
     // A store call that never answers is given up at the deadline; its late answer is dropped quietly.
     await until(this.#unsubscribed, storeDeadline);
+    await until(clusterClosed, storeDeadline);
     if (schedulerStopped) await until(schedulerStopped, storeDeadline);
     if (alertsStopped) await until(alertsStopped, giveUpAt);
     await pauseChecked();
@@ -213,6 +228,11 @@ export class Queue<D = unknown, R = unknown, Names extends NameMap = Record<stri
   /** @internal Resolved settings, store client and scope; read by the worker. */
   get internals(): QueueInternals {
     return this.#internals;
+  }
+
+  /** Events from every pod on this queue, this pod's own included; see `QueueCluster`. */
+  get cluster(): QueueCluster {
+    return this.#cluster.api;
   }
 
   /** This pod's firing alerts; empty without `alerts`. */

@@ -1,0 +1,300 @@
+import type { SureQError } from '../errors/base.js';
+import { wrapStoreError } from '../errors/store.js';
+import { MAX_TIMER_MS, platform, type Timer } from '../platform/index.js';
+import type { StoreClient } from '../store/client.js';
+import type { Scope, StoreEvent } from '../store/contract.js';
+import { clusterEventsOf } from './cluster-map.js';
+import type { ClusterEvent, ClusterStatus } from './cluster-types.js';
+import type { Unsubscribe } from './types.js';
+
+/** An event id seen this recently (pod-monotonic ms) is a repeat and is dropped. */
+export const DEDUPE_WINDOW_MS = 60_000;
+/** Most events waiting for delivery; past it the oldest are dropped and one `resync` is delivered. */
+export const BACKLOG_CAP = 10_000;
+/** Most events delivered in one macrotask turn, so a burst never holds the event loop. */
+const BATCH = 1000;
+
+/** One subscription attempt chain; `stopped` once dropped, even while a subscribe is in flight. */
+interface Subscription {
+  stopped: boolean;
+  /** Records and statuses still count until the unsubscribe has finished. */
+  live: boolean;
+  /** Failed attempts in a row: the backoff exponent. */
+  failures: number;
+  reported: boolean;
+  unsubscribe?: (() => Promise<void>) | undefined;
+  retry?: Timer | undefined;
+  /** The attempt in flight (or the last one), so dropping can wait for it. */
+  pending: Promise<void>;
+}
+
+/**
+ * The cluster event feed of one store client and scope, shared by every queue object of this pod on that scope.
+ * It holds the store subscription while anything retains it, drops repeated event ids, and delivers to its sinks
+ * on a later tick, in batches, through a capped backlog.
+ */
+export class ClusterHub {
+  readonly #client: StoreClient;
+  readonly #scope: Scope;
+  #retains = 0;
+  readonly #sinks = new Set<(e: ClusterEvent) => void>();
+  readonly #reporters = new Set<(e: SureQError) => void>();
+  /** Event id → when it was first seen (pod-monotonic ms), oldest first. */
+  readonly #seen = new Map<string, number>();
+  /** Undelivered events from `#head` on. */
+  #backlog: ClusterEvent[] = [];
+  #head = 0;
+  /** Events were dropped from the backlog: the next delivery starts with a `resync`. */
+  #overflowed = false;
+  #flushScheduled = false;
+  #sub: Subscription | undefined;
+  /** Settles once every dropped subscription has been released. */
+  #released: Promise<void> = Promise.resolve();
+  #connected = false;
+  /** Set by the polling fallback while it runs; mode `'polling'`. */
+  #polling = false;
+  #lastEventAt: number | undefined;
+  #resyncs = 0;
+  /** Store time minus pod-monotonic time, read when subscribing, for the `at` of a `resync`. */
+  #storeOffset: number | undefined;
+
+  constructor(client: StoreClient, scope: Scope) {
+    this.#client = client;
+    this.#scope = scope;
+  }
+
+  /** One more reason to listen (a cluster listener, a pending `finished()`); the first opens the subscription. */
+  retain(): void {
+    if (++this.#retains === 1) this.#sync();
+  }
+
+  /** One reason fewer; the last one closes the subscription. */
+  release(): void {
+    if (this.#retains === 0) return;
+    if (--this.#retains === 0) this.#sync();
+  }
+
+  /** Receive every event this hub delivers. The sink must not throw. */
+  onEvent(fn: (e: ClusterEvent) => void): Unsubscribe {
+    this.#sinks.add(fn);
+    return () => void this.#sinks.delete(fn);
+  }
+
+  /** Receive the subscription's store failures (one per failure streak). */
+  onError(fn: (e: SureQError) => void): Unsubscribe {
+    this.#reporters.add(fn);
+    return () => void this.#reporters.delete(fn);
+  }
+
+  status(): ClusterStatus {
+    const { events, changeFeed } = this.#client.capabilities;
+    const last = this.#lastEventAt === undefined ? {} : { lastEventAt: this.#lastEventAt };
+    if (!events && !changeFeed) return { mode: 'off', connected: false, ...last };
+    return { mode: this.#polling ? 'polling' : 'notify', connected: this.#connected, ...last };
+  }
+
+  /**
+   * Resolve once every dropped subscription is released (records arriving until then are taken in), then deliver
+   * the whole backlog at once. A closing queue waits for this before it detaches.
+   */
+  async settle(): Promise<void> {
+    // No timer when nothing was subscribed: a queue without cluster listeners closes as before.
+    await this.#released;
+    while (this.#size() > 0 || this.#overflowed) this.#flush(Number.POSITIVE_INFINITY);
+  }
+
+  /**
+   * Take one observed event: dropped when its id was seen in the last DEDUPE_WINDOW_MS, else queued for delivery.
+   * The push path calls it; so will the polling fallback.
+   */
+  accept(e: ClusterEvent): void {
+    const now = platform.monotonicMs();
+    for (const [id, at] of this.#seen) {
+      if (now - at < DEDUPE_WINDOW_MS) break;
+      this.#seen.delete(id);
+    }
+    if (this.#seen.has(e.eventId)) return;
+    this.#seen.set(e.eventId, now);
+    if (this.#lastEventAt === undefined || e.at > this.#lastEventAt) this.#lastEventAt = e.at;
+    this.#enqueue(e);
+  }
+
+  /** Hold the subscription while retained and the store pushes events. */
+  #sync(): void {
+    const want = this.#retains > 0 && this.#client.capabilities.events;
+    if (want && !this.#sub) this.#subscribe();
+    else if (!want && this.#sub) {
+      const sub = this.#sub;
+      this.#sub = undefined;
+      sub.stopped = true;
+      sub.retry?.cancel();
+      this.#connected = false;
+      // After a subscribe still in flight, and one turn later, so records of writes just committed still come in.
+      this.#released = this.#released
+        .then(() => sub.pending)
+        .then(() => new Promise<void>((r) => platform.defer(r)))
+        .then(() => this.#drop(sub));
+    }
+  }
+
+  #subscribe(): void {
+    const sub: Subscription = { stopped: false, live: true, failures: 0, reported: false, pending: Promise.resolve() };
+    this.#sub = sub;
+    const attempt = async (): Promise<void> => {
+      sub.retry = undefined;
+      try {
+        const now = await this.#client.call('now');
+        this.#storeOffset = now - platform.monotonicMs();
+        if (sub.stopped) return;
+        sub.unsubscribe = await this.#client.subscribeEvents(this.#scope, {
+          onEvent: (r) => {
+            if (sub.live) this.#receive(r);
+          },
+          onStatus: (s) => {
+            if (sub.live && !sub.stopped) this.#onStatus(s);
+          },
+        });
+        sub.failures = 0;
+        sub.reported = false;
+        // Dropped while subscribing: release it now.
+        if (sub.stopped) await this.#drop(sub);
+      } catch (e) {
+        if (sub.stopped) return;
+        if (!sub.reported) this.#report(wrapStoreError('subscribeEvents', e));
+        sub.reported = true;
+        this.#onDisconnected();
+        sub.retry = platform.setTimer(() => void (sub.pending = attempt()), this.#retryDelay(sub.failures++));
+      }
+    };
+    sub.pending = attempt();
+  }
+
+  /** The client's reconnect schedule: `min(maxDelayMs, initialDelayMs * factor^n)`, then ± `jitter`. */
+  #retryDelay(n: number): number {
+    const { initialDelayMs, maxDelayMs, factor, jitter, random } = this.#client.reconnectPolicy;
+    const base = Math.min(maxDelayMs, initialDelayMs * factor ** n);
+    return Math.min(MAX_TIMER_MS, base * (1 + jitter * (2 * random() - 1)));
+  }
+
+  async #drop(sub: Subscription): Promise<void> {
+    const unsubscribe = sub.unsubscribe;
+    sub.unsubscribe = undefined;
+    try {
+      await unsubscribe?.();
+    } catch (e) {
+      this.#report(wrapStoreError('subscribeEvents', e));
+    } finally {
+      sub.live = false;
+    }
+  }
+
+  #onStatus(s: { connected: boolean; gap: boolean }): void {
+    if (!s.connected) {
+      this.#onDisconnected();
+      return;
+    }
+    this.#onConnected();
+    if (s.gap) this.#enqueue(this.#resync());
+  }
+
+  /** The subscription is up. The polling fallback stops here. */
+  #onConnected(): void {
+    this.#connected = true;
+  }
+
+  /** The subscription failed or dropped. The polling fallback starts here. */
+  #onDisconnected(): void {
+    this.#connected = false;
+  }
+
+  #receive(r: StoreEvent): void {
+    if (r.queue !== this.#scope.queue) return;
+    let events: ClusterEvent[];
+    try {
+      events = clusterEventsOf(this.#scope.namespace, r);
+    } catch {
+      // A malformed record is a hint lost, never a failure.
+      return;
+    }
+    for (const e of events) this.accept(e);
+  }
+
+  #resync(): ClusterEvent {
+    const at = this.#storeOffset === undefined ? (this.#lastEventAt ?? 0) : Math.round(platform.monotonicMs() + this.#storeOffset);
+    return { event: 'resync', eventId: `resync:${++this.#resyncs}`, queue: this.#scope.queue, at, origin: { podId: this.#client.podId } };
+  }
+
+  #size(): number {
+    return this.#backlog.length - this.#head;
+  }
+
+  #enqueue(e: ClusterEvent): void {
+    this.#backlog.push(e);
+    if (this.#size() > BACKLOG_CAP) {
+      this.#head++;
+      this.#overflowed = true;
+    }
+    this.#scheduleFlush();
+  }
+
+  #scheduleFlush(): void {
+    if (this.#flushScheduled) return;
+    this.#flushScheduled = true;
+    platform.defer(() => {
+      this.#flushScheduled = false;
+      this.#flush(BATCH);
+    });
+  }
+
+  /** Deliver up to `max` events, after the `resync` an overflow owes; the rest go on a later turn. */
+  #flush(max: number): void {
+    if (this.#overflowed) {
+      this.#overflowed = false;
+      this.#deliver(this.#resync());
+    }
+    const end = Math.min(this.#backlog.length, this.#head + max);
+    const batch = this.#backlog.slice(this.#head, end);
+    this.#head = end;
+    if (this.#head === this.#backlog.length) {
+      this.#backlog = [];
+      this.#head = 0;
+    } else if (this.#head > BATCH && this.#head * 2 > this.#backlog.length) {
+      this.#backlog = this.#backlog.slice(this.#head);
+      this.#head = 0;
+    }
+    for (const e of batch) this.#deliver(e);
+    if (this.#size() > 0) this.#scheduleFlush();
+  }
+
+  #deliver(e: ClusterEvent): void {
+    for (const sink of [...this.#sinks]) {
+      try {
+        sink(e);
+      } catch {
+        // Sinks report their listeners' failures themselves.
+      }
+    }
+  }
+
+  #report(e: SureQError): void {
+    for (const fn of [...this.#reporters]) {
+      try {
+        fn(e);
+      } catch {
+        // A reporter never throws; nothing else to tell.
+      }
+    }
+  }
+}
+
+const hubs = new WeakMap<StoreClient, Map<string, ClusterHub>>();
+
+/** The one hub of a store client and scope. */
+export function hubFor(client: StoreClient, scope: Scope): ClusterHub {
+  let byScope = hubs.get(client);
+  if (!byScope) hubs.set(client, (byScope = new Map()));
+  const key = `${scope.namespace}\u0000${scope.queue}`;
+  let hub = byScope.get(key);
+  if (!hub) byScope.set(key, (hub = new ClusterHub(client, scope)));
+  return hub;
+}

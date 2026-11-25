@@ -1,0 +1,163 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ClusterEvent } from '../../src/events/cluster-types.js';
+import type { ErrorEvent } from '../../src/events/types.js';
+import { Queue } from '../../src/queue/queue.js';
+import type { QueueOptions } from '../../src/queue/options.js';
+import type { StoreEvent, StoreEventHandlers } from '../../src/store/contract.js';
+import { MemoryStore } from '../../src/store/memory/memory-store.js';
+import { useFakeTime } from '../helpers/fake-time.js';
+import { silent } from '../helpers/harness.js';
+import { spyStore } from '../helpers/spy-store.js';
+
+const closers: Queue[] = [];
+afterEach(async () => {
+  vi.useRealTimers();
+  await Promise.all(closers.splice(0).map((q) => q.close({ timeoutMs: 100 })));
+});
+
+const tick = () => new Promise<void>((r) => setImmediate(r));
+const settle = async (n = 5) => {
+  for (let i = 0; i < n; i++) await tick();
+};
+
+/** A queue `ev` whose store hands the test the event handlers instead of publishing: the test drives them. */
+function driven(opts: QueueOptions = {}, subscribe?: (n: number) => Promise<void>) {
+  const inner = new MemoryStore();
+  const handlers: StoreEventHandlers[] = [];
+  let n = 0;
+  const { store, calls } = spyStore(inner, {
+    subscribeEvents: async (_scope, h) => {
+      await subscribe?.(++n);
+      handlers.push(h);
+      return async () => {};
+    },
+  });
+  const q = new Queue('ev', { logger: silent, ...opts, store });
+  closers.push(q);
+  const last = () => handlers[handlers.length - 1]!;
+  return {
+    q, calls, handlers,
+    push: (...records: StoreEvent[]) => records.forEach((r) => last().onEvent(r)),
+    status: (s: { connected: boolean; gap: boolean }) => last().onStatus(s),
+  };
+}
+
+const rec = (o: Partial<StoreEvent> = {}): StoreEvent => ({
+  queue: 'ev', jobId: 'j1', op: 'complete', from: 'active', to: 'completed', rev: 3, attempt: 1, at: 1000, podId: 'pod-x', ...o,
+});
+
+/** Listen on `'*'` and wait until the driven subscription is open. */
+async function listening(d: ReturnType<typeof driven>): Promise<ClusterEvent[]> {
+  const got: ClusterEvent[] = [];
+  d.q.cluster.on('*', (e) => void got.push(e));
+  await vi.waitFor(() => expect(d.handlers).toHaveLength(1));
+  d.status({ connected: true, gap: false });
+  return got;
+}
+
+describe('cluster hub', () => {
+  it('events: duplicates dropped by eventId', async () => {
+    const d = driven();
+    const got = await listening(d);
+    d.push(rec(), rec(), rec({ rev: 4, op: 'claim', from: 'waiting', to: 'active' }), rec());
+    await settle();
+    expect(got.map((e) => e.event)).toEqual(['completed', 'active']);
+    expect(new Set(got.map((e) => e.eventId)).size).toBe(2);
+  });
+
+  it('events: repeated progress events of one attempt have distinct eventIds and all are delivered', async () => {
+    const d = driven();
+    const got = await listening(d);
+    const progress = (rev: number, value: number) => rec({ op: 'setProgress', from: 'active', to: 'active', rev, progress: JSON.stringify(value) });
+    d.push(progress(3, 10), progress(4, 20), progress(5, 30));
+    await settle();
+    expect(got.map((e) => e.event)).toEqual(['progress', 'progress', 'progress']);
+    expect(new Set(got.map((e) => e.eventId)).size).toBe(3);
+    expect(got.every((e) => e.attempt === 1)).toBe(true);
+  });
+
+  it('events: queue ignores events of other queues', async () => {
+    const d = driven();
+    const got = await listening(d);
+    d.push(rec({ queue: 'other' }), rec({ jobId: 'j2' }));
+    await settle();
+    expect(got.map((e) => [e.queue, e.jobId])).toEqual([['ev', 'j2']]);
+
+    // Through a real store: a queue of another name on the same store object is never heard.
+    const store = new MemoryStore();
+    const ev = new Queue('ev', { logger: silent, store });
+    const other = new Queue('other', { logger: silent, store });
+    closers.push(ev, other);
+    const heard: ClusterEvent[] = [];
+    ev.cluster.on('*', (e) => void heard.push(e));
+    await vi.waitFor(() => expect(ev.cluster.status().connected).toBe(true));
+    await other.add(1);
+    const { job } = await ev.add(2);
+    await vi.waitFor(() => expect(heard).toHaveLength(1));
+    await settle();
+    expect(heard.map((e) => [e.queue, e.jobId])).toEqual([['ev', job.id]]);
+  });
+
+  it('events: backlog over 10000 drops oldest and raises resync', async () => {
+    const d = driven();
+    const got = await listening(d);
+    const records = Array.from({ length: 10_005 }, (_, i) => rec({ jobId: `j${i + 1}`, rev: i + 1 }));
+    // One burst before any listener can run.
+    d.push(...records);
+    await vi.waitFor(() => expect(got.filter((e) => e.event !== 'resync')).toHaveLength(10_000), { timeout: 5000 });
+    await settle();
+    const resyncs = got.filter((e) => e.event === 'resync');
+    expect(resyncs).toHaveLength(1);
+    expect(got[0]!.event).toBe('resync');
+    const delivered = got.filter((e) => e.event !== 'resync');
+    expect(delivered[0]!.jobId).toBe('j6');
+    expect(delivered[delivered.length - 1]!.jobId).toBe('j10005');
+  });
+
+  it('events: listener reconnect emits resync to star and resync listeners only', async () => {
+    const d = driven();
+    const star = await listening(d);
+    const resync: ClusterEvent[] = [];
+    const completed: ClusterEvent[] = [];
+    d.q.cluster.on('resync', (e) => void resync.push(e));
+    d.q.cluster.on('completed', (e) => void completed.push(e));
+    await settle();
+    expect(star).toEqual([]);
+    d.status({ connected: false, gap: true });
+    expect(d.q.cluster.status()).toEqual({ mode: 'notify', connected: false });
+    d.status({ connected: true, gap: true });
+    expect(d.q.cluster.status().connected).toBe(true);
+    await settle();
+    expect(star).toHaveLength(1);
+    expect(resync).toEqual(star);
+    expect(completed).toEqual([]);
+    expect(star[0]).toEqual({ event: 'resync', eventId: 'resync:1', queue: 'ev', at: expect.any(Number), origin: { podId: d.q.internals.client.podId } });
+  });
+
+  it('events: a failing subscribe retries with backoff', async () => {
+    useFakeTime();
+    const d = driven({ reconnect: { initialDelay: 100, maxDelay: 1000, factor: 2, jitter: 0 } }, async (n) => {
+      if (n <= 2) throw new Error('listener down');
+    });
+    const errors: ErrorEvent[] = [];
+    d.q.on('error', (e) => void errors.push(e));
+    const attempts = () => d.calls.filter((c) => c.op === 'subscribeEvents').length;
+    d.q.cluster.on('*', () => {});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(attempts()).toBe(1);
+    expect(d.q.cluster.status()).toEqual({ mode: 'notify', connected: false });
+    await vi.advanceTimersByTimeAsync(99);
+    expect(attempts()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(attempts()).toBe(2);
+    await vi.advanceTimersByTimeAsync(199);
+    expect(attempts()).toBe(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(attempts()).toBe(3);
+    expect(d.handlers).toHaveLength(1);
+    d.status({ connected: true, gap: false });
+    expect(d.q.cluster.status().connected).toBe(true);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({ source: 'store', context: { operation: 'subscribeEvents' } });
+  });
+});

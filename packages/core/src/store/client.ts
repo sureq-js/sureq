@@ -4,7 +4,7 @@ import { wrapStoreError } from '../errors/store.js';
 import type { Unsubscribe } from '../events/types.js';
 import { FORMAT_SUPPORT, SUREQ_VERSION, metaError, type FormatSupport } from '../format/support.js';
 import { readCapabilities, type ReadCapabilities, type StoreCapabilities } from './capabilities.js';
-import { SUPPORTED_CONTRACT_VERSIONS, type Scope, type Store } from './contract.js';
+import { SUPPORTED_CONTRACT_VERSIONS, type Scope, type Store, type StoreEventHandlers } from './contract.js';
 import { uuidv7 } from '../util/uuidv7.js';
 import { MAX_TIMER_MS, platform, type Timer } from '../platform/index.js';
 
@@ -101,6 +101,11 @@ export class StoreClient {
   configure(policy: ReconnectPolicy, callTimeoutMs?: number): void {
     this.#policy ??= policy;
     this.#callTimeoutMs ??= callTimeoutMs;
+  }
+
+  /** The probe schedule `configure` set, or the defaults; the cluster event subscription retries on it too. */
+  get reconnectPolicy(): ReconnectPolicy {
+    return this.#policy ?? RECONNECT_DEFAULTS;
   }
 
   /** Set whether this store object publishes events; the first caller sets it, a later one with another value throws. */
@@ -347,6 +352,18 @@ export class StoreClient {
       return await this.store.subscribe(scope, onWake);
     } catch (e) {
       throw wrapStoreError('subscribe', e);
+    }
+  }
+
+  /** Subscribe to event records after the format check; `undefined` when the store does not declare `events` or lacks `subscribeEvents`. */
+  async subscribeEvents(scope: Scope, handlers: StoreEventHandlers): Promise<(() => Promise<void>) | undefined> {
+    if (!this.store.subscribeEvents || !this.capabilities.events) return undefined;
+    await this.open();
+    await this.checkFormat(scope.namespace);
+    try {
+      return await this.store.subscribeEvents(scope, handlers);
+    } catch (e) {
+      throw wrapStoreError('subscribeEvents', e);
     }
   }
 
