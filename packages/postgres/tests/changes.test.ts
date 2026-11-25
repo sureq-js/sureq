@@ -102,6 +102,39 @@ describe('changes', () => {
     expect(new Set(seen).size).toBe(7);
   });
 
+  it('pg changes: rows inside one millisecond page in updated_at order and none is skipped or repeated', async () => {
+    const sc = scope();
+    const base = `timestamptz 'epoch' + ${time + 5000} * interval '1 millisecond'`;
+    // microsecond order is the opposite of id order: m@50 z@100 a@200 share one millisecond
+    const rows: [string, number][] = [['m', 50], ['z', 100], ['a', 200], ['b', 900], ['c', 1100]];
+    for (const [id, us] of rows) {
+      await pool.query(
+        `INSERT INTO ${s}.jobs (namespace, queue, id, format_version, data, state, run_at, attempt, max_attempts, crash_count, created_at, updated_at)
+         VALUES ($1, 'q', $2, 1, '\x7b7d', 'waiting', ${base}, 0, 3, 0, ${base}, ${base} + ${us} * interval '1 microsecond')`,
+        [sc.namespace, id],
+      );
+    }
+    time += 10_000;
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    for (let n = 0; n < 10; n++) {
+      const p: Awaited<ReturnType<typeof page>> = await page(sc, { cursor, limit: 1, lookbackMs: cursor === null ? 60_000 : 0 });
+      seen.push(...p.changes.map((c) => c.jobId));
+      cursor = p.cursor;
+      if (p.changes.length === 0) break;
+    }
+    expect(seen).toEqual(['m', 'z', 'a', 'b', 'c']);
+  });
+
+  it('pg changes: a lookback longer than the epoch reads from the beginning', async () => {
+    const sc = scope();
+    const id = await addAt(sc, time + 10);
+    const res = await page(sc, { lookbackMs: Number.MAX_SAFE_INTEGER });
+    expect(res.changes.map((c) => c.jobId)).toEqual([id]);
+    const again = await page(sc, { cursor: res.cursor, lookbackMs: Number.MAX_SAFE_INTEGER });
+    expect(again.changes.map((c) => c.jobId)).toEqual([id]);
+  });
+
   it('pg changes: lookback returns recent rows again', async () => {
     const sc = scope();
     time += 1000;
@@ -188,6 +221,5 @@ describe('changes', () => {
     } finally {
       client.release(true);
     }
-    void added;
   });
 });
