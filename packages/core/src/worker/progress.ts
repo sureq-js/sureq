@@ -196,6 +196,8 @@ export class ProgressChannel {
       },
       (e: unknown) => {
         // Best effort: an outage never fails the job or holds the handler; a later value is still written.
+        // The failed write may have landed: flush must not send an older value over it.
+        this.#unpublished = undefined;
         this.#o.onError(e);
         for (const w of sent.waiters) w.resolve();
       },

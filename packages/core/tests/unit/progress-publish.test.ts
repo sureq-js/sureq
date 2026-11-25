@@ -7,6 +7,9 @@ import { MemoryStore } from '../../src/store/memory/memory-store.js';
 import { useFakeTime } from '../helpers/fake-time.js';
 import { silent } from '../helpers/harness.js';
 import { live, podView } from '../helpers/pods.js';
+import { spyStore } from '../helpers/spy-store.js';
+import type { SetProgressResult } from '../../src/store/contract.js';
+import { ProgressChannel } from '../../src/worker/progress.js';
 
 const closers: Queue[] = [];
 afterEach(async () => {
@@ -42,5 +45,84 @@ describe('events: progress publishing', () => {
     expect(seen.length).toBeGreaterThanOrEqual(2);
     expect(seen.length).toBeLessThanOrEqual(3);
     expect(seen.at(-1)).toMatchObject({ event: 'progress', jobId: job.id, progress: { n: 10, total: 10 } });
+  });
+});
+
+describe('events: progress request from a worker', () => {
+  it('events: the publish key is omitted when events.publish is off', async () => {
+    useFakeTime();
+    const spy = spyStore(new MemoryStore(), {});
+    const q = queueOn(spy.store, { events: { publish: false } });
+    q.process(async (_j, ctx) => {
+      await ctx.progress(1, 2);
+      return 1;
+    }, live);
+    await q.add(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    const writes = spy.calls.filter((c) => c.op === 'setProgress');
+    expect(writes.length).toBeGreaterThan(0);
+    for (const w of writes) expect(w.args[1]).not.toHaveProperty('publish');
+  });
+});
+
+describe('events: progress channel publish flags', () => {
+  const ok: SetProgressResult = { ok: true, now: 1 };
+  function channel(publishEveryMs: number | undefined, fail: (n: number) => boolean = () => false) {
+    useFakeTime();
+    const writes: Array<[string, boolean | undefined]> = [];
+    const written: string[] = [];
+    const ch = new ProgressChannel({
+      intervalMs: 250,
+      now: () => performance.now(),
+      publishEveryMs,
+      write: async (p, publish) => {
+        writes.push([p, publish]);
+        if (fail(writes.length)) throw new Error('down');
+        return ok;
+      },
+      onWritten: (p) => void written.push(p),
+      onRejected: async () => new TypeError('x'),
+      onError: () => {},
+    });
+    return { ch, writes, written };
+  }
+
+  it('events: a last value written unpublished is sent again once with publish and announced once', async () => {
+    const { ch, writes, written } = channel(1000);
+    void ch.push('a');
+    void ch.push('b');
+    await vi.advanceTimersByTimeAsync(250);
+    expect(writes).toEqual([['a', true], ['b', false]]);
+    await ch.flush(Infinity);
+    expect(writes).toEqual([['a', true], ['b', false], ['b', true]]);
+    expect(written).toEqual(['a', 'b']);
+  });
+
+  it('events: a last value already published gets no extra write at flush', async () => {
+    const { ch, writes } = channel(1000);
+    void ch.push('a');
+    await vi.advanceTimersByTimeAsync(0);
+    await ch.flush(Infinity);
+    expect(writes).toEqual([['a', true]]);
+  });
+
+  it('events: the publish key is omitted when the channel has no publish interval', async () => {
+    const { ch, writes } = channel(undefined);
+    void ch.push('a');
+    void ch.push('b');
+    await vi.advanceTimersByTimeAsync(250);
+    await ch.flush(Infinity);
+    expect(writes).toEqual([['a', undefined], ['b', undefined]]);
+  });
+
+  it('events: flush never sends an older value than a later write that failed', async () => {
+    const { ch, writes } = channel(1000, (n) => n === 3);
+    void ch.push('a');
+    void ch.push('b');
+    await vi.advanceTimersByTimeAsync(250);
+    void ch.push('c');
+    await vi.advanceTimersByTimeAsync(250);
+    await ch.flush(Infinity);
+    expect(writes).toEqual([['a', true], ['b', false], ['c', false]]);
   });
 });
