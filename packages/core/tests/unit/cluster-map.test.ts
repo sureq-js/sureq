@@ -3,6 +3,11 @@ import { clusterEventsOf, eventIdOf, polledEventOf } from '../../src/events/clus
 import type { JobChange, StoreEvent } from '../../src/store/contract.js';
 
 const ev = (o: Partial<StoreEvent>): StoreEvent => ({ queue: 'q', jobId: 'j1', op: 'add', rev: 3, at: 1000, podId: 'pod-a', ...o });
+/** A record with no job, like a queue's pause change. */
+const queueEv = (o: Partial<StoreEvent>): StoreEvent => {
+  const { jobId: _, ...rest } = ev(o);
+  return rest;
+};
 const names = (r: StoreEvent) => clusterEventsOf('ns', r).map((e) => e.event);
 const KEYS = ['eventId', 'event', 'queue', 'jobId', 'state', 'attempt', 'reason', 'progress', 'at', 'origin'];
 
@@ -51,8 +56,8 @@ describe('cluster map', () => {
     expect(clusterEventsOf('ns', ev({ op: 'setProgress', progress: '{nope' }))[0]).not.toHaveProperty('progress');
   });
   it('cluster map: a setPaused maps to paused or resumed without a job', () => {
-    expect(clusterEventsOf('ns', ev({ op: 'setPaused', jobId: undefined, reason: 'paused' }))).toMatchObject([{ event: 'paused', eventId: 'ns:q:-:3:paused' }]);
-    expect(names(ev({ op: 'setPaused', jobId: undefined, reason: 'resumed' }))).toEqual(['resumed']);
+    expect(clusterEventsOf('ns', queueEv({ op: 'setPaused', reason: 'paused' }))).toMatchObject([{ event: 'paused', eventId: 'ns:q:-:3:paused' }]);
+    expect(names(queueEv({ op: 'setPaused', reason: 'resumed' }))).toEqual(['resumed']);
   });
   it('cluster map: a fired schedule maps to added', () => {
     expect(names(ev({ op: 'fireSchedule', to: 'waiting' }))).toEqual(['added']);
