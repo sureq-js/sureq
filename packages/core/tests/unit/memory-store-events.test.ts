@@ -135,6 +135,18 @@ describe('memstore (events)', () => {
     expect(events).toEqual([]);
   });
 
+  it('memstore events: a fail with retryInMs 0 reports the state it stores as to', async () => {
+    const { clock } = fakeClock(1000);
+    const { store, events } = await listening({ clock });
+    await store.add(SCOPE, [newJob({ id: 'a' })]);
+    const [job] = (await store.claim(SCOPE, claimReq())).jobs;
+    await store.fail(SCOPE, { id: 'a', token: job!.token, error: '{}', retryInMs: 0 });
+    // Read the record as written, before a read promotes it when due.
+    const stored = store.dump().jobs.find((j) => j.id === 'a')!;
+    await tick();
+    expect(events.at(-1)).toMatchObject({ op: 'fail', from: 'active', to: stored.state, rev: stored.rev });
+  });
+
   it('memstore events: every other write publishes its record', async () => {
     const { c, clock } = fakeClock(1000);
     const { store, events } = await listening({ clock });
