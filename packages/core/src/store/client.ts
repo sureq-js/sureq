@@ -357,29 +357,47 @@ export class StoreClient {
 
   /**
    * Subscribe to event records after the format check; `undefined` when the store does not declare `events` or lacks
-   * `subscribeEvents`. The whole call has the call deadline: past it the call fails like an unreachable store, and a
-   * subscription that lands later is released at once.
+   * `subscribeEvents`. The call and the returned unsubscribe each have the call deadline: past it they fail like an
+   * unreachable store (starting an outage, as `call` does), and a subscription that lands later is released at once.
    */
-  subscribeEvents(scope: Scope, handlers: StoreEventHandlers): Promise<(() => Promise<void>) | undefined> {
+  async subscribeEvents(scope: Scope, handlers: StoreEventHandlers): Promise<(() => Promise<void>) | undefined> {
     const subscribeEvents = this.store.subscribeEvents;
-    if (!subscribeEvents || !this.capabilities.events) return Promise.resolve(undefined);
+    if (!subscribeEvents || !this.capabilities.events) return undefined;
+    const off = await this.#withDeadline(
+      async () => {
+        await this.open();
+        await this.checkFormat(scope.namespace);
+        return subscribeEvents.call(this.store, scope, handlers);
+      },
+      (late) => void late().catch(() => {}),
+    );
+    return () => this.#withDeadline(off);
+  }
+
+  /**
+   * Run one event-channel operation under the call deadline. Its own failures are wrapped but start no outage (the
+   * channel may fail on its own); no answer in time is treated like a call that timed out. `late` gets an answer that
+   * arrives after the deadline.
+   */
+  #withDeadline<T>(run: () => Promise<T>, late?: (v: T) => void): Promise<T> {
     const ms = this.#callTimeoutMs ?? CALL_TIMEOUT_MS;
-    return new Promise((resolve, reject) => {
+    return new Promise<T>((resolve, reject) => {
       let expired = false;
       const timer = platform.setTimer(() => {
         expired = true;
-        reject(wrapStoreError('subscribeEvents', new RangeError(`no answer within ${ms} ms`)));
+        reject(this.#failed(wrapStoreError('subscribeEvents', new RangeError(`no answer within ${ms} ms`))));
       }, ms);
-      (async () => {
-        await this.open();
-        await this.checkFormat(scope.namespace);
-        if (expired) return undefined;
-        return subscribeEvents.call(this.store, scope, handlers);
-      })().then(
-        (off) => {
+      let sent: Promise<T>;
+      try {
+        sent = run();
+      } catch (e) {
+        sent = Promise.reject(e);
+      }
+      sent.then(
+        (v) => {
           timer.cancel();
-          if (!expired) resolve(off);
-          else if (off) off().catch(() => {});
+          if (!expired) resolve(v);
+          else late?.(v);
         },
         (e: unknown) => {
           timer.cancel();

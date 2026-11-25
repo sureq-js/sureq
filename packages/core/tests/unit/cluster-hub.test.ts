@@ -165,6 +165,51 @@ describe('cluster hub', () => {
     expect(star.map((e) => e.event)).toEqual(['resync']);
   });
 
+  it('events: a subscribe recovered on a store that reports its start status before answering raises resync', async () => {
+    useFakeTime();
+    const inner = new MemoryStore();
+    let n = 0;
+    const { store } = spyStore(inner, {
+      subscribeEvents: async (scope, h) => {
+        if (++n <= 2) throw new Error('listener down');
+        // The memory store queues its start status in a microtask, before this call's answer reaches core.
+        return inner.subscribeEvents(scope, h);
+      },
+    });
+    const q = new Queue('ev', { logger: silent, store, reconnect: { initialDelay: 100, maxDelay: 1000, factor: 2, jitter: 0 } });
+    closers.push(q);
+    const star: ClusterEvent[] = [];
+    q.cluster.on('*', (e) => void star.push(e));
+    await vi.advanceTimersByTimeAsync(400);
+    expect(n).toBe(3);
+    expect(q.cluster.status().connected).toBe(true);
+    expect(star.map((e) => e.event)).toEqual(['resync']);
+  });
+
+  it('events: a hung unsubscribe never holds a later close past the call deadline', async () => {
+    useFakeTime();
+    const inner = new MemoryStore();
+    const { store } = spyStore(inner, {
+      subscribeEvents: async (scope, h) => {
+        await inner.subscribeEvents(scope, h);
+        return () => new Promise<void>(() => {});
+      },
+    });
+    const opts = { logger: silent, store, storeCallTimeout: 500, shutdownAbortGrace: 0, shutdownTimeout: 60_000 };
+    const first = new Queue('ev', opts);
+    const second = new Queue('ev', opts);
+    first.cluster.on('*', () => {});
+    await vi.advanceTimersByTimeAsync(10);
+    expect(first.cluster.status().connected).toBe(true);
+    void first.close();
+    second.cluster.on('*', () => {});
+    let closed = false;
+    void second.close().then(() => (closed = true));
+    // Close itself would give up only after shutdownTimeout plus a second; the unsubscribe has the call deadline.
+    await vi.advanceTimersByTimeAsync(600);
+    expect(closed).toBe(true);
+  });
+
   it('events: a subscribe that never answers times out and retries', async () => {
     useFakeTime();
     const d = driven({ storeCallTimeout: 500, reconnect: { initialDelay: 100, maxDelay: 1000, factor: 2, jitter: 0 } }, async (n) => {
@@ -207,9 +252,14 @@ describe('cluster hub', () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(firstClosed).toBe(true);
     // A record arriving later on the hung channel reaches no listener of the closed queue.
+    const errors: ErrorEvent[] = [];
+    first.on('error', (e) => void errors.push(e));
     handlers[0]!.onEvent(rec());
     await vi.advanceTimersByTimeAsync(10);
     expect(heard).toEqual([]);
+    // Nor does the hung call's timeout reach the closed queue as an error.
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(errors).toEqual([]);
 
     // A second queue object on the same client (and hub) listens and closes just as promptly.
     const second = new Queue('ev', opts);

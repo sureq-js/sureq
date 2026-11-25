@@ -153,6 +153,8 @@ export class ClusterHub {
         const now = await this.#client.call('now');
         this.#storeOffset = now - platform.monotonicMs();
         if (sub.stopped) return;
+        // Before the call: a store may report its start status before its answer reaches here.
+        sub.owesResync = sub.failures > 0;
         sub.unsubscribe = await this.#client.subscribeEvents(this.#scope, {
           onEvent: (r) => {
             if (own.live && sub.live) this.#receive(r);
@@ -161,13 +163,13 @@ export class ClusterHub {
             if (own.live && sub.live && !sub.stopped) this.#onStatus(sub, s);
           },
         });
-        sub.owesResync = sub.failures > 0;
         sub.failures = 0;
         sub.reported = false;
         // Dropped while subscribing: release it now.
         if (sub.stopped) await this.#drop(sub);
       } catch (e) {
         own.live = false;
+        sub.owesResync = false;
         if (sub.stopped) return;
         if (!sub.reported) this.#report(wrapStoreError('subscribeEvents', e));
         sub.reported = true;

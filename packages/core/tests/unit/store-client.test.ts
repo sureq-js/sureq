@@ -120,4 +120,23 @@ describe('StoreClient', () => {
     await s.close();
     expect(shared.calls.filter((x) => x.op === 'close')).toHaveLength(0);
   });
+
+  it('contract: an event subscription that never answers times out like an unreachable store', async () => {
+    vi.useFakeTimers();
+    try {
+      const inner = new MemoryStore();
+      const { store } = spyStore(inner, { subscribeEvents: () => new Promise(() => {}) });
+      const q = new Queue('q', { store, logger: silent, storeCallTimeout: 500, reconnect: { initialDelay: 60_000, maxDelay: 60_000 } });
+      const client = q.internals.client;
+      const sub = client.subscribeEvents(SCOPE, { onEvent: () => {}, onStatus: () => {} });
+      const failed = sub.catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(await failed).toBeInstanceOf(StoreUnavailableError);
+      expect(client.state).toBe('reconnecting');
+      vi.useRealTimers();
+      await q.close({ timeoutMs: 0 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
