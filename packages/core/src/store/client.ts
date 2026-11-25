@@ -129,18 +129,20 @@ export class StoreClient {
     // A store opened by an earlier generation of queues is told the new setting: a later `open` call's options apply.
     if (fresh && this.#opened && this.#openedPublish !== publish) {
       const prior = this.#opening;
-      const reopening: Promise<void> = (async () => {
+      // Holds the promise, so its own failure handler can tell whether it is still the open under way.
+      const self: { reopening?: Promise<void> } = {};
+      const reopening = (async () => {
         try {
           await prior;
           await this.store.open({ publish, podId: this.podId });
           this.#openedPublish = publish;
         } catch (e) {
           // Forgotten, so the next `open` calls `store.open` again with the new setting.
-          if (this.#opening === reopening) this.#opening = undefined;
+          if (this.#opening === self.reopening) this.#opening = undefined;
           throw this.#failed(wrapStoreError('open', e));
         }
       })();
-      this.#opening = reopening;
+      self.reopening = this.#opening = reopening;
       // Nobody may be waiting for it: its failure reaches the next `open` instead, never as an unhandled rejection.
       void reopening.catch(() => {});
     }
