@@ -1,11 +1,13 @@
 // Postgres store benchmarks: claim throughput, add by batch size, claim latency under not-yet-due delayed rows, renew
-// load, batch settlement, and what the jobs_changed and jobs_claim_lifo indexes cost. Prints a Markdown table.
+// load, batch settlement, what the jobs_changed and jobs_claim_lifo indexes cost, and what cluster events cost: write
+// throughput with event publishing on and off, and how many events one subscriber takes in. Prints a Markdown table.
 //
-//   SUREQ_PG_URL=postgresql://... npx tsx packages/postgres/bench/pg.ts [--delayed 1000000]
+//   SUREQ_PG_URL=postgresql://... npx tsx packages/postgres/bench/pg.ts [--delayed 1000000] [--only events]
 //
 // Without SUREQ_PG_URL it starts a throwaway embedded Postgres and removes it afterwards. Every run works in schemas of
 // its own (sq_bench_*), dropped at the end. --delayed sets the not-yet-due delayed rows of the latency run (default
-// 100 000; 1 000 000 for a CI-sized run).
+// 100 000; 1 000 000 for a CI-sized run). --only runs the named groups only (comma-separated): claim, add, delayed,
+// renew, settle, indexes, unanalyzed, events.
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -13,10 +15,11 @@ import { cpus, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import pg from 'pg';
-import type { JobRecord, NewJob, Scope } from '@sureq/core';
+import { Queue, type JobRecord, type NewJob, type Scope } from '@sureq/core';
 import { PostgresStore, migrate } from '../src/index.js';
+import { channelName } from '../src/sql/ident.js';
 
-const { values: args } = parseArgs({ options: { delayed: { type: 'string', default: '100000' } } });
+const { values: args } = parseArgs({ options: { delayed: { type: 'string', default: '100000' }, only: { type: 'string' } } });
 const DELAYED = Number(args.delayed);
 const POOL_MAX = 20;
 
@@ -80,7 +83,7 @@ interface Bench {
   done: () => Promise<void>;
 }
 
-async function bench(url: string, o: { withoutOptionalIndexes?: boolean } = {}): Promise<Bench> {
+async function bench(url: string, o: { withoutOptionalIndexes?: boolean; publish?: boolean } = {}): Promise<Bench> {
   const schema = `sq_bench_${randomBytes(4).toString('hex')}`;
   const pool = new pg.Pool({ connectionString: url, max: POOL_MAX, options: '-c statement_timeout=120000' });
   await migrate({ pool, schema });
@@ -93,7 +96,7 @@ async function bench(url: string, o: { withoutOptionalIndexes?: boolean } = {}):
     return original(...a);
   };
   const store = new PostgresStore({ pool, schema, listen: false, wakeCoalesceMs: 0 });
-  await store.open();
+  await store.open({ publish: o.publish ?? false, podId: 'bench' });
   return {
     store,
     pool,
@@ -361,6 +364,104 @@ async function indexCost(url: string): Promise<void> {
   line('claim + complete, 4 workers, limit 10', 'cycle', 'jobs/s');
 }
 
+/** Add and claim + complete throughput with event publishing off and on; one raw listener hears the channel in both. */
+async function eventsCost(url: string): Promise<void> {
+  const RUNS = 3;
+  const keys = ['add1', 'add100', 'cycle'] as const;
+  const results = { off: { add1: [] as number[], add100: [] as number[], cycle: [] as number[] }, on: { add1: [] as number[], add100: [] as number[], cycle: [] as number[] } };
+  let heard = 0;
+  for (let run = 0; run < RUNS; run++) {
+    for (const kind of run % 2 === 0 ? (['off', 'on'] as const) : (['on', 'off'] as const)) {
+      const b = await bench(url, { publish: kind === 'on' });
+      const sc = scope();
+      const listener = new pg.Client({ connectionString: url });
+      await listener.connect();
+      let records = 0;
+      listener.on('notification', (m) => {
+        if (m.payload?.includes('"ev"')) records++;
+      });
+      await listener.query(`LISTEN "${channelName(sc.namespace, sc.queue)}"`);
+      await seed(b.store, sc, 10_000);
+      await analyze(b);
+      let t0 = performance.now();
+      for (let i = 0; i < 1_000; i++) await b.store.add(sc, [job()]);
+      results[kind].add1.push(1_000 / ((performance.now() - t0) / 1000));
+      t0 = performance.now();
+      for (let i = 0; i < 100; i++) await b.store.add(sc, Array.from({ length: 100 }, () => job()));
+      results[kind].add100.push(10_000 / ((performance.now() - t0) / 1000));
+      await analyze(b);
+      results[kind].cycle.push((await drain(b, sc, 4, 10, 21_000)).jobsPerSec);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      if (kind === 'on') heard = records;
+      else if (records !== 0) throw new Error(`events cost: ${records} records heard with publish off`);
+      await listener.end();
+      await b.done();
+    }
+  }
+  const label = { add1: ['add, batch 1', 'rows/s'], add100: ['add, batch 100', 'rows/s'], cycle: ['claim + complete, 4 workers, limit 10', 'jobs/s'] };
+  for (const key of keys) {
+    const off = median(results.off[key]);
+    const on = median(results.on[key]);
+    report(`events: ${label[key][0]}`, `${fmt(off)} vs ${fmt(on)} ${label[key][1]}`,
+      `publish false vs true; publishing costs ${fmt(((off - on) / off) * 100, 1)}%; median of ${RUNS}; one raw listener on the channel`);
+  }
+  report('events: records per run with publish true', fmt(heard), 'one per changed row: 11,000 adds, 21,000 claims, 21,000 completes');
+}
+
+/**
+ * One subscriber pod (a Queue with a `queue.cluster` listener, its store listening) while 8 producers on another store
+ * add 1000 rows per statement as fast as they can: the events per second it takes in, and whether its 10 000 backlog
+ * overflowed (a `resync`). Then the memory the 60 s dedupe window holds at that rate.
+ */
+async function eventsSubscriber(url: string): Promise<void> {
+  const TOTAL = 200_000;
+  const PRODUCERS = 8;
+  const b = await bench(url, { publish: true });
+  const sc = scope();
+  const sub = new PostgresStore({ connectionString: url, schema: b.schema });
+  const queue = new Queue(sc.queue, { store: sub, namespace: sc.namespace, logger: false, scheduler: { enabled: false } });
+  let added = 0;
+  let resyncs = 0;
+  let last = 0;
+  queue.cluster.on('*', (e) => {
+    if (e.event === 'added') added++;
+    else if (e.event === 'resync') resyncs++;
+    last = performance.now();
+  });
+  for (let i = 0; i < 500 && !queue.cluster.status().connected; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  let next = 0;
+  const t0 = performance.now();
+  await Promise.all(Array.from({ length: PRODUCERS }, async () => {
+    while (next < TOTAL) {
+      next += 1000;
+      await b.store.add(sc, Array.from({ length: 1000 }, () => job()));
+    }
+  }));
+  const wrote = performance.now();
+  const writeRate = next / ((wrote - t0) / 1000);
+  for (let quiet = 0; quiet < 20 && added < next; quiet++) await new Promise((resolve) => setTimeout(resolve, 100));
+  const took = (last - t0) / 1000;
+  const rate = added / took;
+  await queue.close();
+  await sub.close();
+  await b.done();
+  report(`events: one subscriber, ${PRODUCERS} producers adding 1000 rows per statement`, `${fmt(rate)} events/s`,
+    `${fmt(added)} of ${fmt(next)} added events received, ${resyncs} resync; producers wrote ${fmt(writeRate)} rows/s; last event ${ms(last - wrote)} after the last write`);
+  // the dedupe window: one id per event for 60 s, ids shaped as core makes them (namespace:queue:jobId:rev:event)
+  const held = Math.round(rate * 60);
+  const gc = (globalThis as { gc?: () => void }).gc;
+  const ids = new Map<string, number>();
+  gc?.();
+  const before = process.memoryUsage().heapUsed;
+  const sample = Math.min(held, 500_000);
+  for (let i = 0; i < sample; i++) ids.set(`${sc.namespace}:${sc.queue}:${randomUUID()}:${i % 7}:completed`, i);
+  gc?.();
+  const bytes = (process.memoryUsage().heapUsed - before) / sample;
+  report('events: dedupe window at that rate', `${fmt(held)} event ids in 60 s`,
+    `about ${fmt(bytes)} bytes each, ${fmt((bytes * held) / 1024 / 1024)} MB of heap (measured on ${fmt(sample)} ids)${gc ? '' : '; garbage included (run node with --expose-gc for live bytes)'}`);
+  ids.clear();
+}
+
 const pgServer = await server();
 try {
   const probe = new pg.Client({ connectionString: pgServer.url });
@@ -369,7 +470,13 @@ try {
   const sync = (await probe.query<{ synchronous_commit: string }>('SHOW synchronous_commit')).rows[0]?.synchronous_commit;
   await probe.end();
   console.error(`Postgres ${version} (${pgServer.source}), synchronous_commit ${sync}; ${cpus().length} × ${cpus()[0]?.model ?? 'cpu'}`);
-  for (const run of [claimThroughput, addThroughput, delayedLatency, renewLoad, batchSettlement, indexCost, unanalyzed]) await run(pgServer.url);
+  const groups = {
+    claim: [claimThroughput], add: [addThroughput], delayed: [delayedLatency], renew: [renewLoad], settle: [batchSettlement],
+    indexes: [indexCost], unanalyzed: [unanalyzed], events: [eventsCost, eventsSubscriber],
+  } as const;
+  const only = args.only?.split(',') ?? Object.keys(groups);
+  for (const name of only) if (!(name in groups)) throw new Error(`--only: no group ${name}`);
+  for (const name of only) for (const run of groups[name as keyof typeof groups]) await run(pgServer.url);
   console.log(`Postgres ${version} (${pgServer.source}), synchronous_commit ${sync}, Node ${process.version}, ${cpus().length} × ${cpus()[0]?.model ?? 'cpu'}\n`);
   console.log('| Benchmark | Result | Notes |\n|---|---|---|');
   for (const r of rows) console.log(`| ${r.bench} | ${r.result} | ${r.notes} |`);
