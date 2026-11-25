@@ -40,6 +40,9 @@ import { clockCte, epochMs } from './sql/clock.js';
 import { channelName } from './sql/ident.js';
 import { query } from './sql/query.js';
 
+/** Longest `podId` `open` takes, in UTF-8 bytes: with the ids, a record without progress stays far below the payload limit. */
+const MAX_POD_ID_BYTES = 200;
+
 const pools = new WeakMap<PostgresStore, Pool>();
 
 /** @internal Tests only: the pool an open store uses, or undefined when it is not open. */
@@ -97,9 +100,13 @@ export class PostgresStore implements Store {
   /**
    * Connects, checks the server version and the schema. Calling it again while open connects nothing more, but its
    * options apply from then on: `publish` (default `false`) sends an event record for each job transition, carrying
-   * `podId` (default the `applicationName`).
+   * `podId` (default the `applicationName`; at most 200 UTF-8 bytes).
    */
   async open(opts?: StoreOpenOptions): Promise<void> {
+    const podId: unknown = opts?.podId;
+    if (podId !== undefined && (typeof podId !== 'string' || Buffer.byteLength(podId, 'utf8') > MAX_POD_ID_BYTES)) {
+      throw new StoreRequestError(`podId must be a string of at most ${MAX_POD_ID_BYTES} UTF-8 bytes`, { operation: 'open' });
+    }
     this.#events = opts?.publish === true ? { podId: opts.podId ?? this.#opts.applicationName } : undefined;
     if (this.#closing) await this.#closing;
     if (this.#pool) return;

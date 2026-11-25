@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Scope, StoreEvent } from '../../src/store/contract.js';
+import { StoreRequestError } from '../../src/errors/catalog.js';
 import { MemoryStore } from '../../src/store/memory/memory-store.js';
 import { SCOPE, claimReq, fakeClock, newJob } from '../helpers/store.js';
 
@@ -47,6 +48,20 @@ describe('memstore (events)', () => {
     await store.add(SCOPE, [newJob()]);
     await tick();
     expect(events).toEqual([]);
+  });
+
+  it('memstore events: open refuses a podId over 200 UTF-8 bytes', async () => {
+    const store = new MemoryStore();
+    await expect(store.open({ publish: true, podId: 'p'.repeat(201) })).rejects.toBeInstanceOf(StoreRequestError);
+    // 101 two-byte characters: 202 bytes
+    await expect(store.open({ publish: true, podId: '\u00e9'.repeat(101) })).rejects.toBeInstanceOf(StoreRequestError);
+    await expect(store.open({ publish: true, podId: 42 as unknown as string })).rejects.toBeInstanceOf(StoreRequestError);
+    await store.open({ publish: true, podId: 'p'.repeat(200) });
+    const events: StoreEvent[] = [];
+    await store.subscribeEvents(SCOPE, { onEvent: (e) => void events.push(e), onStatus: () => {} });
+    await store.add(SCOPE, [newJob()]);
+    await tick();
+    expect(events.map((e) => e.podId)).toEqual(['p'.repeat(200)]);
   });
 
   it('memstore events: a refused or rolled-back atomic add publishes nothing', async () => {

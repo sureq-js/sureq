@@ -194,6 +194,12 @@ A job with a delay is `delayed`, not `waiting`, until it is due. That is expecte
 
 **Fix.** On `resync`, read again what you track with `getJob` or `getJobs`. Check `queue.cluster.status().mode`: `'polling'` on Postgres means the listener connection is down or `listen` is `false`. See [Cluster events](../02-guides/17-cluster-events.md#push-and-polling).
 
+### Writes on Postgres fail with "too many notifications in the NOTIFY queue"
+
+**Cause.** With cluster events published (the default), every changed job sends one Postgres notification. Postgres keeps notifications until every listening session has read them. A session that listens but stopped reading fills the server's notification queue, and once it is full every write that sends one fails at commit.
+
+**Fix.** Watch `SELECT pg_notification_queue_usage()` and alert well before it reaches 1. Find the session that stopped reading in `pg_stat_activity` (Postgres names it in its log once the queue is half full) and end it. Set `events: { publish: false }` on pods whose changes no pod listens to. See the [Postgres store README](https://github.com/sureq-js/sureq/blob/main/packages/postgres/README.md#the-notification-queue).
+
 ## Shutdown
 
 ### Pods are killed before shutdown ends, and jobs run again later

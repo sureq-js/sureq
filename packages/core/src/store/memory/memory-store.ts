@@ -24,7 +24,7 @@ import { DelayedHeap, OrderedIndex } from './ordered-index.js';
 import { canMove } from './transitions.js';
 import {
   bad, checkAdd, checkCancel, checkChangedSince, checkClaim, checkClean, checkComplete, checkDeleteSchedule, checkEnsureMeta, checkFail, checkFire, checkGetAttempts, checkId,
-  checkIdRequest, checkList, checkListDue, checkListSchedules, checkNamespace, checkObliterate, checkPaused, checkPutSchedule, checkRedrive, checkRelease, checkRenew,
+  checkIdRequest, checkList, checkListDue, checkListSchedules, checkNamespace, checkObliterate, checkPaused, checkPodId, checkPutSchedule, checkRedrive, checkRelease, checkRenew,
   checkScheduleKey, checkScope, checkSetProgress, checkStats, checkSweep, checkUpdate, checkRegisterWorker, checkHeartbeatWorker, checkWorkerId,
   checkListWorkers, checkPurgeWorkers, isBatchFire,
 } from './validate.js';
@@ -164,11 +164,13 @@ export class MemoryStore implements Store {
 
   /**
    * Start serving calls. Nothing to connect to; calls before `open` throw `StoreRequestError`.
-   * `publish` (default `false`) turns event publishing on; `podId` (default `'memory'`) is stamped on every event.
+   * `publish` (default `false`) turns event publishing on; `podId` (default `'memory'`, at most 200 UTF-8 bytes) is
+   * stamped on every event.
    * @beta
    */
   async open(opts?: StoreOpenOptions): Promise<void> {
     return this.#run('open', () => {
+      checkPodId(opts?.podId);
       this.#bus.configure({ publish: opts?.publish ?? false, podId: opts?.podId ?? 'memory' });
       this.#opened = true;
     });

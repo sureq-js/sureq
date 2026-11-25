@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
-import type { AddOutcome, JobRecord, NewJob, NewSchedule, Scope } from '@sureq/core';
+import { StoreRequestError, type AddOutcome, type JobRecord, type NewJob, type NewSchedule, type Scope } from '@sureq/core';
 import { migrate } from '../src/migrations/runner.js';
 import { channelName } from '../src/sql/ident.js';
 import { PostgresStore } from '../src/store.js';
@@ -330,6 +330,19 @@ describe('pg events', () => {
       const e = await h.take(a.id, 'complete');
       expect(e).toMatchObject({ t: 'ev', q: sc.queue, p: 'A', f: 'active', s: 'completed', w: 'w1', v: lease.rev + 1, a: 1 });
     });
+  });
+
+  it('pg events: open refuses a podId over 200 UTF-8 bytes', async () => {
+    const other = new PostgresStore({ pool, schema, listen: false });
+    try {
+      await expect(other.open({ publish: true, podId: 'p'.repeat(201) })).rejects.toBeInstanceOf(StoreRequestError);
+      // 101 two-byte characters: 202 bytes
+      await expect(other.open({ publish: true, podId: '\u00e9'.repeat(101) })).rejects.toBeInstanceOf(StoreRequestError);
+      await expect(other.open({ publish: true, podId: 42 as unknown as string })).rejects.toBeInstanceOf(StoreRequestError);
+      await other.open({ publish: true, podId: 'p'.repeat(200) });
+    } finally {
+      await other.close();
+    }
   });
 
   it('pg events: a later open applies its options and the podId defaults to the applicationName', async () => {

@@ -124,6 +124,22 @@ data, a result or an error. A progress value that would make it 8000 bytes or mo
 - Publishing costs some write throughput. Set `events: { publish: false }` on the queues of pods whose changes nobody
   listens to.
 
+### The notification queue
+
+With publishing on, every changed job sends one notification, and Postgres keeps each notification in its notification
+queue (8 GB by default) until every session that listens on the database has read it. A session that runs `LISTEN` and
+then stops reading (a hung process, a client stuck in a long transaction) holds the queue for everyone. When the queue
+is full, every transaction that sends a notification fails at commit, so adds, claims and completes fail on every pod
+that publishes.
+
+- Watch `SELECT pg_notification_queue_usage()` (0 to 1) and alert well before 1. Postgres also logs a warning once the
+  queue is half full, naming the process that holds it.
+- Find the session that holds it with `pg_stat_activity` and end it with `pg_terminate_backend`.
+- Turn publishing off (`events: { publish: false }`) on pods whose changes no pod listens to: they then send no
+  notifications for events at all.
+
+`podId` (`open`'s pod name, `applicationName` by default) may be at most 200 UTF-8 bytes; `open` refuses a longer one.
+
 ## Limits
 
 Counts and versions are stored as `integer` columns, so they range from -2147483648 to 2147483647: `priority`,

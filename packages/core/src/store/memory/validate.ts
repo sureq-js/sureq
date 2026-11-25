@@ -98,6 +98,16 @@ export function checkScope(op: StoreOp, scope: unknown): asserts scope is Scope 
   }
 }
 
+/** Longest `podId` `open` takes, in UTF-8 bytes. */
+export const MAX_POD_ID_BYTES = 200;
+
+/** `open`'s `podId`, when given: a string of at most MAX_POD_ID_BYTES UTF-8 bytes. */
+export function checkPodId(podId: unknown): void {
+  if (podId === undefined) return;
+  if (typeof podId !== 'string') bad('open', 'podId must be a string');
+  if (encoder.encode(podId).length > MAX_POD_ID_BYTES) bad('open', `podId must be at most ${MAX_POD_ID_BYTES} UTF-8 bytes`);
+}
+
 /** A non-empty string, at most `maxIdBytes` UTF-8 bytes when given. */
 export function checkId(op: StoreOp, id: unknown, maxIdBytes?: number, name = 'id'): asserts id is string {
   if (typeof id !== 'string' || id === '') bad(op, `${name} must be a non-empty string`);
