@@ -19,3 +19,10 @@ First release of the Postgres store.
   such as a server newer than the newest tested major or `synchronous_commit = off`. Core has no channel for store
   warnings, so the store reports them through this option; by default they are dropped.
 - `close()` waits a bounded time for the requests still queued, then ends the pool it created.
+- Cluster events: the store declares `events` (unless `listen: false`) and `changeFeed`. Every write that changes a
+  job sends one record per changed job with `pg_notify` on the queue's channel, in the same statement or transaction,
+  so a record goes out only when the write commits. A record names the job, op, states, revision, attempt, pod and
+  worker, never job data, a result or an error; a progress value that would reach 8000 bytes is left out.
+  `subscribeEvents` runs over the listener connection the wake-ups use, and reports a gap when it reconnects.
+  `changedSince` reads `jobs_changed`, an index on each job's last change time and id, with an opaque cursor that
+  never expires. With `listen: false` the store's queues get cluster events by polling, and it still publishes.

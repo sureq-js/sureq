@@ -9,6 +9,9 @@ All notable changes to `@sureq/store-test`, the conformance suite for SureQ stor
 **Added**
 - `workers: re-register keeps the first startedAt`: registering again under the same id keeps the record's `startedAt` and replaces everything else; a record that is gone starts over.
 - The `reserved` group: reserved job and schedule fields and `ext` kept unchanged, release reasons, `dataVersion` patch, `pausedMs` on attempts, schedule `firstJob`, batch and ending fires, and unknown request fields rejected with `StoreRequestError`. A store written against 1.0 must keep the reserved fields and reject unknown fields to pass it.
+- The `events` group, run only for a store that declares `capabilities.events`: a record reaches a subscriber on another store object after the write, with the `op`, `from`, `to`, `reason`, `rev`, `attempt`, `workerId` and `podId` the store contract lists for each write; nothing for a refused write, a store opened with `publish: false`, or a `setProgress` with `publish: false`; and only the subscriber's own queue.
+- The `changefeed` group, run only for a store that declares `capabilities.changeFeed`: `changedSince` in change order, a cursor that resumes after what it covered, `lookbackMs`, paging that ends with `more: false`, and a malformed cursor refused with `StoreRequestError`.
+- Both groups are gated: for a store without the flag their tests are skipped as not applicable, and the run can still be conformant.
 
 **Fixed**
 - `dlq: list filters by reason, age and name in dead-letter order` failed now and then on stores whose concurrent adds can commit out of order, such as SQL stores. It added its five jobs at once and then labelled them by `seq`, so the labels could stop matching the names and priorities. It now adds them one at a time.
