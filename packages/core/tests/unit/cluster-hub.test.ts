@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ClusterHub, DEDUPE_CAP, DEDUPE_WINDOW_MS } from '../../src/events/cluster-hub.js';
 import type { ClusterEvent } from '../../src/events/cluster-types.js';
+import type { StoreClient } from '../../src/store/client.js';
 import type { ErrorEvent } from '../../src/events/types.js';
 import { Queue } from '../../src/queue/queue.js';
 import type { QueueOptions } from '../../src/queue/options.js';
@@ -96,6 +98,46 @@ describe('cluster hub', () => {
     await vi.waitFor(() => expect(heard).toHaveLength(1));
     await settle();
     expect(heard.map((e) => [e.queue, e.jobId])).toEqual([['ev', job.id]]);
+  });
+
+  it('events: the dedupe set keeps at most 100000 ids and evicts the oldest first', async () => {
+    // accept() needs nothing of the client: the hub is never retained here.
+    const hub = new ClusterHub({} as StoreClient, { namespace: 'ns', queue: 'q' });
+    const got: string[] = [];
+    hub.onEvent((e) => void got.push(e.eventId));
+    const at = (i: number): ClusterEvent => ({ eventId: `id-${i}`, event: 'added', queue: 'q', at: 1, origin: { podId: 'p' } });
+    expect(DEDUPE_CAP).toBe(100_000);
+    // In chunks below the backlog cap, so nothing is dropped from delivery.
+    for (let i = 0; i < DEDUPE_CAP + 10; i++) {
+      hub.accept(at(i));
+      if (i % 5000 === 0) await hub.settle();
+    }
+    await hub.settle();
+    expect(hub.dedupeSize).toBe(DEDUPE_CAP);
+    expect(got).toHaveLength(DEDUPE_CAP + 10);
+    got.length = 0;
+    // id-0 was evicted, so it is new again; the newest id is still a repeat.
+    hub.accept(at(0));
+    hub.accept(at(DEDUPE_CAP + 9));
+    await hub.settle();
+    expect(got).toEqual(['id-0']);
+    expect(hub.dedupeSize).toBe(DEDUPE_CAP);
+  });
+
+  it('events: an id seen longer than the dedupe window ago is delivered again', async () => {
+    useFakeTime();
+    const hub = new ClusterHub({} as StoreClient, { namespace: 'ns', queue: 'q' });
+    const got: string[] = [];
+    hub.onEvent((e) => void got.push(e.eventId));
+    const e: ClusterEvent = { eventId: 'one', event: 'added', queue: 'q', at: 1, origin: { podId: 'p' } };
+    hub.accept(e);
+    await vi.advanceTimersByTimeAsync(DEDUPE_WINDOW_MS - 1);
+    hub.accept(e);
+    await vi.advanceTimersByTimeAsync(1);
+    hub.accept(e);
+    await hub.settle();
+    expect(got).toEqual(['one', 'one']);
+    expect(hub.dedupeSize).toBe(1);
   });
 
   it('events: backlog over 10000 drops oldest and raises resync', async () => {

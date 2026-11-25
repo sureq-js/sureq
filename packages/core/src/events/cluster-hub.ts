@@ -10,6 +10,8 @@ import type { Unsubscribe } from './types.js';
 
 /** An event id seen this recently (pod-monotonic ms) is a repeat and is dropped. */
 export const DEDUPE_WINDOW_MS = 60_000;
+/** Most event ids remembered for dedupe; past it the oldest is forgotten, even inside the window. */
+export const DEDUPE_CAP = 100_000;
 /** Most events waiting for delivery; past it the oldest are dropped and one `resync` is delivered. */
 export const BACKLOG_CAP = 10_000;
 /** The default of `events.pollIntervalMs`. */
@@ -43,7 +45,7 @@ export class ClusterHub {
   #retains = 0;
   readonly #sinks = new Set<(e: ClusterEvent) => void>();
   readonly #reporters = new Set<(e: SureQError, operation: string) => void>();
-  /** Event id → when it was first seen (pod-monotonic ms), oldest first. */
+  /** Event id → when it was first seen (pod-monotonic ms), oldest first; at most DEDUPE_CAP entries. */
   readonly #seen = new Map<string, number>();
   /** Undelivered events from `#head` on. */
   #backlog: ClusterEvent[] = [];
@@ -92,6 +94,11 @@ export class ClusterHub {
     if (--this.#retains === 0) this.#sync();
   }
 
+  /** How many event ids dedupe remembers now. */
+  get dedupeSize(): number {
+    return this.#seen.size;
+  }
+
   /** Receive every event this hub delivers. The sink must not throw. */
   onEvent(fn: (e: ClusterEvent) => void): Unsubscribe {
     this.#sinks.add(fn);
@@ -125,8 +132,8 @@ export class ClusterHub {
   }
 
   /**
-   * Take one observed event: dropped when its id was seen in the last DEDUPE_WINDOW_MS, else queued for delivery.
-   * The push path and the polling fallback call it.
+   * Take one observed event: dropped when its id was seen in the last DEDUPE_WINDOW_MS (among the last DEDUPE_CAP
+   * ids), else queued for delivery. The push path and the polling fallback call it.
    */
   accept(e: ClusterEvent): void {
     const now = platform.monotonicMs();
@@ -135,6 +142,7 @@ export class ClusterHub {
       this.#seen.delete(id);
     }
     if (this.#seen.has(e.eventId)) return;
+    if (this.#seen.size >= DEDUPE_CAP) this.#seen.delete(this.#seen.keys().next().value!);
     this.#seen.set(e.eventId, now);
     if (this.#lastEventAt === undefined || e.at > this.#lastEventAt) this.#lastEventAt = e.at;
     this.#enqueue(e);
