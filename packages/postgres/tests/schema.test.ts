@@ -123,6 +123,15 @@ describe('schema', () => {
     }
   });
 
+  it('migrations: jobs_changed orders a queue by updated_at, then id', async () => {
+    const schema = await migrated();
+    const { rows } = await pool.query<{ indexdef: string }>(
+      `SELECT indexdef FROM pg_indexes WHERE schemaname = $1 AND indexname = 'jobs_changed'`,
+      [schema],
+    );
+    expect(rows[0]?.indexdef).toMatch(/\(namespace, queue, updated_at, id\)$/);
+  });
+
   it('migrations: migration 0001 gives every store record field a column of the right type', async () => {
     const schema = await migrated();
     const { rows } = await pool.query<{ table_name: string; column_name: string; udt_name: string }>(

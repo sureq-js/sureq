@@ -204,13 +204,13 @@ export async function update(ctx: AdminContext, scope: Scope, req: UpdateRequest
       : patch.delayMs !== undefined
         ? `${NOW_MS} + ${arg(patch.delayMs, 'bigint')}`
         : 'NULL::bigint';
-  const set = [`rev = j.rev + 1`];
+  const set = [`rev = j.rev + 1`, `updated_at = ${T}`];
   if (patch.data !== undefined) set.push(`data = ${arg(encodePayload(patch.data), 'bytea')}`);
   if (patch.priority !== undefined) set.push(`priority = ${arg(patch.priority, 'int')}`);
   if (patch.dataVersion !== undefined) set.push(`data_version = ${arg(patch.dataVersion, 'int')}`);
   if (patch.runAt !== undefined || patch.delayMs !== undefined) {
     const to = `CASE WHEN g.run_at_ms > ${NOW_MS} THEN 'delayed' ELSE 'waiting' END`;
-    set.push(`run_at = ${fromMs('g.run_at_ms')}`, `state = ${to}`, `updated_at = CASE WHEN j.state = ${to} THEN j.updated_at ELSE ${T} END`);
+    set.push(`run_at = ${fromMs('g.run_at_ms')}`, `state = ${to}`);
   }
   const expected = arg(req.expectedRev, 'bigint');
   const sql = `WITH ${clock},

@@ -207,7 +207,7 @@ describe('lifecycle', () => {
     const store = new PostgresStore({ pool, schema });
     expect(store.contractVersion).toBe(1);
     expect(store.capabilities).toMatchObject({
-      transactions: true, skipLocked: true, notify: true, ttl: false, durable: true, shared: true, changeFeed: false,
+      transactions: true, skipLocked: true, notify: true, ttl: false, durable: true, shared: true, changeFeed: true,
       externalTransaction: false, migrations: true, singleNode: false, claimConstraints: false, boundedAdd: false, patch: false,
       deadlines: false, queueRecords: false, flows: false, logs: false, archive: false, audit: false, metricsHistory: false,
       listIds: false, limits: { maxIdBytes: 255, maxClaimLimit: 1000 },

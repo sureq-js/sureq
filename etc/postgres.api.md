@@ -7,6 +7,8 @@
 import { AddOutcome } from '@sureq/core';
 import { CancelRequest } from '@sureq/core';
 import { CancelResult } from '@sureq/core';
+import { ChangedSinceRequest } from '@sureq/core';
+import { ChangedSinceResult } from '@sureq/core';
 import { ClaimRequest } from '@sureq/core';
 import { ClaimResult } from '@sureq/core';
 import { CleanRequest } from '@sureq/core';
@@ -101,6 +103,7 @@ export class PostgresStore implements Store {
     }): Promise<AddOutcome[]>;
     cancel(scope: Scope, req: CancelRequest): Promise<CancelResult>;
     readonly capabilities: StoreCapabilities;
+    changedSince(scope: Scope, req: ChangedSinceRequest): Promise<ChangedSinceResult>;
     claim(scope: Scope, req: ClaimRequest): Promise<ClaimResult>;
     clean(scope: Scope, req: CleanRequest): Promise<CleanResult>;
     close(): Promise<void>;

@@ -96,7 +96,7 @@ CREATE INDEX jobs_dead ON jobs (namespace, queue, dead_letter_at, seq) WHERE dea
 -- Superseded rows by the id they had before the move to `id#<seq>`: clean deletes those of a job it deletes, and
 -- retention finds the queue's superseded rows here.
 CREATE INDEX jobs_superseded ON jobs (namespace, queue, (left(id, -(length(seq::text) + 1)))) WHERE superseded;
-CREATE INDEX jobs_changed ON jobs (namespace, queue, updated_at);
+CREATE INDEX jobs_changed ON jobs (namespace, queue, updated_at, id);
 
 -- Attempt history. Keyed by token, which never repeats; deleting a job deletes its history.
 CREATE TABLE attempts (

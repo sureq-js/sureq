@@ -2,7 +2,7 @@ import type pg from 'pg';
 import type { Pool } from 'pg';
 import { StoreRequestError, defineCapabilities } from '@sureq/core';
 import type {
-  AddOutcome, CancelRequest, CancelResult, ClaimRequest, ClaimResult, CleanRequest, CleanResult, CompleteRequest, CompleteResult,
+  AddOutcome, CancelRequest, CancelResult, ChangedSinceRequest, ChangedSinceResult, ClaimRequest, ClaimResult, CleanRequest, CleanResult, CompleteRequest, CompleteResult,
   DeleteScheduleRequest, DeleteScheduleResult, EnsureNamespaceMetaRequest, EnsureNamespaceMetaResult, FailRequest, FailResult,
   FireScheduleBatchRequest, FireScheduleRequest, FireScheduleResult, GetAttemptsRequest, GetAttemptsResult, HeartbeatWorkerRequest,
   JobCounts, JobRecord, ListDueSchedulesResult, ListRequest, ListSchedulesRequest, ListSchedulesResult, ListWorkersResult,
@@ -19,6 +19,7 @@ import { verify } from './migrations/runner.js';
 import { Listener, WakeCoalescer, listenerConfig } from './notify.js';
 import { add } from './ops/add.js';
 import { cancel, remove, update, type AdminContext } from './ops/admin.js';
+import { changedSince } from './ops/changes.js';
 import { claim, isPaused, setPaused } from './ops/claim.js';
 import { clean } from './ops/clean.js';
 import { renew, setProgress } from './ops/fenced.js';
@@ -84,7 +85,7 @@ export class PostgresStore implements Store {
       ttl: false,
       durable: true,
       shared: true,
-      changeFeed: false,
+      changeFeed: true,
       externalTransaction: false,
       migrations: true,
       singleNode: false,
@@ -271,6 +272,10 @@ export class PostgresStore implements Store {
   /** The queue's pause flag. */
   async isPaused(scope: Scope): Promise<boolean> {
     return isPaused(this.#admin('isPaused'), scope);
+  }
+  /** One page of the jobs changed since `cursor`, each at its latest state, from `updated_at`. Never expires. */
+  async changedSince(scope: Scope, req: ChangedSinceRequest): Promise<ChangedSinceResult> {
+    return changedSince(this.#admin('changedSince'), scope, req);
   }
   /** Counts, the oldest claimable waiting `runAt` (null while paused), the dead letters and store time, from one statement. */
   async stats(scope: Scope, req: Record<string, never>): Promise<StatsResult> {

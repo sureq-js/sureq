@@ -1,6 +1,6 @@
 import { EXT_MAX_BYTES, StoreRequestError } from '@sureq/core';
 import type {
-  CancelRequest, ClaimRequest, CleanRequest, CompleteRequest, FailRequest, GetAttemptsRequest, ListRequest, NewJob, ObliterateRequest,
+  CancelRequest, ChangedSinceRequest, ClaimRequest, CleanRequest, CompleteRequest, FailRequest, GetAttemptsRequest, ListRequest, NewJob, ObliterateRequest,
   Payload, RedriveRequest, ReleaseRequest, RenewRequest, Scope, SetProgressRequest, SweepRequest, UpdateRequest,
 } from '@sureq/core';
 
@@ -433,4 +433,15 @@ export function checkGetAttempts(scope: unknown, req: unknown): asserts req is G
   if (cursor !== undefined && (typeof cursor !== 'string' || !/^\d{1,16}$/.test(cursor) || !Number.isSafeInteger(Number(cursor)))) {
     bad(op, 'cursor must be a decimal token');
   }
+}
+
+const CHANGED_SINCE_KEYS = ['cursor', 'limit', 'lookbackMs'];
+
+/** Checks a `changedSince` request: the cursor a string or null (its shape is checked where it is read), limit 1 to 1000, lookbackMs 0 or more. */
+export function checkChangedSince(scope: unknown, req: unknown): asserts req is ChangedSinceRequest {
+  checkScope('changedSince', scope);
+  fields('changedSince', 'request', req, CHANGED_SINCE_KEYS);
+  if (req['cursor'] !== null && typeof req['cursor'] !== 'string') bad('changedSince', 'cursor must be a string or null');
+  int('changedSince', 'limit', req['limit'], 1, 1000);
+  int('changedSince', 'lookbackMs', req['lookbackMs'], 0);
 }
