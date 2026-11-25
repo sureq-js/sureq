@@ -11,6 +11,7 @@ All notable changes to `@sureq/store-test`, the conformance suite for SureQ stor
 - The `reserved` group: reserved job and schedule fields and `ext` kept unchanged, release reasons, `dataVersion` patch, `pausedMs` on attempts, schedule `firstJob`, batch and ending fires, and unknown request fields rejected with `StoreRequestError`. A store written against 1.0 must keep the reserved fields and reject unknown fields to pass it.
 - The `events` group, run only for a store that declares `capabilities.events`: a record reaches a subscriber on another store object after the write, with the `op`, `from`, `to`, `reason`, `rev`, `attempt`, `workerId` and `podId` the store contract lists for each write; nothing for a refused write, a store opened with `publish: false`, or a `setProgress` with `publish: false`; and only the subscriber's own queue.
 - The `changefeed` group, run only for a store that declares `capabilities.changeFeed`: `changedSince` in change order, a cursor that resumes after what it covered, `lookbackMs`, paging that ends with `more: false`, and a malformed cursor refused with `StoreRequestError`.
+- Every `changefeed` test first checks that the store has a `changedSince` method, so a store that declares `changeFeed` without one fails with a clear message.
 - Both groups are gated: for a store without the flag their tests are skipped as not applicable, and the run can still be conformant.
 
 **Fixed**

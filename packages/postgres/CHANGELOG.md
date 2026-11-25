@@ -26,3 +26,5 @@ First release of the Postgres store.
   `subscribeEvents` runs over the listener connection the wake-ups use, and reports a gap when it reconnects.
   `changedSince` reads `jobs_changed`, an index on each job's last change time and id, with an opaque cursor that
   never expires. With `listen: false` the store's queues get cluster events by polling, and it still publishes.
+  `open` refuses a `podId` over 200 UTF-8 bytes. A listener that stops reading fills the server's notification queue,
+  and then every write that notifies fails at commit: the README says how to watch `pg_notification_queue_usage()`.
