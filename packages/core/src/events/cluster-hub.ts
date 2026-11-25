@@ -4,6 +4,7 @@ import { MAX_TIMER_MS, platform, type Timer } from '../platform/index.js';
 import type { StoreClient } from '../store/client.js';
 import type { Scope, StoreEvent } from '../store/contract.js';
 import { clusterEventsOf } from './cluster-map.js';
+import { ClusterPoller } from './cluster-poller.js';
 import type { ClusterEvent, ClusterStatus } from './cluster-types.js';
 import type { Unsubscribe } from './types.js';
 
@@ -11,6 +12,8 @@ import type { Unsubscribe } from './types.js';
 export const DEDUPE_WINDOW_MS = 60_000;
 /** Most events waiting for delivery; past it the oldest are dropped and one `resync` is delivered. */
 export const BACKLOG_CAP = 10_000;
+/** The default of `events.pollIntervalMs`. */
+const POLL_INTERVAL_MS = 2000;
 /** Most events delivered in one macrotask turn, so a burst never holds the event loop. */
 const BATCH = 1000;
 
@@ -31,14 +34,15 @@ interface Subscription {
 /**
  * The cluster event feed of one store client and scope, shared by every queue object of this pod on that scope.
  * It holds the store subscription while anything retains it, drops repeated event ids, and delivers to its sinks
- * on a later tick, in batches, through a capped backlog.
+ * on a later tick, in batches, through a capped backlog. When the store cannot push events (no `events`, or the
+ * subscription down for longer than the poll interval) it polls the store's change feed instead.
  */
 export class ClusterHub {
   readonly #client: StoreClient;
   readonly #scope: Scope;
   #retains = 0;
   readonly #sinks = new Set<(e: ClusterEvent) => void>();
-  readonly #reporters = new Set<(e: SureQError) => void>();
+  readonly #reporters = new Set<(e: SureQError, operation: string) => void>();
   /** Event id → when it was first seen (pod-monotonic ms), oldest first. */
   readonly #seen = new Map<string, number>();
   /** Undelivered events from `#head` on. */
@@ -51,8 +55,10 @@ export class ClusterHub {
   /** The releases of dropped subscriptions still under way; each settles on its own. */
   readonly #drops = new Set<Promise<void>>();
   #connected = false;
-  /** Set by the polling fallback while it runs; mode `'polling'`. */
-  #polling = false;
+  #pollIntervalMs: number | undefined;
+  readonly #poller: ClusterPoller;
+  /** Runs while the subscription is not connected; when it fires, polling starts. */
+  #downTimer: Timer | undefined;
   #lastEventAt: number | undefined;
   #resyncs = 0;
   /** Store time minus pod-monotonic time, read when subscribing, for the `at` of a `resync`. */
@@ -61,6 +67,18 @@ export class ClusterHub {
   constructor(client: StoreClient, scope: Scope) {
     this.#client = client;
     this.#scope = scope;
+    this.#poller = new ClusterPoller({
+      client, scope,
+      intervalMs: () => this.#pollIntervalMs ?? POLL_INTERVAL_MS,
+      accept: (e) => this.accept(e),
+      expired: () => this.#enqueue(this.#resync()),
+      report: (e) => this.#report(e, 'changedSince'),
+    });
+  }
+
+  /** Set the poll interval; the first caller wins, so later queues on the same scope do not change it. */
+  configure(pollIntervalMs: number): void {
+    this.#pollIntervalMs ??= pollIntervalMs;
   }
 
   /** One more reason to listen (a cluster listener, a pending `finished()`); the first opens the subscription. */
@@ -80,8 +98,8 @@ export class ClusterHub {
     return () => void this.#sinks.delete(fn);
   }
 
-  /** Receive the subscription's store failures (one per failure streak). */
-  onError(fn: (e: SureQError) => void): Unsubscribe {
+  /** Receive the store failures of the subscription and of polling (one per failure streak), with the failed operation. */
+  onError(fn: (e: SureQError, operation: string) => void): Unsubscribe {
     this.#reporters.add(fn);
     return () => void this.#reporters.delete(fn);
   }
@@ -90,7 +108,9 @@ export class ClusterHub {
     const { events, changeFeed } = this.#client.capabilities;
     const last = this.#lastEventAt === undefined ? {} : { lastEventAt: this.#lastEventAt };
     if (!events && !changeFeed) return { mode: 'off', connected: false, ...last };
-    return { mode: this.#polling ? 'polling' : 'notify', connected: this.#connected, ...last };
+    // A store without live events only ever polls.
+    if (this.#poller.running || !events) return { mode: 'polling', connected: this.#poller.connected, ...last };
+    return { mode: 'notify', connected: this.#connected, ...last };
   }
 
   /**
@@ -106,7 +126,7 @@ export class ClusterHub {
 
   /**
    * Take one observed event: dropped when its id was seen in the last DEDUPE_WINDOW_MS, else queued for delivery.
-   * The push path calls it; so will the polling fallback.
+   * The push path and the polling fallback call it.
    */
   accept(e: ClusterEvent): void {
     const now = platform.monotonicMs();
@@ -120,9 +140,13 @@ export class ClusterHub {
     this.#enqueue(e);
   }
 
-  /** Hold the subscription while retained and the store pushes events. */
+  /** While retained: hold the subscription when the store pushes events, else poll its change feed. */
   #sync(): void {
-    const want = this.#retains > 0 && this.#client.capabilities.events;
+    const { events, changeFeed } = this.#client.capabilities;
+    const retained = this.#retains > 0;
+    if (retained && !events && changeFeed) this.#poller.start();
+    if (!retained) this.#stopFallback();
+    const want = retained && events;
     if (want && !this.#sub) this.#subscribe();
     else if (!want && this.#sub) {
       const sub = this.#sub;
@@ -130,6 +154,7 @@ export class ClusterHub {
       sub.stopped = true;
       sub.retry?.cancel();
       this.#connected = false;
+      this.#stopFallback();
       // A subscribe in flight releases itself when it lands; a failed one holds nothing.
       if (!sub.unsubscribe) {
         sub.live = false;
@@ -145,6 +170,8 @@ export class ClusterHub {
   #subscribe(): void {
     const sub: Subscription = { stopped: false, live: true, failures: 0, reported: false, owesResync: false };
     this.#sub = sub;
+    // Not connected until the store says so: a subscribe that hangs counts as down too.
+    this.#armFallback();
     const attempt = async (): Promise<void> => {
       sub.retry = undefined;
       // Handlers of an attempt that timed out stay deaf, even if the store answers late.
@@ -171,7 +198,7 @@ export class ClusterHub {
         own.live = false;
         sub.owesResync = false;
         if (sub.stopped) return;
-        if (!sub.reported) this.#report(wrapStoreError('subscribeEvents', e));
+        if (!sub.reported) this.#report(wrapStoreError('subscribeEvents', e), 'subscribeEvents');
         sub.reported = true;
         this.#onDisconnected();
         sub.retry = platform.setTimer(() => void attempt(), this.#retryDelay(sub.failures++));
@@ -193,7 +220,7 @@ export class ClusterHub {
     try {
       await unsubscribe?.();
     } catch (e) {
-      this.#report(wrapStoreError('subscribeEvents', e));
+      this.#report(wrapStoreError('subscribeEvents', e), 'subscribeEvents');
     } finally {
       sub.live = false;
     }
@@ -211,14 +238,30 @@ export class ClusterHub {
     if (gap) this.#enqueue(this.#resync());
   }
 
-  /** The subscription is up. The polling fallback stops here. */
+  /** The subscription is up: the polling fallback stops. */
   #onConnected(): void {
     this.#connected = true;
+    this.#stopFallback();
   }
 
-  /** The subscription failed or dropped. The polling fallback starts here. */
+  /** The subscription failed or dropped: polling starts once it has been down for the poll interval. */
   #onDisconnected(): void {
     this.#connected = false;
+    this.#armFallback();
+  }
+
+  #armFallback(): void {
+    if (!this.#client.capabilities.changeFeed || !this.#sub || this.#downTimer || this.#poller.running) return;
+    this.#downTimer = platform.setTimer(() => {
+      this.#downTimer = undefined;
+      this.#poller.start();
+    }, this.#pollIntervalMs ?? POLL_INTERVAL_MS);
+  }
+
+  #stopFallback(): void {
+    this.#downTimer?.cancel();
+    this.#downTimer = undefined;
+    this.#poller.stop();
   }
 
   #receive(r: StoreEvent): void {
@@ -290,10 +333,10 @@ export class ClusterHub {
     }
   }
 
-  #report(e: SureQError): void {
+  #report(e: SureQError, operation: string): void {
     for (const fn of [...this.#reporters]) {
       try {
-        fn(e);
+        fn(e, operation);
       } catch {
         // A reporter never throws; nothing else to tell.
       }

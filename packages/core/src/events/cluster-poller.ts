@@ -1,0 +1,107 @@
+import type { SureQError } from '../errors/base.js';
+import { wrapStoreError } from '../errors/store.js';
+import { platform, type Timer } from '../platform/index.js';
+import type { StoreClient } from '../store/client.js';
+import type { Scope } from '../store/contract.js';
+import { polledEventOf } from './cluster-map.js';
+import type { ClusterEvent } from './cluster-types.js';
+
+/** How far back each polling round looks from its cursor, so a write that committed late is still seen. */
+export const POLL_LOOKBACK_MS = 5000;
+/** Most changes asked for per page. */
+export const POLL_LIMIT = 500;
+
+/** What the poller needs from its hub. */
+export interface PollerDeps {
+  client: StoreClient;
+  scope: Scope;
+  /** The wait between rounds. */
+  intervalMs(): number;
+  /** Take one observed event (the hub drops repeats by `eventId`). */
+  accept(e: ClusterEvent): void;
+  /** The store can no longer resume from the cursor: events may have been missed. */
+  expired(): void;
+  /** A failed round, once per failure streak. */
+  report(e: SureQError): void;
+}
+
+/**
+ * Polls the store's change feed and hands each change on as a state observation. Each round asks once with the saved
+ * cursor and a 5 s lookback, then without lookback while pages come back full; the next round starts one interval
+ * after a round ends, so rounds never overlap.
+ */
+export class ClusterPoller {
+  readonly #deps: PollerDeps;
+  #cursor: string | null = null;
+  #timer: Timer | undefined;
+  /** Bumped on every start and stop, so a round still in flight from an earlier run changes nothing when it lands. */
+  #run = 0;
+  #running = false;
+  #ok = false;
+  #failing = false;
+
+  constructor(deps: PollerDeps) {
+    this.#deps = deps;
+  }
+
+  get running(): boolean {
+    return this.#running;
+  }
+
+  /** The last round succeeded. */
+  get connected(): boolean {
+    return this.#ok;
+  }
+
+  /** Start polling from store now minus the lookback; the first round runs at once. */
+  start(): void {
+    if (this.#running) return;
+    this.#running = true;
+    this.#cursor = null;
+    this.#ok = this.#failing = false;
+    void this.#round(++this.#run);
+  }
+
+  /** Stop polling; a later start does not resume from this run's cursor. */
+  stop(): void {
+    if (!this.#running) return;
+    this.#running = false;
+    this.#run++;
+    this.#timer?.cancel();
+    this.#timer = undefined;
+    this.#cursor = null;
+    this.#ok = this.#failing = false;
+  }
+
+  async #round(run: number): Promise<void> {
+    this.#timer = undefined;
+    const { client, scope } = this.#deps;
+    try {
+      let lookbackMs = POLL_LOOKBACK_MS;
+      for (;;) {
+        const r = await client.changedSince(scope, { cursor: this.#cursor, limit: POLL_LIMIT, lookbackMs });
+        if (run !== this.#run) return;
+        if (r.expired) {
+          this.#cursor = null;
+          this.#deps.expired();
+          break;
+        }
+        for (const c of r.changes) {
+          const e = polledEventOf(scope.namespace, scope.queue, c);
+          if (e) this.#deps.accept(e);
+        }
+        this.#cursor = r.cursor;
+        if (!r.more) break;
+        lookbackMs = 0;
+      }
+      this.#ok = true;
+      this.#failing = false;
+    } catch (e) {
+      if (run !== this.#run) return;
+      this.#ok = false;
+      if (!this.#failing) this.#deps.report(wrapStoreError('changedSince', e));
+      this.#failing = true;
+    }
+    this.#timer = platform.setTimer(() => void this.#round(run), this.#deps.intervalMs());
+  }
+}

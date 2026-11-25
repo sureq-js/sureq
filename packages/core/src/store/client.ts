@@ -4,7 +4,7 @@ import { wrapStoreError } from '../errors/store.js';
 import type { Unsubscribe } from '../events/types.js';
 import { FORMAT_SUPPORT, SUREQ_VERSION, metaError, type FormatSupport } from '../format/support.js';
 import { readCapabilities, type ReadCapabilities, type StoreCapabilities } from './capabilities.js';
-import { SUPPORTED_CONTRACT_VERSIONS, type Scope, type Store, type StoreEventHandlers } from './contract.js';
+import { SUPPORTED_CONTRACT_VERSIONS, type ChangedSinceRequest, type ChangedSinceResult, type Scope, type Store, type StoreEventHandlers } from './contract.js';
 import { uuidv7 } from '../util/uuidv7.js';
 import { MAX_TIMER_MS, platform, type Timer } from '../platform/index.js';
 
@@ -226,9 +226,25 @@ export class StoreClient {
    * answer is dropped.
    */
   call<K extends CallOp>(op: K, ...args: Parameters<Store[K]>): ReturnType<Store[K]> {
+    return this.#send(op, args) as ReturnType<Store[K]>;
+  }
+
+  /**
+   * One page of the scope's change feed, as `call` sends a request: after the format check, under the call deadline,
+   * a foreign error wrapped. Only for a store that declares `changeFeed`.
+   */
+  changedSince(scope: Scope, req: ChangedSinceRequest): Promise<ChangedSinceResult> {
+    if (!this.store.changedSince || !this.capabilities.changeFeed) {
+      return Promise.reject(wrapStoreError('changedSince', new TypeError('the store has no change feed')));
+    }
+    return this.#send('changedSince', [scope, req]) as Promise<ChangedSinceResult>;
+  }
+
+  #send(op: string, args: unknown[]): Promise<unknown> {
     const ms = this.#callTimeoutMs ?? CALL_TIMEOUT_MS;
+    const store = this.store as unknown as Record<string, Fn>;
     return new Promise<unknown>((resolve, reject) => {
-      const namespace = UNGATED.has(op) ? undefined : (args[0] as { namespace: string }).namespace;
+      const namespace = UNGATED.has(op as CallOp) ? undefined : (args[0] as { namespace: string }).namespace;
       let expired = false;
       // Unref'd: a caller that must hold the process open has its own ref'd bound (health, ready, maxWait, the worker loop).
       const timer = platform.setTimer(() => {
@@ -239,7 +255,7 @@ export class StoreClient {
       if (this.#opened && (namespace === undefined || this.#formatsPassed.has(namespace))) {
         // Opened and format-checked already: send at once, without waiting on the settled open and check.
         try {
-          sent = Promise.resolve((this.store[op] as Fn).apply(this.store, args));
+          sent = Promise.resolve(store[op]!.apply(this.store, args));
         } catch (e) {
           sent = Promise.reject(e);
         }
@@ -247,7 +263,7 @@ export class StoreClient {
         sent = this.open()
           .then((): unknown => namespace !== undefined && this.checkFormat(namespace))
           // the caller already got the timeout: sending now would make a change nobody waits for
-          .then(() => (expired ? undefined : (this.store[op] as Fn).apply(this.store, args)));
+          .then(() => (expired ? undefined : store[op]!.apply(this.store, args)));
       }
       // A late answer or failure, after the deadline, is dropped.
       sent.then(
@@ -260,7 +276,7 @@ export class StoreClient {
           if (!expired) reject(this.#failed(wrapStoreError(op, e, jobIdOf(args))));
         },
       );
-    }) as ReturnType<Store[K]>;
+    });
   }
 
   /** A connection error while connected starts an outage: tell the listeners once and start probing. */

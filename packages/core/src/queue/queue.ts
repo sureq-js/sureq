@@ -125,10 +125,10 @@ export class Queue<D = unknown, R = unknown, Names extends NameMap = Record<stri
     const { client, scope, logger } = this.shared;
     const statsCache = new StatsCache(() => client.call('stats', scope, {}));
     this.#cluster = new ClusterListeners({
-      hub: hubFor(client, scope), subscribe: resolved.events.subscribe, queue: name, logger,
+      hub: hubFor(client, scope), subscribe: resolved.events.subscribe, pollIntervalMs: resolved.events.pollIntervalMs, queue: name, logger,
       reportError: (e) => this.events.reportError(e),
-      reportStore: (e) => {
-        if (!this.#gaveUp) this.report(e, 'store', { operation: 'subscribeEvents' });
+      reportStore: (e, operation) => {
+        if (!this.#gaveUp) this.report(e, 'store', { operation });
       },
     });
     const { metrics: metricsOpts } = resolved;

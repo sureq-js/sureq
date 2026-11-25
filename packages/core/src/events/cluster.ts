@@ -36,8 +36,10 @@ export interface ClusterDeps {
   logger: Logger;
   /** The queue's `error` event (listener failures). */
   reportError(e: ErrorEvent): void;
-  /** The queue's store-error reporter (subscription failures). */
-  reportStore(e: SureQError): void;
+  /** How often a store that cannot push events is polled. */
+  pollIntervalMs: number;
+  /** The queue's store-error reporter (subscription and polling failures). */
+  reportStore(e: SureQError, operation: string): void;
 }
 
 /** One queue object's cluster listeners over the shared hub. */
@@ -57,7 +59,8 @@ export class ClusterListeners {
   constructor(deps: ClusterDeps) {
     this.#deps = deps;
     if (deps.subscribe !== false) {
-      this.#detach.push(deps.hub.onEvent((e) => this.#dispatch(e)), deps.hub.onError((e) => deps.reportStore(e)));
+      deps.hub.configure(deps.pollIntervalMs);
+      this.#detach.push(deps.hub.onEvent((e) => this.#dispatch(e)), deps.hub.onError((e, operation) => deps.reportStore(e, operation)));
     }
     if (deps.subscribe === true) {
       this.#pinned = true;
