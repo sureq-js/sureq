@@ -45,7 +45,7 @@ Most methods take a `Scope`, `{ namespace: string; queue: string }`: one queue i
 
 | Method | Returns | Does |
 |---|---|---|
-| `open(opts?)` | `void` | Connects and checks the schema. Calls before `open` throw `StoreRequestError`. `opts` is `StoreOpenOptions`: `publish` (`false` publishes no event records) and `podId` (the process name in the records it publishes). `open` may be called again: the later options apply, and subscriptions made earlier stay live. |
+| `open(opts?)` | `void` | Connects and checks the schema. Calls before `open` throw `StoreRequestError`. `opts` is `StoreOpenOptions`: `publish` (only `true` publishes event records; the default is `false`, and core always passes it) and `podId` (the process name in the records it publishes). `open` may be called again: the later options apply, and subscriptions made earlier stay live. |
 | `close()` | `void` | Stops serving calls. Calls after `close` throw `StoreRequestError`. Closing twice is harmless. |
 | `now()` | `StoreTime` | The store's own clock, in integer epoch ms. Leases, delays and schedules all use it, never a pod's clock. |
 | `subscribe?(scope, onWake)` | `() => Promise<void>` | Optional. Calls `onWake` soon after a job becomes ready. Resolves to an unsubscribe function. Only with the `notify` capability. |
@@ -131,7 +131,7 @@ The step-by-step rules for each method, and the database operations that meet th
 | `durable` | An acknowledged write survives a restart. | `health().store.durable`; without it, the first `process()` logs a warning. |
 | `shared` | Several store objects, even in several processes, can use one backend. | Checked by the conformance kit. |
 | `events` | The store has `subscribeEvents` and publishes a record for each write. | `queue.cluster` gets events by push. |
-| `changeFeed` | The store has `changedSince`. | `queue.cluster` polls it when the store cannot push events, or while its push channel is down. |
+| `changeFeed` | The store has `changedSince`. Core ignores the flag when the method is missing. | `queue.cluster` polls it when the store cannot push events, or while its push channel is down. |
 
 | Limit | Default | Meaning |
 |---|---|---|

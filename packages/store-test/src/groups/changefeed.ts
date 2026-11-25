@@ -6,10 +6,16 @@ import { assertUnique, get, rejectsRequest } from './util.js';
 
 type Page = { changes: JobChange[]; cursor: string; more: boolean };
 
+/** The store's `changedSince`, failing with a clear message when a store declares `changeFeed` without it. */
+function feed(env: TestEnv): NonNullable<TestEnv['store']['changedSince']> {
+  const changedSince = env.store.changedSince;
+  assert.equal(typeof changedSince, 'function', 'a store declaring changeFeed has a changedSince method');
+  return changedSince!.bind(env.store);
+}
+
 /** One `changedSince` call that must not be expired. */
 async function page(env: TestEnv, s: Scope, req: Partial<ChangedSinceRequest> & { cursor: string | null }): Promise<Page> {
-  assert.equal(typeof env.store.changedSince, 'function', 'a store declaring changeFeed has changedSince');
-  const res = await env.store.changedSince!(s, { limit: 1000, lookbackMs: 0, ...req });
+  const res = await feed(env)(s, { limit: 1000, lookbackMs: 0, ...req });
   assert.equal(res.expired, false, `cursor ${req.cursor} is not expired`);
   const p = res as Page;
   assert.equal(typeof p.cursor, 'string', 'a page has a cursor');
@@ -40,6 +46,7 @@ export const changefeedGroup: ConformanceGroup = {
   mode: 'fake',
   register(t) {
     t.test('changefeed: changes come in change order with a resumable cursor', async (env) => {
+      feed(env);
       const s = env.scope();
       const start = await page(env, s, { cursor: null });
       assert.deepEqual([start.changes, start.more], [[], false], 'a new queue has no changes');
@@ -78,6 +85,7 @@ export const changefeedGroup: ConformanceGroup = {
     }, { requires: 'changeFeed' });
 
     t.test('changefeed: lookback returns changes again and paging ends with more false', async (env) => {
+      feed(env);
       const s = env.scope();
       const start = await page(env, s, { cursor: null });
       await env.elapse(10);
@@ -112,9 +120,10 @@ export const changefeedGroup: ConformanceGroup = {
     }, { requires: 'changeFeed' });
 
     t.test('changefeed: a malformed cursor is refused', async (env) => {
+      const changedSince = feed(env);
       const s = env.scope();
       for (const cursor of ['', 'not a cursor \u0000', 42 as unknown as string]) {
-        await rejectsRequest(env.store.changedSince!(s, { cursor, limit: 10, lookbackMs: 0 }), JSON.stringify(cursor));
+        await rejectsRequest(changedSince(s, { cursor, limit: 10, lookbackMs: 0 }), JSON.stringify(cursor));
       }
     }, { requires: 'changeFeed' });
   },

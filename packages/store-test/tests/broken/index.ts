@@ -1,4 +1,5 @@
 import { cancelCompleteRace } from './cancel-complete-race.js';
+import { changeFeedWithoutMethod } from './change-feed-without-method.js';
 import { claimNotRecoverable } from './claim-not-recoverable.js';
 import { closeSkipsHistory } from './close-skips-history.js';
 import { dropsEvents } from './drops-events.js';
@@ -42,5 +43,5 @@ export const BROKEN: readonly BrokenStore[] = [
   perJobTokenReset, failIgnoresMaxAttempts, cancelCompleteRace, releaseTouchesCrash, fenceBumpsRev, pauseIgnored, unfencedRelease,
   finalNotRepeatable, claimNotRecoverable, updateIgnoresRev, fifoBroken, fakeAtomicAdd,
   nonAtomicAdd, replaceOverwritesAll, nonAtomicSingleton, reusesSeq, statsNotAtomic, scheduleIgnoresRev, closeSkipsHistory, unconditionalRedrive,
-  nonAtomicFire, holdIgnored, unfencedProgress, obliterateWithoutMarker, dropsEvents, unorderedChanges,
+  nonAtomicFire, holdIgnored, unfencedProgress, obliterateWithoutMarker, dropsEvents, unorderedChanges, changeFeedWithoutMethod,
 ];

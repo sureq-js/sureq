@@ -28,7 +28,10 @@ export interface StoreCapabilities {
   readonly audit: boolean;
   /** Reserved for a later release; leave it `false`. */
   readonly metricsHistory: boolean;
-  /** Reserved for a later release; leave it `false`. */
+  /**
+   * The store implements `changedSince`, the change feed core polls for cluster events when it cannot push them. Core
+   * reads the flag as `false` when the store has no `changedSince` method.
+   */
   readonly changeFeed: boolean;
   /** Reserved for a later release; leave it `false`. */
   readonly externalTransaction: boolean;

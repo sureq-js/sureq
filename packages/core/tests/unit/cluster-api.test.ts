@@ -240,6 +240,22 @@ describe('cluster events', () => {
     await vi.waitFor(() => expect(final(seenByB)).toHaveLength(1));
   });
 
+  it('events: a changeFeed flag without a changedSince method counts as no change feed', async () => {
+    const inner = new MemoryStore();
+    const caps = defineCapabilities({ transactions: true, skipLocked: true, notify: true, ttl: false, durable: false, shared: false, changeFeed: true });
+    // The flag is set, but the method is not there.
+    const store = Object.create(spyStore(inner).store, { capabilities: { value: caps }, changedSince: { value: undefined } }) as Store;
+    expect(store.changedSince).toBeUndefined();
+    const warn = vi.fn();
+    const q = new Queue('ev', { store, logger: { ...silent, warn } });
+    closers.push(q);
+    const coded = () => warn.mock.calls.filter((c) => (c[1] as { code?: string } | undefined)?.code === 'CLUSTER_EVENTS_UNAVAILABLE');
+    q.cluster.on('*', () => {});
+    expect(coded()).toHaveLength(1);
+    expect(q.cluster.status()).toEqual({ mode: 'off', connected: false });
+    expect(q.internals.client.capabilities.changeFeed).toBe(false);
+  });
+
   it('events: no events and no changeFeed warns once and reports mode off', async () => {
     const inner = new MemoryStore();
     const store = Object.create(spyStore(inner).store, {

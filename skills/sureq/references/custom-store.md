@@ -22,7 +22,7 @@ The full signatures are in [The Store interface](https://github.com/sureq-js/sur
 - `now`: the store's current time.
 - `subscribe` (optional): a wake-up channel that resolves to an unsubscribe function; needed for the `notify` capability.
 - `subscribeEvents` (optional): the event channel (`StoreEvent` records, no job data); needed for the `events` capability.
-- `changedSince` (optional): the change feed, a page of job changes after a cursor; needed for the `changeFeed` capability.
+- `changedSince` (optional): the change feed, a page of job changes after a cursor; declare the `changeFeed` capability only when the store has it (core ignores the flag without the method).
 
 ### Jobs
 

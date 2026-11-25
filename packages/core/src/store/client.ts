@@ -79,10 +79,17 @@ export class StoreClient {
     this.store = store;
   }
 
-  /** What core reads of the store's capabilities: a frozen copy made once, with a later flag the store left out set to `false`. */
+  /**
+   * What core reads of the store's capabilities: a frozen copy made once, with a later flag the store left out set to
+   * `false`, and `changeFeed` set to `false` when the store has no `changedSince` method.
+   */
   get capabilities(): ReadCapabilities {
     const raw = this.store.capabilities;
-    if (this.#caps?.raw !== raw) this.#caps = { raw, read: readCapabilities(raw) };
+    if (this.#caps?.raw !== raw) {
+      let read = readCapabilities(raw);
+      if (read.changeFeed && typeof this.store.changedSince !== 'function') read = Object.freeze({ ...read, changeFeed: false });
+      this.#caps = { raw, read };
+    }
     return this.#caps.read;
   }
   #caps: { raw: StoreCapabilities; read: ReadCapabilities } | undefined;
