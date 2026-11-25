@@ -63,7 +63,7 @@ A cluster event says that something happened to a job. It does not carry the job
 
 Use an event to decide when to look, not as the answer. To know where a job stands, read it with `getJob`. An event can arrive late, and in rare cases not at all.
 
-- `eventId` is the same for every observation of one write. SureQ already drops repeats; you can use it to drop your own.
+- `eventId` is the same for the pushed and the polled observation of one write when both report the same event. SureQ drops those repeats. Push and polling do not always report a write the same way: a job a sweeper puts back is `stalled` when pushed and `retrying` when polled, and a release, redrive or update pushes nothing but shows up in polling as `retrying` or `added`. So across a switch between push and polling, a listener can see both events for one write.
 - `origin.podId` is the pod that made the change. `origin.workerId` is set when a worker made it.
 - `at` is store time.
 - Pushed events of one job arrive in the order its writes happened. Events of different jobs have no order.
@@ -147,7 +147,7 @@ A store with `listen: false` still publishes its changes, so pods that do listen
 
 **Why is `status().connected` `false`?** The store's event channel is down, or the last poll failed. Store failures also go to the queue's `error` event. Events start again by themselves, followed by a `resync`.
 
-**Do cluster events slow down writes?** A little. On Postgres, each changed job sends one notification in the same statement. Turn it off with `events: { publish: false }` on pods whose changes nobody listens to.
+**Do cluster events slow down writes?** Yes, somewhat. Publishing is on by default on a store that supports events. On Postgres, each changed job sends one notification in the same statement or transaction. On one test machine that cost about 7.5 % on single adds, about 19 % on adds of 100 jobs, and about 14 % on claim and complete. Turn it off with `events: { publish: false }` on pods whose changes nobody listens to.
 
 ## Reference
 

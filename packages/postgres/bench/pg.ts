@@ -7,7 +7,8 @@
 // Without SUREQ_PG_URL it starts a throwaway embedded Postgres and removes it afterwards. Every run works in schemas of
 // its own (sq_bench_*), dropped at the end. --delayed sets the not-yet-due delayed rows of the latency run (default
 // 100 000; 1 000 000 for a CI-sized run). --only runs the named groups only (comma-separated): claim, add, delayed,
-// renew, settle, indexes, unanalyzed, events.
+// renew, settle, indexes, unanalyzed, events. Every group except events runs its stores with event publishing off, as
+// before events existed; the events group measures publishing off against on.
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';

@@ -112,7 +112,8 @@ describe('cluster events on postgres', () => {
       expect(await eventually(() => heard.some((e) => e.jobId === second.id && e.event === 'completed'))).toBe(true);
       // pushed again: A's pod id
       expect(heard.find((e) => e.jobId === second.id && e.event === 'completed')!.origin.podId).not.toBe('');
-      // the job polled during the outage is reported once, not again after the reconnect
+      // the job polled during the outage is reported once, not again after the reconnect: this also guards dedupe across
+      // polling rounds whose 5 s lookbacks overlap
       expect(heard.filter((e) => e.jobId === first.id && e.event === 'completed')).toHaveLength(1);
     } finally {
       await via.end();
@@ -152,8 +153,10 @@ describe('cluster events on postgres', () => {
     try {
       const a = pod(ns);
       let fails = 0;
-      a.process(async (job) => {
+      a.process(async (job, ctx) => {
         const data = job.data as { marker: string; fail?: boolean };
+        // progress is the one record field carrying a value the handler gives
+        await ctx.progress({ pct: 50 });
         if (data.fail && fails++ === 0) throw new Error(`error ${data.marker}`);
         return { echo: data.marker };
       });
@@ -164,6 +167,8 @@ describe('cluster events on postgres', () => {
       const records = payloads.filter((p) => p.includes('"ev"'));
       // add, claim and complete of each job, and the failed attempt
       expect(records.length).toBeGreaterThanOrEqual(7);
+      // the progress went out on the channel with its value
+      expect(records.filter((p) => p.includes('"o": "setProgress"') && p.includes('pct')).length).toBeGreaterThanOrEqual(1);
       expect(payloads.filter((p) => p.includes(marker))).toEqual([]);
     } finally {
       await client.end();

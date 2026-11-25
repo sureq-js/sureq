@@ -257,7 +257,7 @@ stop()
 
 | Field | Type | Meaning |
 |---|---|---|
-| `eventId` | `string` | The same for the pushed and the polled observation of one write. Repeats are dropped for 60 s. |
+| `eventId` | `string` | The same for the pushed and the polled observation of one write when both report the same event. Repeats are dropped for 60 s. Push and polling can report one write as different events (a swept job is `stalled` pushed, `retrying` polled), so across a switch between them a listener may see both. |
 | `event` | `ClusterEventName` | What happened. |
 | `queue` | `string` | The queue name. |
 | `jobId` | `string`, optional | The job, when the event is about one. |
