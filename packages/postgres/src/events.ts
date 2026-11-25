@@ -9,6 +9,8 @@
 // A notification payload must stay under 8000 bytes; a record that would not drops `g` and is still sent. Without
 // `g` a record always fits, since ids are at most 255 bytes.
 
+import type { StoreEvent } from '@sureq/core';
+
 /** What publishing needs: present only on a store opened with `publish: true`. */
 export interface EventConfig {
   /** The process name every record carries. */
@@ -99,4 +101,35 @@ export function valuesEvents(channel: string, queue: string, op: string, at: num
     rev: 'x.rev', attempt: 'x.attempt', at: '$4::bigint', podId: '$5::text',
   });
   return { sql: `WITH ${cte} SELECT ${EVENTED}`, params };
+}
+
+const isText = (value: unknown): value is string => typeof value === 'string';
+const isInt = (value: unknown): value is number => Number.isSafeInteger(value);
+
+/**
+ * The record a notification payload carries, or undefined for anything else: a wake-up, a payload that is not JSON, or
+ * a record missing a field every record has or holding a field of the wrong type. Unknown keys are left out.
+ */
+export function decodeEvent(payload: string): StoreEvent | undefined {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(payload);
+  } catch {
+    return undefined;
+  }
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined;
+  const p = raw as Record<string, unknown>;
+  if (p['t'] !== 'ev' || !isText(p['q']) || !isText(p['o']) || !isInt(p['v']) || !isInt(p['at']) || !isText(p['p'])) return undefined;
+  const e: StoreEvent = { queue: p['q'], op: p['o'], rev: p['v'], at: p['at'], podId: p['p'] };
+  const optional: [string, keyof StoreEvent, (value: unknown) => boolean][] = [
+    ['j', 'jobId', isText], ['f', 'from', isText], ['s', 'to', isText], ['r', 'reason', isText], ['a', 'attempt', isInt],
+    ['w', 'workerId', isText], ['g', 'progress', isText],
+  ];
+  for (const [key, field, valid] of optional) {
+    const value = p[key];
+    if (value === undefined) continue;
+    if (!valid(value)) return undefined;
+    (e as unknown as Record<string, unknown>)[field] = value;
+  }
+  return e;
 }

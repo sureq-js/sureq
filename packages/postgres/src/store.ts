@@ -8,7 +8,7 @@ import type {
   JobCounts, JobRecord, ListDueSchedulesResult, ListRequest, ListSchedulesRequest, ListSchedulesResult, ListWorkersResult,
   NamespaceScope, NewJob, ObliterateRequest, ObliterateResult, PutScheduleRequest, PutScheduleResult, RedriveOutcome, RedriveRequest,
   RegisterWorkerRequest, RegisterWorkerResult, ReleaseRequest, ReleaseResult, RemoveResult, RenewRequest, RenewResult,
-  ScheduleRecord, Scope, SetProgressRequest, SetProgressResult, StatsResult, Store, StoreCapabilities, StoreMeta, StoreOpenOptions, StoreTime,
+  ScheduleRecord, Scope, SetProgressRequest, StoreEventHandlers, SetProgressResult, StatsResult, Store, StoreCapabilities, StoreMeta, StoreOpenOptions, StoreTime,
   SweepRequest, SweepResult, UpdateRequest, UpdateResult,
 } from '@sureq/core';
 import { schemaCompat } from './compat.js';
@@ -69,7 +69,7 @@ export class PostgresStore implements Store {
   #closing: Promise<void> | undefined;
   /** Coalesces the wake-ups of this store's adds; one per open. */
   #wake: WakeCoalescer | undefined;
-  /** The listening connection, opened by the first `subscribe`. */
+  /** The listening connection, opened by the first `subscribe` or `subscribeEvents`. */
   #listener: Listener | undefined;
   /** Set while the store publishes event records: from the latest `open`, off by default. */
   #events: EventConfig | undefined;
@@ -80,6 +80,7 @@ export class PostgresStore implements Store {
       transactions: true,
       skipLocked: true,
       notify: this.#opts.listen !== false,
+      events: this.#opts.listen !== false,
       ttl: false,
       durable: true,
       shared: true,
@@ -364,6 +365,25 @@ export class PostgresStore implements Store {
     }
     this.#listener ??= new Listener(this.#listenConfig(this.#opts.listen));
     return this.#listener.subscribe(channelName(scope.namespace, scope.queue), onWake);
+  }
+
+  /**
+   * Delivers every record published for the scope, by any store object on the same schema, in commit order per job,
+   * over the listening connection `subscribe` uses. `onStatus` hears `{ connected: true, gap: false }` before this
+   * resolves, `{ connected: false, gap: true }` when the connection is lost and `{ connected: true, gap: true }` once it
+   * is back. Fails with a retryable error while the connection is reconnecting. Resolves to the unsubscribe.
+   */
+  async subscribeEvents(scope: Scope, handlers: StoreEventHandlers): Promise<() => Promise<void>> {
+    checkScope('subscribeEvents', scope);
+    if (typeof handlers?.onEvent !== 'function' || typeof handlers.onStatus !== 'function') {
+      throw new StoreRequestError('onEvent and onStatus must be functions', { operation: 'subscribeEvents' });
+    }
+    this.#ready('subscribeEvents');
+    if (this.#opts.listen === false) {
+      throw new StoreRequestError('subscribeEvents needs the listening connection, which listen: false turns off', { operation: 'subscribeEvents' });
+    }
+    this.#listener ??= new Listener(this.#listenConfig(this.#opts.listen));
+    return this.#listener.subscribeEvents(channelName(scope.namespace, scope.queue), handlers);
   }
 
   /** Where the listener connects: `listen.connectionString`, else the store's own, else a copy of the given pool's settings. */

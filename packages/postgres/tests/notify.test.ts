@@ -2,8 +2,8 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { createConnection, createServer, type Server, type Socket } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
-import { Queue, StoreError, StoreUnavailableError } from '@sureq/core';
-import type { ClaimRequest, NewJob, Scope } from '@sureq/core';
+import { Queue, StoreError, StoreRequestError, StoreUnavailableError } from '@sureq/core';
+import type { ClaimRequest, NewJob, Scope, StoreEvent } from '@sureq/core';
 import { migrate } from '../src/migrations/runner.js';
 import { END_GRACE_MS } from '../src/connection.js';
 import { channelName } from '../src/sql/ident.js';
@@ -465,5 +465,100 @@ describe('notify', () => {
       await holder.query('ROLLBACK').catch(() => {});
       holder.release();
     }
+  });
+});
+
+const START = { connected: true, gap: false };
+
+/** Subscribe `store` to the records of `sc`; the records and statuses it hears, in arrival order. */
+async function hear(store: PostgresStore, sc: Scope): Promise<{ events: StoreEvent[]; statuses: { connected: boolean; gap: boolean }[]; off: () => Promise<void> }> {
+  const events: StoreEvent[] = [];
+  const statuses: { connected: boolean; gap: boolean }[] = [];
+  const off = await store.subscribeEvents(sc, { onEvent: (e) => void events.push(e), onStatus: (s) => void statuses.push(s) });
+  return { events, statuses, off };
+}
+
+describe('pg events', () => {
+  it('pg events: a record from store A reaches a subscriber on store B', async () => {
+    const b = await open();
+    await b.open({ publish: true, podId: 'B' });
+    const a = await open();
+    await a.open({ publish: true, podId: 'A' });
+    const sc = scope();
+    const heard = await hear(b, sc);
+    expect(heard.statuses).toEqual([START]);
+    const since = await a.now();
+    const [out] = await a.add(sc, [job()]);
+    const added = (out as { job: { id: string; rev: number } }).job;
+    expect(await eventually(() => heard.events.length > 0)).toBe(true);
+    const [e] = heard.events;
+    expect(e).toEqual({ queue: sc.queue, jobId: added.id, op: 'add', to: 'waiting', rev: added.rev, attempt: 0, at: e!.at, podId: 'A' });
+    expect(e!.at).toBeGreaterThanOrEqual(since);
+    expect(heard.statuses).toEqual([START]);
+    await heard.off();
+    // unsubscribed: nothing more arrives
+    await a.add(sc, [job()]);
+    await sleep(200);
+    expect(heard.events).toHaveLength(1);
+  });
+
+  it('pg events: wake and event payloads reach only their own subscribers', async () => {
+    const store = await open();
+    const sc = scope();
+    const channel = channelName(sc.namespace, sc.queue);
+    let wakes = 0;
+    const offWake = await store.subscribe(sc, () => void wakes++);
+    const heard = await hear(store, sc);
+    const notify = (payload: string): Promise<unknown> => pool.query('SELECT pg_notify($1, $2)', [channel, payload]);
+    const record = (j: string): string => JSON.stringify({ t: 'ev', q: sc.queue, j, o: 'add', s: 'waiting', v: 1, a: 0, at: 5, p: 'X' });
+
+    await notify('{"t":"wake"}');
+    expect(await eventually(() => wakes === 1)).toBe(true);
+    // undecodable payloads, then one record: one connection delivers in order, so the others arrived before it
+    for (const bad of ['not json', '[]', 'null', '{"t":"ev"}', '{"t":"ev","q":"q","o":"add","v":"1","at":5,"p":"X"}', '{"t":"other"}']) await notify(bad);
+    await notify(record('one'));
+    expect(await eventually(() => heard.events.length > 0)).toBe(true);
+    expect(heard.events).toEqual([{ queue: sc.queue, jobId: 'one', op: 'add', to: 'waiting', rev: 1, attempt: 0, at: 5, podId: 'X' }]);
+    expect(wakes).toBe(1);
+
+    // the channel stays listened while the event subscriber needs it
+    await offWake();
+    await notify(record('two'));
+    expect(await eventually(() => heard.events.length === 2)).toBe(true);
+    // and wakes keep their own subscribers once the event subscriber leaves
+    const offAgain = await store.subscribe(sc, () => void wakes++);
+    await heard.off();
+    await notify(record('three'));
+    await notify('{"t":"wake"}');
+    expect(await eventually(() => wakes === 2)).toBe(true);
+    expect(heard.events.map((e) => e.jobId)).toEqual(['one', 'two']);
+    await offAgain();
+  });
+
+  it('pg events: a killed listener reports a gap and reconnects', async () => {
+    const name = app();
+    const store = await open({ applicationName: name });
+    await store.open({ publish: true, podId: 'A' });
+    const sc = scope();
+    const heard = await hear(store, sc);
+    const pid = await listenerPid(name);
+    expect(pid).toBeTypeOf('number');
+    await pool.query('SELECT pg_terminate_backend($1)', [pid]);
+    expect(await eventually(() => heard.statuses.length >= 3)).toBe(true);
+    expect(heard.statuses).toEqual([START, { connected: false, gap: true }, { connected: true, gap: true }]);
+    const [out] = await store.add(sc, [job()]);
+    const id = (out as { job: { id: string } }).job.id;
+    expect(await eventually(() => heard.events.some((e) => e.jobId === id && e.op === 'add'))).toBe(true);
+    expect(heard.statuses).toHaveLength(3);
+    await heard.off();
+  });
+
+  it('pg events: listen false declares no events', async () => {
+    const listening = new PostgresStore({ pool, schema });
+    expect(listening.capabilities).toMatchObject({ notify: true, events: true });
+    const quiet = await open({ pool, listen: false });
+    expect(quiet.capabilities).toMatchObject({ notify: false, events: false });
+    const refused = await quiet.subscribeEvents(scope(), { onEvent: () => {}, onStatus: () => {} }).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(StoreRequestError);
   });
 });

@@ -55,7 +55,9 @@ import { SetProgressResult } from '@sureq/core';
 import { StatsResult } from '@sureq/core';
 import { Store } from '@sureq/core';
 import { StoreCapabilities } from '@sureq/core';
+import { StoreEventHandlers } from '@sureq/core';
 import { StoreMeta } from '@sureq/core';
+import { StoreOpenOptions } from '@sureq/core';
 import { StoreTime } from '@sureq/core';
 import { SweepRequest } from '@sureq/core';
 import { SweepResult } from '@sureq/core';
@@ -129,7 +131,7 @@ export class PostgresStore implements Store {
     }): Promise<ListWorkersResult>;
     now(): Promise<StoreTime>;
     obliterate(scope: Scope, req: ObliterateRequest): Promise<ObliterateResult>;
-    open(): Promise<void>;
+    open(opts?: StoreOpenOptions): Promise<void>;
     purgeWorkers(ns: NamespaceScope, req: {
         staleIntervals: number;
         limit: number;
@@ -154,6 +156,7 @@ export class PostgresStore implements Store {
     setProgress(scope: Scope, req: SetProgressRequest): Promise<SetProgressResult>;
     stats(scope: Scope, req: Record<string, never>): Promise<StatsResult>;
     subscribe(scope: Scope, onWake: () => void): Promise<() => Promise<void>>;
+    subscribeEvents(scope: Scope, handlers: StoreEventHandlers): Promise<() => Promise<void>>;
     sweep(scope: Scope, req: SweepRequest): Promise<SweepResult>;
     unregisterWorker(ns: NamespaceScope, req: {
         workerId: string;

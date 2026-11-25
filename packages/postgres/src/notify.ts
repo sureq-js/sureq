@@ -1,7 +1,9 @@
 import pg from 'pg';
-import { StoreRequestError } from '@sureq/core';
+import { StoreRequestError, StoreUnavailableError } from '@sureq/core';
+import type { StoreEvent, StoreEventHandlers } from '@sureq/core';
 import { END_GRACE_MS } from './connection.js';
 import { mapPgError } from './errors.js';
+import { decodeEvent } from './events.js';
 import { quoteIdent } from './sql/ident.js';
 import { query } from './sql/query.js';
 
@@ -107,18 +109,39 @@ const MAX_DELAY_MS = 30_000;
 const JITTER = 0.2;
 
 /** A registration: its own object, so one function subscribed twice is two subscriptions. */
-interface Entry {
-  onWake: () => void;
-}
+type Entry =
+  | { kind: 'wake'; onWake: () => void }
+  /** `started` once its subscribe has resolved: records and statuses go to it from then on. */
+  | { kind: 'events'; handlers: StoreEventHandlers; started: boolean };
 
-function call(entry: Entry): void {
-  // a subscriber's error, thrown or as a rejected promise, must not stop the others or the listener
+/** Calls `fn`; a subscriber's error, thrown or as a rejected promise, must not stop the others or the listener. */
+function call(fn: () => unknown): void {
   try {
-    const returned: unknown = entry.onWake();
+    const returned: unknown = fn();
     if (typeof (returned as { then?: unknown } | null)?.then === 'function') Promise.resolve(returned).catch(() => {});
   } catch {
     // dropped, as above
   }
+}
+
+/** Reports `status` to every started event subscriber of `entries`. */
+function report(entries: Iterable<Entry>, status: { connected: boolean; gap: boolean }): void {
+  for (const entry of [...entries]) if (entry.kind === 'events' && entry.started) call(() => entry.handlers.onStatus({ ...status }));
+}
+
+/** What a notification payload is: a wake-up, a record, or neither (ignored). */
+function classify(payload: string | undefined): { wake: true } | { event: StoreEvent } | undefined {
+  if (payload === WAKE) return { wake: true };
+  if (payload === undefined) return undefined;
+  const event = decodeEvent(payload);
+  if (event) return { event };
+  try {
+    const raw: unknown = JSON.parse(payload);
+    if ((raw as { t?: unknown } | null)?.t === 'wake') return { wake: true };
+  } catch {
+    // not JSON: neither
+  }
+  return undefined;
 }
 
 const positive = (value: number | undefined): number | undefined => (typeof value === 'number' && value > 0 ? value : undefined);
@@ -169,9 +192,10 @@ export async function endClient(client: pg.Client, graceMs = END_GRACE_MS): Prom
 
 /**
  * The one listening connection of a store: a dedicated `pg.Client`, never a pool connection. It `LISTEN`s on a
- * channel for its first subscriber and `UNLISTEN`s after its last. A lost connection is opened again with backoff
- * (100 ms doubling to 30 s, ±20 %); once it is back every subscriber is woken once, since wakes sent meanwhile were
- * missed.
+ * channel for its first subscriber, wake or event, and `UNLISTEN`s after its last. Wake-ups go to wake subscribers and
+ * records to event subscribers. A lost connection is opened again with backoff (100 ms doubling to 30 s, ±20 %); event
+ * subscribers hear `{ connected: false, gap: true }` when it is lost and `{ connected: true, gap: true }` once it is
+ * back, and every wake subscriber is woken once then, since what was sent meanwhile was missed.
  */
 export class Listener {
   readonly #config: pg.ClientConfig;
@@ -190,8 +214,24 @@ export class Listener {
 
   /** Calls `onWake` for each wake on `channel`; resolves once it listens (or, while reconnecting, at once). */
   async subscribe(channel: string, onWake: () => void): Promise<() => Promise<void>> {
-    if (this.#closed) throw new StoreRequestError('subscribe needs an open store', { operation: 'subscribe' });
-    const entry: Entry = { onWake };
+    return this.#add(channel, { kind: 'wake', onWake }, 'subscribe');
+  }
+
+  /**
+   * Calls `handlers.onEvent` for each record on `channel`. Resolves once it listens, after reporting
+   * `{ connected: true, gap: false }`; while the connection is down it fails with a retryable error instead, since
+   * records sent meanwhile would be lost unseen.
+   */
+  async subscribeEvents(channel: string, handlers: StoreEventHandlers): Promise<() => Promise<void>> {
+    const entry: Entry = { kind: 'events', handlers, started: false };
+    const off = await this.#add(channel, entry, 'subscribeEvents');
+    entry.started = true;
+    call(() => handlers.onStatus({ connected: true, gap: false }));
+    return off;
+  }
+
+  async #add(channel: string, entry: Entry, operation: string): Promise<() => Promise<void>> {
+    if (this.#closed) throw new StoreRequestError(`${operation} needs an open store`, { operation });
     let set = this.#subs.get(channel);
     const first = set === undefined;
     if (!set) {
@@ -201,15 +241,22 @@ export class Listener {
     set.add(entry);
     try {
       // while waiting to reconnect, the reconnect listens on every channel and wakes every subscriber
-      if (this.#timer === undefined) {
+      if (this.#timer !== undefined) {
+        if (entry.kind === 'events') throw this.#down(operation);
+      } else {
         if (!this.#client) await this.#connect();
         else await this.#connecting;
-        // a repeated LISTEN is harmless; it covers a channel added while the connection was opening
-        if (first && this.#client) await this.#client.query(`LISTEN ${quoteIdent(channel)}`);
+        // a repeated LISTEN is harmless: it covers a channel added while the connection was opening; an event subscriber
+        // always sends one, so it starts only once the channel is listened even when another subscriber's LISTEN is
+        // still on its way
+        const client = this.#client;
+        if (client && (first || entry.kind === 'events')) await client.query(`LISTEN ${quoteIdent(channel)}`);
+        // lost meanwhile: the drop was reported before this subscriber started, so it must not start
+        if (entry.kind === 'events' && (!client || this.#client !== client)) throw this.#down(operation);
       }
     } catch (error) {
-      this.#remove(channel, entry);
-      throw mapPgError(error, 'subscribe', false);
+      if (this.#remove(channel, entry)) await this.#client?.query(`UNLISTEN ${quoteIdent(channel)}`).catch(() => {});
+      throw mapPgError(error, operation, false);
     }
     let gone = false;
     return async () => {
@@ -218,6 +265,14 @@ export class Listener {
       if (!this.#remove(channel, entry)) return;
       await this.#client?.query(`UNLISTEN ${quoteIdent(channel)}`).catch(() => {});
     };
+  }
+
+  #down(operation: string): StoreUnavailableError {
+    return new StoreUnavailableError(`The listening connection is down during ${operation}; it is reconnecting`, {
+      operation,
+      retryable: true,
+      outcomeUnknown: false,
+    });
   }
 
   /** Removes one registration; true when it was the channel's last. */
@@ -244,9 +299,7 @@ export class Listener {
     this.#client = client;
     client.on('error', () => this.#lost(client));
     client.on('end', () => this.#lost(client));
-    client.on('notification', (msg) => {
-      for (const entry of [...(this.#subs.get(msg.channel) ?? [])]) call(entry);
-    });
+    client.on('notification', (msg) => this.#deliver(msg.channel, msg.payload));
     try {
       await client.connect();
       for (const channel of [...this.#subs.keys()]) await client.query(`LISTEN ${quoteIdent(channel)}`);
@@ -258,7 +311,24 @@ export class Listener {
     this.#failures = 0;
     if (this.#missed) {
       this.#missed = false;
-      for (const set of [...this.#subs.values()]) for (const entry of [...set]) call(entry);
+      const entries = [...this.#subs.values()].flatMap((set) => [...set]);
+      report(entries, { connected: true, gap: true });
+      for (const entry of entries) if (entry.kind === 'wake') call(entry.onWake);
+    }
+  }
+
+  /** A notification on `channel`: a wake-up to the wake subscribers, a record to the started event subscribers. */
+  #deliver(channel: string, payload: string | undefined): void {
+    const set = this.#subs.get(channel);
+    if (!set) return;
+    const what = classify(payload);
+    if (!what) return;
+    for (const entry of [...set]) {
+      if ('wake' in what) {
+        if (entry.kind === 'wake') call(entry.onWake);
+      } else if (entry.kind === 'events' && entry.started) {
+        call(() => entry.handlers.onEvent({ ...what.event }));
+      }
     }
   }
 
@@ -267,6 +337,8 @@ export class Listener {
     if (this.#client !== client) return;
     this.#client = undefined;
     void endClient(client);
+    // the first loss of a connection that was up; a reconnect that fails changes nothing for the subscribers
+    if (!this.#missed && !this.#closed) report([...this.#subs.values()].flatMap((set) => [...set]), { connected: false, gap: true });
     this.#missed = true;
     if (this.#closed || this.#subs.size === 0 || this.#timer !== undefined) return;
     const base = Math.min(MAX_DELAY_MS, FIRST_DELAY_MS * 2 ** this.#failures);
