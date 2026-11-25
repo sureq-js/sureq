@@ -8,12 +8,13 @@ import type {
   JobCounts, JobRecord, ListDueSchedulesResult, ListRequest, ListSchedulesRequest, ListSchedulesResult, ListWorkersResult,
   NamespaceScope, NewJob, ObliterateRequest, ObliterateResult, PutScheduleRequest, PutScheduleResult, RedriveOutcome, RedriveRequest,
   RegisterWorkerRequest, RegisterWorkerResult, ReleaseRequest, ReleaseResult, RemoveResult, RenewRequest, RenewResult,
-  ScheduleRecord, Scope, SetProgressRequest, SetProgressResult, StatsResult, Store, StoreCapabilities, StoreMeta, StoreTime,
+  ScheduleRecord, Scope, SetProgressRequest, SetProgressResult, StatsResult, Store, StoreCapabilities, StoreMeta, StoreOpenOptions, StoreTime,
   SweepRequest, SweepResult, UpdateRequest, UpdateResult,
 } from '@sureq/core';
 import { schemaCompat } from './compat.js';
 import { checkServerVersion, closeDeadlineMs, createPool, endPool } from './connection.js';
 import { mapPgError } from './errors.js';
+import type { EventConfig } from './events.js';
 import { verify } from './migrations/runner.js';
 import { Listener, WakeCoalescer, listenerConfig } from './notify.js';
 import { add } from './ops/add.js';
@@ -70,6 +71,8 @@ export class PostgresStore implements Store {
   #wake: WakeCoalescer | undefined;
   /** The listening connection, opened by the first `subscribe`. */
   #listener: Listener | undefined;
+  /** Set while the store publishes event records: from the latest `open`, off by default. */
+  #events: EventConfig | undefined;
 
   constructor(options: PostgresStoreOptions) {
     this.#opts = resolveOptions(options);
@@ -89,8 +92,13 @@ export class PostgresStore implements Store {
     });
   }
 
-  /** Connects, checks the server version and the schema. Calling it again while open does nothing. */
-  async open(): Promise<void> {
+  /**
+   * Connects, checks the server version and the schema. Calling it again while open connects nothing more, but its
+   * options apply from then on: `publish` (default `false`) sends an event record for each job transition, carrying
+   * `podId` (default the `applicationName`).
+   */
+  async open(opts?: StoreOpenOptions): Promise<void> {
+    this.#events = opts?.publish === true ? { podId: opts.podId ?? this.#opts.applicationName } : undefined;
     if (this.#closing) await this.#closing;
     if (this.#pool) return;
     this.#opening ??= this.#connect().finally(() => {
@@ -168,7 +176,7 @@ export class PostgresStore implements Store {
   /** What the reads and the job writes need, once the store is open. */
   #admin(operation: string): AdminContext {
     const { schema, clock, finalsTtlMs } = this.#opts;
-    return { pool: this.#ready(operation), schema, clock, finalsTtlMs };
+    return { pool: this.#ready(operation), schema, clock, finalsTtlMs, events: this.#events };
   }
 
   #ready(operation: string): Pool {
@@ -197,7 +205,8 @@ export class PostgresStore implements Store {
     const pool = this.#ready('add');
     const { schema, clock, finalsTtlMs } = this.#opts;
     const maxIdBytes = this.capabilities.limits.maxIdBytes;
-    return add({ pool, schema, clock, finalsTtlMs, maxIdBytes, ensured: this.#ensured, wake: this.#wake! }, scope, jobs, opts);
+    const ctx = { pool, schema, clock, finalsTtlMs, maxIdBytes, ensured: this.#ensured, wake: this.#wake!, events: this.#events };
+    return add(ctx, scope, jobs, opts);
   }
   /**
    * Claims up to `limit` effective waiting jobs (due delayed ones included) by priority then `seq`, in one statement

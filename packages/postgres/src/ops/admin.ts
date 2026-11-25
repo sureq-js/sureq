@@ -1,6 +1,8 @@
 import { StoreRequestError } from '@sureq/core';
 import type { CancelRequest, CancelResult, JobState, RemoveResult, Scope, UpdateRequest, UpdateResult } from '@sureq/core';
 import { mapPgError } from '../errors.js';
+import { EVENTED, eventCte } from '../events.js';
+import { channelName } from '../sql/ident.js';
 import { query } from '../sql/query.js';
 import { clockCte, epochMs } from '../sql/clock.js';
 import { finalsInsert, fromMs, ts } from './add-sql.js';
@@ -43,6 +45,25 @@ export function paramsOf(...first: unknown[]): { params: unknown[]; arg: (v: unk
     },
   };
 }
+
+/**
+ * The `ev` CTE (with its leading comma) of an operator write: a record per row of `source` (columns `ev_id`,
+ * `ev_from`, `ev_rev`, `ev_attempt`), with `to` the SQL of the state after (null: the job is gone). Empty unless
+ * the store publishes.
+ */
+function jobEvent(
+  ctx: ReadContext, scope: Scope, arg: (v: unknown, type?: string) => string, op: string, source: string, to: string | null,
+): string {
+  if (!ctx.events) return '';
+  return `,
+    ${eventCte(arg(channelName(scope.namespace, scope.queue), 'text'), source, {
+      queue: '$2::text', jobId: 'm.ev_id', op: `'${op}'`, from: 'm.ev_from', ...(to !== null && { to }), rev: 'm.ev_rev',
+      attempt: 'm.ev_attempt', at: NOW_MS, podId: arg(ctx.events.podId, 'text'),
+    })}`;
+}
+
+/** The final-select column that runs `jobEvent`'s CTE, with its leading comma. */
+const evented = (ctx: ReadContext): string => (ctx.events ? `, ${EVENTED}` : '');
 
 async function one(ctx: ReadContext, op: string, sql: string, params: unknown[]): Promise<Record<string, unknown>> {
   try {
@@ -105,15 +126,16 @@ export async function cancel(ctx: AdminContext, scope: Scope, req: CancelRequest
         retain_until = CASE WHEN j.dead_letter_at IS NOT NULL THEN j.retain_until
           WHEN ${retainMs} IS NULL THEN NULL ELSE ${fromMs(`(${NOW_MS} + ${retainMs})`)} END
       FROM go cur WHERE j.seq = cur.seq AND NOT (${deletes('cur')})
-      RETURNING j.seq),
+      RETURNING j.seq, cur.id AS ev_id, cur.state AS ev_from, j.rev AS ev_rev, j.attempt AS ev_attempt),
     del AS (
       DELETE FROM ${jobs} j USING go cur WHERE j.seq = cur.seq AND ${deletes('cur')}
       RETURNING j.namespace, j.queue, cur.id AS old_id, j.seq, cur.final_token, cur.final_kind, cur.final_state,
-        cur.final_run_at, ${T} AS finished_at),
-    fin AS (${finalsInsert(ctx.schema, 'del', T, ttl)}),
+        cur.final_run_at, ${T} AS finished_at, cur.id AS ev_id, cur.state AS ev_from, j.rev + 1 AS ev_rev, j.attempt AS ev_attempt),
+    fin AS (${finalsInsert(ctx.schema, 'del', T, ttl)})${jobEvent(ctx, scope, arg, 'cancel',
+      '(SELECT ev_id, ev_from, ev_rev, ev_attempt FROM upd UNION ALL SELECT ev_id, ev_from, ev_rev, ev_attempt FROM del) m', `'cancelled'`)},
     shutting AS (SELECT cur.* FROM go cur JOIN upd ON upd.seq = cur.seq WHERE cur.raw_state = 'active')${attemptCtes ? `,
     ${attemptCtes}` : ''}
-    SELECT (SELECT state FROM cur) AS state, EXISTS (SELECT 1 FROM go) AS done`;
+    SELECT (SELECT state FROM cur) AS state, EXISTS (SELECT 1 FROM go) AS done${evented(ctx)}`;
   const row = await one(ctx, 'cancel', sql, params);
   const state = row['state'] as JobState | null | undefined;
   if (state === null || state === undefined) return { ok: false, reason: 'not-found' };
@@ -155,9 +177,10 @@ export async function remove(ctx: AdminContext, scope: Scope, req: { id: string 
     del AS (
       DELETE FROM ${jobs} j USING cur WHERE j.seq = cur.seq AND cur.raw_state <> 'active'
       RETURNING j.namespace, j.queue, cur.id AS old_id, j.seq, cur.final_token, cur.final_kind, cur.final_state,
-        cur.final_run_at, cur.finished_at),
-    fin AS (${finalsInsert(ctx.schema, 'del', T, ttl, String(seq === undefined))})
-    SELECT (SELECT state FROM cur) AS state, EXISTS (SELECT 1 FROM del) AS removed`;
+        cur.final_run_at, cur.finished_at, cur.state AS ev_from, j.rev AS ev_rev),
+    fin AS (${finalsInsert(ctx.schema, 'del', T, ttl, String(seq === undefined))})${jobEvent(ctx, scope, arg, 'remove',
+      '(SELECT old_id AS ev_id, ev_from, ev_rev, NULL::int AS ev_attempt FROM del) m', null)}
+    SELECT (SELECT state FROM cur) AS state, EXISTS (SELECT 1 FROM del) AS removed${evented(ctx)}`;
   const row = await one(ctx, 'remove', sql, params);
   const state = row['state'] as JobState | null | undefined;
   if (state === null || state === undefined) return { removed: false, reason: 'not-found' };
@@ -201,8 +224,9 @@ export async function update(ctx: AdminContext, scope: Scope, req: UpdateRequest
       FROM cur, g
       WHERE j.seq = cur.cur_seq AND cur.cur_state IN ('waiting', 'delayed') AND cur.cur_rev = ${expected}
         AND (g.run_at_ms IS NULL OR g.run_at_ms <= ${Number.MAX_SAFE_INTEGER})
-      RETURNING ${jobColumnsAt(T)})
-    SELECT (SELECT cur_state FROM cur) AS cur_state, (SELECT cur_rev FROM cur) AS cur_rev, upd.*
+      RETURNING ${jobColumnsAt(T)}, cur.cur_state AS ev_from)${jobEvent(ctx, scope, arg, 'update',
+      '(SELECT id AS ev_id, ev_from, rev AS ev_rev, attempt AS ev_attempt, state AS ev_to FROM upd) m', 'm.ev_to')}
+    SELECT (SELECT cur_state FROM cur) AS cur_state, (SELECT cur_rev FROM cur) AS cur_rev${evented(ctx)}, upd.*
     FROM (SELECT 1) one LEFT JOIN upd ON true`;
   const row = await one(ctx, 'update', sql, params);
   const state = row['cur_state'] as JobState | null | undefined;

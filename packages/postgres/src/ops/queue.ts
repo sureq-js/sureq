@@ -4,6 +4,7 @@ import type {
 } from '@sureq/core';
 import type pg from 'pg';
 import { mapPgError } from '../errors.js';
+import { EVENTED, eventCte } from '../events.js';
 import { WOKE, wakeCte } from '../notify.js';
 import { channelName } from '../sql/ident.js';
 import { clockCte, epochMs } from '../sql/clock.js';
@@ -136,6 +137,15 @@ function redriveStatement(ctx: AdminContext, scope: Scope, req: RedriveRequest):
   ];
   if (req.priority !== undefined) set.push(`priority = ${arg(req.priority, 'int')}`);
   if (req.resetAttempts !== false) set.push('attempt = 0, crash_count = 0');
+  const channel = arg(channelName(scope.namespace, scope.queue), 'text');
+  // a record per redriven row
+  const events = ctx.events
+    ? `,
+    ${eventCte(channel, 'upd', {
+      queue: '$2::text', jobId: 'upd.id', op: `'redrive'`, from: `'failed'`, to: 'upd.state', rev: 'upd.rev', attempt: 'upd.attempt',
+      at: NOW_MS, podId: arg(ctx.events.podId, 'text'),
+    })}`
+    : '';
   const sql = `WITH ${clock},
     q AS MATERIALIZED (SELECT obliterating FROM ${ts(ctx.schema, 'queues')} WHERE namespace = $1 AND queue = $2 FOR KEY SHARE),
     g AS MATERIALIZED (
@@ -148,9 +158,9 @@ function redriveStatement(ctx: AdminContext, scope: Scope, req: RedriveRequest):
     upd AS (
       UPDATE ${jobs} j SET ${set.join(',\n        ')}
       FROM mv WHERE j.seq = mv.seq AND j.state = 'failed'
-      RETURNING j.seq),
-    ${wakeCte(arg(channelName(scope.namespace, scope.queue), 'text'), `SELECT 1 FROM upd WHERE ${(req.delayMs ?? 0) === 0}`)}
-    SELECT g.obliterating, g.in_range, ${WOKE}, cur.ord, cur.want_id, cur.seq, cur.state, cur.dead_letter_at IS NOT NULL AS via_dead_letter,
+      RETURNING j.seq, j.id, j.state, j.rev, j.attempt),
+    ${wakeCte(channel, `SELECT 1 FROM upd WHERE ${(req.delayMs ?? 0) === 0}`)}${events}
+    SELECT g.obliterating, g.in_range, ${WOKE},${events ? ` ${EVENTED},` : ''} cur.ord, cur.want_id, cur.seq, cur.state, cur.dead_letter_at IS NOT NULL AS via_dead_letter,
       EXISTS (SELECT 1 FROM mv JOIN upd ON upd.seq = mv.seq WHERE mv.seq = cur.seq AND mv.ord = cur.ord) AS moved,
       cur.hseq IS NOT NULL AND EXISTS (
         SELECT 1 FROM ${jobs} h WHERE h.seq = cur.hseq AND h.namespace = $1 AND h.queue = $2 AND h.id = cur.want_id AND h.superseded) AS history

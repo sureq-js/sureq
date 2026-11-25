@@ -3,6 +3,7 @@ import type { Pool } from 'pg';
 import { QueueObliteratingError, StoreError, StoreRequestError } from '@sureq/core';
 import type { AddOutcome, JobRecord, NewJob, Scope } from '@sureq/core';
 import { mapPgError } from '../errors.js';
+import { EVENTED, eventCte, valuesEvents, type EventConfig, type EventRow } from '../events.js';
 import { WOKE, commitWaking, wakeCte, wakeIn, type WakeCoalescer } from '../notify.js';
 import { channelName } from '../sql/ident.js';
 import { query, retryConflict } from '../sql/query.js';
@@ -23,6 +24,8 @@ export interface AddContext {
   ensured: Set<string>;
   /** Coalesces the wake-ups of this store's adds. */
   wake: WakeCoalescer;
+  /** Set when the store publishes event records. */
+  events?: EventConfig | undefined;
 }
 
 const OP = 'add';
@@ -153,6 +156,7 @@ async function addFast(
   const go = '(SELECT obliterating = false AND NOT too_far AND NOT hit FROM g)';
   if (wake !== undefined) params.push(wake);
   const wakes = wake === undefined ? '' : `,\n    ${wakeCte(`$${params.length}::text`, 'SELECT 1 FROM ins')}`;
+  const events = ctx.events === undefined ? '' : `,\n    ${insertEvents(params, scope, ctx.events, t)}`;
   const sql = `WITH ${clock},
     ${input},
     x AS (SELECT EXISTS (
@@ -173,8 +177,9 @@ async function addFast(
       t,
       '$3',
     )},
-    ${insertCte(schema, ['$1', '$2'], t, go)}${wakes}
-    SELECT g.obliterating AS queue_obliterating, g.too_far AS queue_too_far, g.hit AS queue_hit${wake === undefined ? '' : `, ${WOKE}`}, ins.*
+    ${insertCte(schema, ['$1', '$2'], t, go)}${wakes}${events}
+    SELECT g.obliterating AS queue_obliterating, g.too_far AS queue_too_far, g.hit AS queue_hit${wake === undefined ? '' : `, ${WOKE}`}${
+      events === '' ? '' : `, ${EVENTED}`}, ins.*
     FROM g LEFT JOIN ins ON true`;
   let rows: Record<string, unknown>[];
   progress.sent = true;
@@ -210,7 +215,15 @@ async function addSlow(
 ): Promise<AddOutcome[]> {
   progress.sent = false;
   const peek = await readAndPlan(ctx, ctx.pool, scope, jobs, atomic, false);
-  if (!needsWrite(peek)) return answer(peek, jobs);
+  if (!needsWrite(peek)) {
+    const outcomes = answer(peek, jobs);
+    // nothing to write: each duplicate still publishes its record, as of the read; a lost record is never an error
+    if (ctx.events && peek.plan.rejectedAt === undefined) {
+      const { sql, params } = planEvents(scope, ctx.events, 'add', peek, false);
+      await query(ctx.pool, sql, params).catch(() => {});
+    }
+    return outcomes;
+  }
   const client = await ctx.pool.connect();
   let broken = false;
   try {
@@ -219,9 +232,17 @@ async function addSlow(
     const { plan, now } = await readAndPlan(ctx, client, scope, jobs, atomic, true);
     if (needsWrite({ plan, now })) await writePlan(ctx, client, scope, plan, now);
     const outcomes = answer({ plan, now }, jobs);
-    if (plan.rejectedAt !== undefined) await client.query('ROLLBACK');
+    if (plan.rejectedAt !== undefined) {
+      await client.query('ROLLBACK');
+      return outcomes;
+    }
+    // the records are sent inside the transaction, so they are delivered at its commit and dropped by a rollback
+    if (ctx.events) {
+      const { sql, params } = planEvents(scope, ctx.events, 'add', { plan, now }, false);
+      await client.query(sql, params);
+    }
     // the wake goes with the commit, so the rows stay locked no longer than without it
-    else await commitWaking(client, wake !== undefined && makesClaimable(plan) ? wake : undefined);
+    await commitWaking(client, wake !== undefined && makesClaimable(plan) ? wake : undefined);
     return outcomes;
   } catch (error) {
     try {
@@ -268,7 +289,7 @@ function answer({ plan }: Planned, jobs: readonly NewJob[]): AddOutcome[] {
 type Queryable = Pick<pg.Pool, 'query'> | pg.PoolClient;
 
 /** What planning and writing an add inside a transaction needs. */
-type TxContext = Pick<AddContext, 'schema' | 'clock' | 'finalsTtlMs'>;
+type TxContext = Pick<AddContext, 'schema' | 'clock' | 'finalsTtlMs' | 'events'>;
 
 /**
  * Inserts jobs with \`onDuplicate: 'ignore'\` inside the caller's transaction on \`client\`, all or nothing, as \`add\`
@@ -283,11 +304,17 @@ export async function insertScheduled(
   scope: Scope,
   jobs: readonly NewJob[],
   stamp: { scheduleKey: string; scheduledFor: number },
+  op: 'add' | 'fireSchedule' = 'add',
 ): Promise<string[]> {
   const ignoring = jobs.map((job) => ({ ...job, onDuplicate: 'ignore' as const }));
   const { plan, now } = await readAndPlan(ctx, client, scope, ignoring, true, true);
   for (const sim of plan.inserts) Object.assign(sim.rec, stamp);
   if (needsWrite({ plan, now })) await writePlan(ctx, client, scope, plan, now);
+  // a record per inserted job (as `op`), delivered when the caller's transaction commits
+  if (ctx.events && plan.inserts.length > 0) {
+    const { sql, params } = planEvents(scope, ctx.events, op, { plan, now }, true);
+    await client.query(sql, params);
+  }
   // never coalesced: delivered when the caller's transaction commits
   if (makesClaimable(plan)) await wakeIn(client, channelName(scope.namespace, scope.queue));
   return answer({ plan, now }, ignoring).map((o) => (o.status === 'not-applied' ? '' : o.job.id));
@@ -409,4 +436,36 @@ async function writeReplaced(schema: string, client: pg.PoolClient, sims: readon
      WHERE j.seq = u.seq`,
     params,
   );
+}
+
+/** The `ev` CTE of the one-statement add: a record per row of `ins`. Appends its parameters. */
+function insertEvents(params: unknown[], scope: Scope, events: EventConfig, t: string): string {
+  params.push(channelName(scope.namespace, scope.queue), events.podId);
+  const n = params.length;
+  return eventCte(`$${n - 1}::text`, 'ins', {
+    queue: '$2::text', jobId: 'ins.id', op: `'add'`, to: 'ins.state', rev: 'ins.rev', attempt: 'ins.attempt', at: epochMs(t),
+    podId: `$${n}::text`,
+  });
+}
+
+/**
+ * The records of a planned add, one per outcome in input order (`added` only when `insertsOnly`): a new job, or a
+ * duplicate with the holder's state before and after and `duplicate:<action>`.
+ */
+function planEvents(scope: Scope, events: EventConfig, op: string, { plan, now }: Planned, insertsOnly: boolean): { sql: string; params: unknown[] } {
+  const rows: EventRow[] = [];
+  for (const { outcome } of plan.outcomes) {
+    if (outcome.status === 'not-applied' || (insertsOnly && outcome.status !== 'added')) continue;
+    const { job } = outcome;
+    const duplicate = outcome.status === 'duplicate';
+    rows.push({
+      jobId: job.id,
+      from: duplicate ? outcome.existingState : null,
+      to: job.state,
+      reason: duplicate ? `duplicate:${outcome.action}` : null,
+      rev: job.rev,
+      attempt: job.attempt,
+    });
+  }
+  return valuesEvents(channelName(scope.namespace, scope.queue), scope.queue, op, now, events, rows);
 }

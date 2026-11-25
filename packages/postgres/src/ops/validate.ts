@@ -275,7 +275,7 @@ const COMPLETE_KEYS = ['id', 'token', 'result', 'history', 'retention'];
 const FAIL_KEYS = ['id', 'token', 'error', 'retryInMs', 'history', 'deadLetter', 'retention'];
 const RENEW_KEYS = ['id', 'token', 'leaseMs', 'started', 'batchId'];
 const RELEASE_KEYS = ['id', 'token', 'delayMs', 'refundAttempt', 'handlerStarted', 'reason', 'history'];
-const SET_PROGRESS_KEYS = ['id', 'token', 'progress', 'field'];
+const SET_PROGRESS_KEYS = ['id', 'token', 'progress', 'field', 'publish'];
 /** Every reason a release may name. */
 const RELEASE_REASONS = ['shutdown', 'pause', 'gate', 'rate-limit', 'snooze', 'data-version'];
 /** The dead-letter reasons a fail may send; the store derives the others. */
@@ -327,6 +327,7 @@ export function checkSetProgress(scope: unknown, req: unknown): asserts req is S
   checkFenced(op, scope, req, SET_PROGRESS_KEYS);
   payload(op, 'progress', req['progress'], false);
   optional(req['field'], () => oneOf(op, 'field', req['field'], ['progress', 'batchProgress']));
+  optional(req['publish'], () => oneOf(op, 'publish', req['publish'], [true, false]));
 }
 
 export function checkRelease(scope: unknown, req: unknown): asserts req is ReleaseRequest {

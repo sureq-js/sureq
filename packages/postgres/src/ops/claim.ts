@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { QueueObliteratingError, StoreRequestError } from '@sureq/core';
 import type { ClaimRequest, ClaimResult, Scope } from '@sureq/core';
 import { mapPgError } from '../errors.js';
+import { EVENTED, eventCte } from '../events.js';
 import { WOKE, wakeCte } from '../notify.js';
 import { channelName } from '../sql/ident.js';
 import { query } from '../sql/query.js';
@@ -86,6 +87,14 @@ function claimStatement(ctx: ClaimContext, scope: Scope, req: ClaimRequest): { s
     ${trimCte('trimmed', ctx.schema, 'dropped')}`
     : '';
   const hold = req.hold === true;
+  // a record per claimed row; a due delayed job is reported from waiting, as a reader sees it
+  const events = ctx.events
+    ? `,
+    ${eventCte(arg(channelName(scope.namespace, scope.queue), 'text'), 'upd', {
+      queue: '$2::text', jobId: 'upd.id', op: `'claim'`, from: `'waiting'`, to: 'upd.state', rev: 'upd.rev', attempt: 'upd.attempt',
+      at: NOW_MS, podId: arg(ctx.events.podId, 'text'), workerId: worker,
+    })}`
+    : '';
 
   const sql = `WITH ${clock},
     qr AS MATERIALIZED (
@@ -123,7 +132,7 @@ function claimStatement(ctx: ClaimContext, scope: Scope, req: ClaimRequest): { s
         batch_progress = NULL, batch_progress_at = NULL, singleton_held = false, updated_at = ${T}, rev = j.rev + 1,
         attempts_truncated = ${truncated}
       FROM pj WHERE j.seq = pj.pj_seq AND j.state IN ('waiting', 'delayed') AND j.lease_owner IS NULL
-      RETURNING ${JOB_COLUMNS}, pj.pj_ord AS claim_ord)${writes},
+      RETURNING ${JOB_COLUMNS}, pj.pj_ord AS claim_ord)${writes}${events},
     held AS MATERIALIZED (
       SELECT (SELECT paused AND NOT obliterating AND NOT too_far AND NOT recovered FROM g)
         AND (EXISTS (SELECT 1 FROM ${jobs} WHERE ${claimable} AND state = 'waiting')
@@ -134,7 +143,7 @@ function claimStatement(ctx: ClaimContext, scope: Scope, req: ClaimRequest): { s
         EXISTS (SELECT 1 FROM ${jobs} WHERE ${claimable} AND state = 'waiting')
         OR EXISTS (SELECT 1 FROM ${jobs} WHERE ${claimable} AND state = 'delayed' AND run_at <= ${T})) AS claim_skipped,
       (SELECT ${epochMs('min(run_at)')} FROM ${jobs} WHERE namespace = $1 AND queue = $2 AND state = 'delayed'
-        AND run_at > ${T}) AS claim_next_run_at,
+        AND run_at > ${T}) AS claim_next_run_at,${events ? ` ${EVENTED},` : ''}
       r.*
     FROM c CROSS JOIN g LEFT JOIN (SELECT * FROM upd UNION ALL SELECT * FROM rec) r ON true
     ORDER BY r.claim_ord`;
@@ -183,16 +192,25 @@ export async function claim(ctx: ClaimContext, scope: Scope, req: ClaimRequest):
 export async function setPaused(ctx: ReadContext, scope: Scope, paused: boolean): Promise<{ changed: boolean }> {
   checkPaused(scope, paused);
   const params: unknown[] = [scope.namespace, scope.queue, paused, channelName(scope.namespace, scope.queue)];
-  const sql = `WITH ${clockCte(params, ctx.clock)},
+  const clock = clockCte(params, ctx.clock);
+  // a record only when the flag really changed (a new row not paused changes nothing), with the queue row's rev
+  const events = ctx.events
+    ? `,
+    ${eventCte('$4::text', '(SELECT * FROM up WHERE NOT up.inserted OR $3::boolean) up', {
+      queue: '$2::text', op: `'setPaused'`, reason: `CASE WHEN $3::boolean THEN 'paused' ELSE 'resumed' END`, rev: 'up.rev',
+      at: NOW_MS, podId: `$${params.push(ctx.events.podId)}::text`,
+    })}`
+    : '';
+  const sql = `WITH ${clock},
     up AS (
       INSERT INTO ${ts(ctx.schema, 'queues')} AS k (namespace, queue, paused, updated_at)
       VALUES ($1, $2, $3::boolean, ${T})
       ON CONFLICT (namespace, queue) DO UPDATE SET paused = EXCLUDED.paused, rev = k.rev + 1, updated_at = EXCLUDED.updated_at
       WHERE k.paused IS DISTINCT FROM EXCLUDED.paused
-      RETURNING k.xmax = 0 AS inserted),
+      RETURNING k.xmax = 0 AS inserted, k.rev),
     -- a resume makes the queue's waiting jobs claimable again
-    ${wakeCte('$4::text', 'SELECT 1 FROM up WHERE NOT up.inserted AND NOT $3::boolean')}
-    SELECT COALESCE((SELECT NOT inserted OR $3::boolean FROM up), false) AS changed, ${WOKE}`;
+    ${wakeCte('$4::text', 'SELECT 1 FROM up WHERE NOT up.inserted AND NOT $3::boolean')}${events}
+    SELECT COALESCE((SELECT NOT inserted OR $3::boolean FROM up), false) AS changed, ${WOKE}${events ? `, ${EVENTED}` : ''}`;
   try {
     return { changed: (await query(ctx.pool, sql, params)).rows[0]?.['changed'] === true };
   } catch (error) {

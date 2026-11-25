@@ -93,7 +93,7 @@ export async function fireSchedule(ctx: ScheduleContext, scope: Scope, req: Fire
     const advance = tick ? { ...moved, ...ended } : { queuedTicks: rec.queuedTicks.slice(1) };
     if (jobs.length === 0) return { outcome: 'advanced', schedule: await write(advance) };
     // the jobs take the instant the schedule row was locked at, so the whole fire has one store time
-    const jobIds = await insertScheduled({ ...ctx, clock: () => now }, client, scope, jobs, { scheduleKey: rec.key, scheduledFor });
+    const jobIds = await insertScheduled({ ...ctx, clock: () => now }, client, scope, jobs, { scheduleKey: rec.key, scheduledFor }, 'fireSchedule');
     const schedule = await write({ lastFiredFor: scheduledFor, lastJobId: jobIds[0]!, runCount: rec.runCount + jobIds.length, ...advance });
     return { outcome: 'fired', jobId: jobIds[0]!, jobIds, schedule };
   });

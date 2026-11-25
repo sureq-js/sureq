@@ -1,6 +1,8 @@
 import { QueueObliteratingError, StoreRequestError } from '@sureq/core';
 import type { RenewRequest, RenewResult, Scope, SetProgressRequest, SetProgressResult } from '@sureq/core';
 import { mapPgError } from '../errors.js';
+import { EVENTED, eventCte, progressText } from '../events.js';
+import { channelName } from '../sql/ident.js';
 import { query } from '../sql/query.js';
 import { clockCte, epochMs } from '../sql/clock.js';
 import { ts } from './add-sql.js';
@@ -198,10 +200,19 @@ export async function setProgress(ctx: FencedContext, scope: Scope, req: SetProg
     const { params, arg } = paramsOf(scope.namespace, scope.queue, req.id, req.token);
     const head = fenceCtes(ctx, { params, arg, kind: null, marked: true });
     const value = arg(encodePayload(req.progress), 'bytea');
+    // a record carrying the progress, unless the caller asked for none
+    const events = ctx.events && req.publish !== false
+      ? `,
+    ${eventCte(arg(channelName(scope.namespace, scope.queue), 'text'), 'upd', {
+      queue: '$2::text', jobId: 'upd.id', op: `'setProgress'`, from: `'active'`, to: 'upd.state', rev: 'upd.rev', attempt: 'upd.attempt',
+      at: NOW_MS, podId: arg(ctx.events.podId, 'text'), workerId: 'upd.lease_owner', progress: arg(progressText(req.progress), 'text'),
+    })}`
+      : '';
     const sql = `WITH ${head},
     upd AS (
-      UPDATE ${ts(ctx.schema, 'jobs')} j SET ${column} = ${value}, ${column}_at = ${T}, rev = j.rev + 1 FROM go WHERE j.seq = go.seq)
-    SELECT ${VERDICT_COLUMNS} FROM v`;
+      UPDATE ${ts(ctx.schema, 'jobs')} j SET ${column} = ${value}, ${column}_at = ${T}, rev = j.rev + 1 FROM go WHERE j.seq = go.seq
+      RETURNING j.id, j.state, j.rev, j.attempt, j.lease_owner)${events}
+    SELECT ${VERDICT_COLUMNS}${events ? `, ${EVENTED}` : ''} FROM v`;
     return { sql, params };
   });
   const v = judge('setProgress', scope, row);

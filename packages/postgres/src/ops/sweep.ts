@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { QueueObliteratingError, StoreRequestError } from '@sureq/core';
 import type { Scope, SweepRequest, SweepResult, SweptJob } from '@sureq/core';
 import { mapPgError } from '../errors.js';
+import { EVENTED, eventCte } from '../events.js';
 import { WOKE, wakeCte } from '../notify.js';
 import { channelName } from '../sql/ident.js';
 import { clockCte } from '../sql/clock.js';
@@ -150,6 +151,16 @@ function sweepStatement(ctx: FencedContext, scope: Scope, req: SweepRequest): { 
     `singleton_held = ${takeHold(schema, 'j', 'o.seq IN (SELECT f.seq FROM d f WHERE f.failed)')} AND ${firstOfKey}`,
     ...both,
   ];
+  const channel = arg(channelName(scope.namespace, scope.queue), 'text');
+  // a record per swept row, a deleted one included, naming the lease owner it was taken from
+  const events = ctx.events
+    ? `,
+    ${eventCte(channel, '(SELECT * FROM failing UNION ALL SELECT * FROM del UNION ALL SELECT * FROM requeued) m', {
+      queue: '$2::text', jobId: 'm.ev_id', op: `'sweep'`, from: `'active'`, to: 'm.ev_state', rev: 'm.ev_rev', attempt: 'm.ev_attempt',
+      at: NOW_MS, podId: arg(ctx.events.podId, 'text'), workerId: 'm.ev_owner',
+      reason: `CASE WHEN m.ev_state = 'failed' AND m.ev_dead THEN 'dead-letter' END`,
+    })}`
+    : '';
   const expired = `j.namespace = $1 AND j.queue = $2 AND j.state = 'active' AND j.lease_expires_at <= ${T} AND NOT j.superseded ${format}`;
   const sql = `WITH ${clockCte(params, ctx.clock)},
     q AS MATERIALIZED (
@@ -171,17 +182,20 @@ function sweepStatement(ctx: FencedContext, scope: Scope, req: SweepRequest): { 
     failing AS (
       UPDATE ${jobs} j SET ${failSet.join(',\n        ')}
       FROM d WHERE j.seq = d.seq AND j.token = d.token AND d.failed AND NOT ${discard}
-      RETURNING j.seq),
-    del AS (DELETE FROM ${jobs} j USING d WHERE j.seq = d.seq AND d.failed AND ${discard} RETURNING j.seq),
+      RETURNING j.seq, j.id AS ev_id, j.state AS ev_state, j.rev AS ev_rev, j.attempt AS ev_attempt, d.lease_owner AS ev_owner, j.dead_letter_at IS NOT NULL AS ev_dead),
+    del AS (
+      DELETE FROM ${jobs} j USING d WHERE j.seq = d.seq AND d.failed AND ${discard}
+      RETURNING j.seq, j.id AS ev_id, 'failed'::text AS ev_state, j.rev + 1 AS ev_rev, j.attempt AS ev_attempt, d.lease_owner AS ev_owner,
+        false AS ev_dead),
     requeued AS (
       UPDATE ${jobs} j SET ${requeueSet.join(',\n        ')}
       FROM d WHERE j.seq = d.seq AND j.token = d.token AND NOT d.failed
         -- always true, but it makes failing and del run to their end first, freeing the keys they give up: do not remove
         AND (SELECT count(*) FROM failing) + (SELECT count(*) FROM del) >= 0
-      RETURNING j.seq),
+      RETURNING j.seq, j.id AS ev_id, j.state AS ev_state, j.rev AS ev_rev, j.attempt AS ev_attempt, d.lease_owner AS ev_owner, j.dead_letter_at IS NOT NULL AS ev_dead),
     upd AS (SELECT seq FROM failing UNION ALL SELECT seq FROM requeued)${attemptCtes},
-    ${wakeCte(arg(channelName(scope.namespace, scope.queue), 'text'), 'SELECT 1 FROM requeued')}
-    SELECT g.obliterating, g.keep_ok, g.retain_ok, ${NOW_MS} AS now, ${WOKE},
+    ${wakeCte(channel, 'SELECT 1 FROM requeued')}${events}
+    SELECT g.obliterating, g.keep_ok, g.retain_ok, ${NOW_MS} AS now, ${WOKE},${events ? ` ${EVENTED},` : ''}
       EXISTS (SELECT 1 FROM ${jobs} j WHERE ${expired} AND j.seq NOT IN (SELECT seq FROM due)) AS skipped, x.id, x.token, x.lease_owner, x.failed,
       CASE WHEN x.lease_held THEN x.attempt - 1 ELSE x.attempt END AS new_attempt,
       CASE WHEN x.lease_held THEN x.crash_count ELSE x.crash_count + 1 END AS new_crash_count

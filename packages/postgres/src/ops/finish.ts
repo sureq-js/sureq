@@ -1,4 +1,5 @@
 import type { CompleteRequest, CompleteResult, FailRequest, FailResult, ReleaseRequest, ReleaseResult, Scope } from '@sureq/core';
+import { EVENTED, eventCte } from '../events.js';
 import { WOKE, wakeCte } from '../notify.js';
 import { epochMs } from '../sql/clock.js';
 import { channelName } from '../sql/ident.js';
@@ -33,12 +34,14 @@ interface Closer {
   goneState?: string;
   /** A wake-up on `channel` (SQL) when `rows` (a query over `upd`) returns a row. */
   wake?: { channel: string; rows: string } | undefined;
+  /** The event record's reason, SQL over the moved row `m` (`ev_state`, `ev_dead`); none when absent. Built only when publishing. */
+  reason?: () => string;
 }
 
 /** The statement of a finishing write: the fence, the cap, the job update or delete, the tombstone and the attempt row. */
 function closerStatement(
   ctx: FencedContext,
-  o: { params: unknown[]; arg: (v: unknown, type?: string) => string; ranges: readonly RangeCheck[] },
+  o: { params: unknown[]; arg: (v: unknown, type?: string) => string; ranges: readonly RangeCheck[]; scope: Scope },
   c: Closer,
 ): string {
   const { arg } = o;
@@ -65,20 +68,32 @@ function closerStatement(
     : '';
   const truncated = recording ? `j.attempts_truncated + ${droppedCount('dropped', 'j.seq')}` : 'j.attempts_truncated';
   const ttl = arg(ctx.finalsTtlMs);
+  // a record per moved row, a deleted one included: its rev is the one the write would have given it
+  const moved = `(SELECT ev_id, ev_state, ev_rev, ev_attempt, ev_owner, ev_dead FROM upd
+      UNION ALL SELECT old_id, final_state, ev_rev, ev_attempt, ev_owner, false FROM del) m`;
+  const events = ctx.events
+    ? `,
+    ${eventCte(arg(channelName(o.scope.namespace, o.scope.queue), 'text'), moved, {
+      queue: '$2::text', jobId: 'm.ev_id', op: `'${c.kind}'`, from: `'active'`, to: 'm.ev_state', rev: 'm.ev_rev', attempt: 'm.ev_attempt',
+      at: NOW_MS, podId: arg(ctx.events.podId, 'text'), workerId: 'm.ev_owner', ...(c.reason !== undefined && { reason: c.reason() }),
+    })}`
+    : '';
   return `WITH ${head},
     ${cap}
     upd AS (
       UPDATE ${jobs} j SET ${c.set.join(', ')}, ${CLEAR_LEASE}, final_token = $4::bigint, final_kind = '${c.kind}',
         final_state = ${c.finalState}, updated_at = ${T}, rev = j.rev + 1, attempts_truncated = ${truncated}
       FROM go WHERE j.seq = go.seq AND NOT (${c.gone('go')})
-      RETURNING j.seq, j.final_state AS out_state, ${epochMs('j.final_run_at')} AS out_run_at),
+      RETURNING j.seq, j.final_state AS out_state, ${epochMs('j.final_run_at')} AS out_run_at, j.id AS ev_id, j.state AS ev_state,
+        j.rev AS ev_rev, j.attempt AS ev_attempt, go.lease_owner AS ev_owner, j.dead_letter_at IS NOT NULL AS ev_dead),
     del AS (
       DELETE FROM ${jobs} j USING go WHERE j.seq = go.seq AND ${c.gone('go')}
       RETURNING j.namespace, j.queue, go.id AS old_id, j.seq, $4::bigint AS final_token, '${c.kind}'::text AS final_kind,
-        ${c.goneState ?? 'NULL'}::text AS final_state, NULL::timestamptz AS final_run_at, ${T} AS finished_at),
+        ${c.goneState ?? 'NULL'}::text AS final_state, NULL::timestamptz AS final_run_at, ${T} AS finished_at,
+        j.rev + 1 AS ev_rev, j.attempt AS ev_attempt, go.lease_owner AS ev_owner),
     fin AS (${finalsInsert(ctx.schema, 'del', T, ttl)})${attemptCtes}${c.wake ? `,
-    ${wakeCte(c.wake.channel, c.wake.rows)}` : ''}
-    SELECT ${VERDICT_COLUMNS}${c.wake ? `, ${WOKE}` : ''}, COALESCE((SELECT out_state FROM upd), (SELECT final_state FROM del)) AS out_state,
+    ${wakeCte(c.wake.channel, c.wake.rows)}` : ''}${events}
+    SELECT ${VERDICT_COLUMNS}${c.wake ? `, ${WOKE}` : ''}${events ? `, ${EVENTED}` : ''}, COALESCE((SELECT out_state FROM upd), (SELECT final_state FROM del)) AS out_state,
       (SELECT out_run_at FROM upd) AS out_run_at
     FROM v`;
 }
@@ -97,7 +112,7 @@ async function finish(ctx: FencedContext, scope: Scope, op: FinalKind, id: strin
     const { params, arg } = paramsOf(scope.namespace, scope.queue, id, token);
     const built = make(arg);
     ranges = built.ranges;
-    return { sql: closerStatement(ctx, { params, arg, ranges }, built.closer), params };
+    return { sql: closerStatement(ctx, { params, arg, ranges, scope }, built.closer), params };
   });
   return { row, ranges };
 }
@@ -186,6 +201,7 @@ export async function fail(ctx: FencedContext, scope: Scope, req: FailRequest): 
       finalState: `CASE WHEN ${R} THEN 'delayed' ELSE 'failed' END`,
       gone: (alias) => (discard ? `NOT (${retry(alias)})` : 'false'),
       goneState: `'failed'`,
+      reason: () => `CASE WHEN m.ev_state = 'failed' AND m.ev_dead THEN 'dead-letter' END`,
       // a retry due at once is claimable now
       wake: req.retryInMs === 0
         ? { channel: arg(channelName(scope.namespace, scope.queue), 'text'), rows: `SELECT 1 FROM upd WHERE upd.out_state = 'delayed'` }
@@ -224,6 +240,7 @@ export async function release(ctx: FencedContext, scope: Scope, req: ReleaseRequ
       set,
       finalState: `'${state}'`,
       gone: () => 'false',
+      reason: () => arg(req.reason ?? null, 'text'),
       // a job given back to waiting is claimable now
       wake: state === 'waiting' ? { channel: arg(channelName(scope.namespace, scope.queue), 'text'), rows: 'SELECT 1 FROM upd' } : undefined,
     };

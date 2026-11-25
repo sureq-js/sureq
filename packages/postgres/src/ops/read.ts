@@ -1,4 +1,5 @@
 import type { Pool } from 'pg';
+import type { EventConfig } from '../events.js';
 import type { JobCounts, JobRecord, ListRequest, Scope, StatsResult } from '@sureq/core';
 import { mapPgError } from '../errors.js';
 import { query } from '../sql/query.js';
@@ -12,6 +13,8 @@ export interface ReadContext {
   pool: Pool;
   schema: string;
   clock?: (() => number) | undefined;
+  /** Set when the store publishes event records (opened with `publish: true`). */
+  events?: EventConfig | undefined;
 }
 
 /** The statement's store time, from the clock CTE `c`. */
