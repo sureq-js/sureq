@@ -30,7 +30,7 @@ export interface PollerDeps {
 /**
  * Polls the store's change feed and hands each change on as a state observation. Each round asks once with the saved
  * cursor and a 5 s lookback, then without lookback while the store says there is more, for at most POLL_PAGES pages
- * and only while the cursor advances. A round cut short by the page cap is continued by the next one without lookback.
+ * and only while a page without lookback moves the cursor. A round cut short by the page cap is continued by the next one without lookback.
  * The next round starts one interval after a round ends, so rounds never overlap.
  */
 export class ClusterPoller {
@@ -98,8 +98,9 @@ export class ClusterPoller {
           if (e) this.#deps.accept(e);
         }
         this.#cursor = r.cursor;
-        // A cursor that does not move would read the same page again.
-        if (!r.more || r.cursor === asked) break;
+        // A cursor that does not move would read the same page again. A lookback page may end on the cursor it was asked
+        // with (a full page of changes from the last few seconds), so only a page asked without lookback proves it stuck.
+        if (!r.more || (lookbackMs === 0 && r.cursor === asked)) break;
         if (pages >= POLL_PAGES) {
           this.#cut = true;
           break;

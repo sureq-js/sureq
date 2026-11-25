@@ -167,8 +167,32 @@ describe('cluster polling', () => {
     await turns();
     expect(reqs.map((r) => r.cursor)).toEqual([null, 'k1']);
     await vi.advanceTimersByTimeAsync(1000);
-    expect(reqs.map((r) => r.cursor)).toEqual([null, 'k1', 'k1']);
+    // The lookback page may end where it began; only the page after it, asked without lookback, proves the cursor stuck.
+    expect(reqs.map((r) => r.cursor)).toEqual([null, 'k1', 'k1', 'k1']);
     expect(reqs[2]).toEqual({ cursor: 'k1', limit: 500, lookbackMs: 5000 });
+    expect(reqs[3]).toEqual({ cursor: 'k1', limit: 500, lookbackMs: 0 });
+  });
+
+  it('events: a full lookback page that ends on the cursor goes on to the next page', async () => {
+    useFakeTime();
+    // 500 changes inside the lookback window: the page ends on the row the cursor already stands on.
+    const recent = Array.from({ length: 500 }, (_, i) => change({ jobId: `old${i}` }));
+    const { store, reqs } = scripted((req) => {
+      if (req.cursor === null) return page([], 'k1');
+      if (req.lookbackMs > 0) return page(recent, 'k1', true);
+      return page([change({ jobId: 'new' })], 'k2');
+    });
+    const q = queueOn(store, { events: { pollIntervalMs: 1000 } });
+    const got: string[] = [];
+    q.cluster.on('*', (e) => void got.push(e.jobId ?? ''));
+    await turns();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(reqs[1]).toEqual({ cursor: 'k1', limit: 500, lookbackMs: 5000 });
+    expect(reqs[2]).toEqual({ cursor: 'k1', limit: 500, lookbackMs: 0 });
+    expect(got).toContain('new');
+    await vi.advanceTimersByTimeAsync(1000);
+    // The next round starts from where the last page left off.
+    expect(reqs[3]).toEqual({ cursor: 'k2', limit: 500, lookbackMs: 5000 });
   });
 
   it('events: an expired cursor raises resync and restarts', async () => {
