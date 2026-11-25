@@ -140,6 +140,37 @@ describe('cluster polling', () => {
     expect(got.map((e) => e.event)).toEqual(['added', 'resync']);
   });
 
+  it('events: a polling round reads at most 20 pages and the next round goes on from its cursor', async () => {
+    useFakeTime();
+    // A feed that always has more: a round never ends by itself.
+    const { store, reqs } = scripted((_req, n) => page([change({ jobId: `j${n}` })], `k${n}`, true));
+    const q = queueOn(store, { events: { pollIntervalMs: 1000 } });
+    q.cluster.on('*', () => {});
+    await turns();
+    expect(reqs).toHaveLength(20);
+    expect(reqs[19]).toEqual({ cursor: 'k19', limit: 500, lookbackMs: 0 });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(reqs).toHaveLength(20);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(reqs).toHaveLength(40);
+    // Cut short, so no lookback: looking back again would read the same pages over.
+    expect(reqs[20]).toEqual({ cursor: 'k20', limit: 500, lookbackMs: 0 });
+    expect(q.cluster.status()).toMatchObject({ mode: 'polling', connected: true });
+  });
+
+  it('events: a polling round ends when the cursor does not advance', async () => {
+    useFakeTime();
+    // Says there is more but never moves its cursor.
+    const { store, reqs } = scripted(() => page([], 'k1', true));
+    const q = queueOn(store, { events: { pollIntervalMs: 1000 } });
+    q.cluster.on('*', () => {});
+    await turns();
+    expect(reqs.map((r) => r.cursor)).toEqual([null, 'k1']);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(reqs.map((r) => r.cursor)).toEqual([null, 'k1', 'k1']);
+    expect(reqs[2]).toEqual({ cursor: 'k1', limit: 500, lookbackMs: 5000 });
+  });
+
   it('events: an expired cursor raises resync and restarts', async () => {
     useFakeTime();
     const { store, reqs } = scripted((_req, n) => {

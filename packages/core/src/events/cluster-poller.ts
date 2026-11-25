@@ -10,6 +10,8 @@ import type { ClusterEvent } from './cluster-types.js';
 export const POLL_LOOKBACK_MS = 5000;
 /** Most changes asked for per page. */
 export const POLL_LIMIT = 500;
+/** Most pages read in one round; the rest is read by the next round, so a feed that never ends holds nothing. */
+export const POLL_PAGES = 20;
 
 /** What the poller needs from its hub. */
 export interface PollerDeps {
@@ -27,8 +29,9 @@ export interface PollerDeps {
 
 /**
  * Polls the store's change feed and hands each change on as a state observation. Each round asks once with the saved
- * cursor and a 5 s lookback, then without lookback while pages come back full; the next round starts one interval
- * after a round ends, so rounds never overlap.
+ * cursor and a 5 s lookback, then without lookback while the store says there is more, for at most POLL_PAGES pages
+ * and only while the cursor advances. A round cut short by the page cap is continued by the next one without lookback.
+ * The next round starts one interval after a round ends, so rounds never overlap.
  */
 export class ClusterPoller {
   readonly #deps: PollerDeps;
@@ -39,6 +42,8 @@ export class ClusterPoller {
   #running = false;
   #ok = false;
   #failing = false;
+  /** The last round stopped at the page cap: the next one goes on from the cursor without looking back. */
+  #cut = false;
 
   constructor(deps: PollerDeps) {
     this.#deps = deps;
@@ -58,7 +63,7 @@ export class ClusterPoller {
     if (this.#running) return;
     this.#running = true;
     this.#cursor = null;
-    this.#ok = this.#failing = false;
+    this.#ok = this.#failing = this.#cut = false;
     void this.#round(++this.#run);
   }
 
@@ -70,16 +75,18 @@ export class ClusterPoller {
     this.#timer?.cancel();
     this.#timer = undefined;
     this.#cursor = null;
-    this.#ok = this.#failing = false;
+    this.#ok = this.#failing = this.#cut = false;
   }
 
   async #round(run: number): Promise<void> {
     this.#timer = undefined;
     const { client, scope } = this.#deps;
     try {
-      let lookbackMs = POLL_LOOKBACK_MS;
-      for (;;) {
-        const r = await client.changedSince(scope, { cursor: this.#cursor, limit: POLL_LIMIT, lookbackMs });
+      let lookbackMs = this.#cut ? 0 : POLL_LOOKBACK_MS;
+      this.#cut = false;
+      for (let pages = 1; ; pages++) {
+        const asked = this.#cursor;
+        const r = await client.changedSince(scope, { cursor: asked, limit: POLL_LIMIT, lookbackMs });
         if (run !== this.#run) return;
         if (r.expired) {
           this.#cursor = null;
@@ -91,7 +98,12 @@ export class ClusterPoller {
           if (e) this.#deps.accept(e);
         }
         this.#cursor = r.cursor;
-        if (!r.more) break;
+        // A cursor that does not move would read the same page again.
+        if (!r.more || r.cursor === asked) break;
+        if (pages >= POLL_PAGES) {
+          this.#cut = true;
+          break;
+        }
         lookbackMs = 0;
       }
       this.#ok = true;
