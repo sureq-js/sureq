@@ -6,7 +6,7 @@ This page walks you through writing a store adapter: a `Store` over your own dat
 
 ## Before you start
 
-- A store is 37 methods plus an optional `subscribe`. The list is in [The Store interface](01-store-contract.md#the-store-interface).
+- A store is 37 methods plus the optional `subscribe`, `subscribeEvents` and `changedSince`. The list is in [The Store interface](01-store-contract.md#the-store-interface).
 - Required: an atomic claim, fencing tokens, a store clock and unique ids. Everything a capability flag describes is optional.
 - Plan for days, not hours, for a first adapter. Most of the time goes into the atomic operations and into running the race tests against a real database.
 - Stop here if your database cannot change a single record only when it still has the value you read, or cannot read its own clock inside the atomic step that writes a lease. A store that falls back to the pod's clock fails the `clock:` tests and is not conformant.
@@ -132,6 +132,21 @@ export const capabilities = defineCapabilities({ transactions: true, skipLocked:
 ```
 
 A flag you declare is tested, so declaring a capability you do not have fails the suite. Skipping a gated group, such as `skip: ['capabilities:notify']`, keeps the run conformant; skipping any other group does not.
+
+Two flags give `queue.cluster` its events. Both are optional, and a store without them is still conformant:
+
+- `events`: declare it when your store has `subscribeEvents` and publishes a record for every write in the [op table](01-store-contract.md#event-records), after the write commits. Your database needs a channel that delivers a message only when the write commits, such as Postgres `NOTIFY` in the same transaction. The `events` group checks it.
+- `changeFeed`: declare it when your store has `changedSince`. It needs a way to read jobs in the order of their last change, such as an index on the change time. The `changefeed` group checks it.
+
+If you can, declare both. With `events` alone, listeners get nothing while your channel is down, and a `resync` when it is back. With `changeFeed` alone, they get only polled state changes. With both, core pushes and falls back to polling while the channel is down. A store written before `events` existed may leave it out; core reads it as `false`.
+
+```ts
+import { defineCapabilities } from '@sureq/core'
+
+export const withEvents = defineCapabilities({ transactions: true, skipLocked: true, durable: true, events: true, changeFeed: true })
+```
+
+`open(opts)` receives `{ publish, podId }` from core. Keep them for the records you publish: with `publish: false`, publish nothing.
 
 ## The template
 

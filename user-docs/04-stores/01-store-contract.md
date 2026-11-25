@@ -30,7 +30,7 @@ console.log(STORE_CONTRACT_VERSION, SUPPORTED_CONTRACT_VERSIONS) // 1 [ 1, 1 ]
 
 ## The Store interface
 
-A store has two properties, 37 methods and one optional method. Every method is async.
+A store has two properties, 37 methods and three optional methods. Every method is async.
 
 Most methods take a `Scope`, `{ namespace: string; queue: string }`: one queue in one namespace. The worker registry and the format record are per namespace and take a `NamespaceScope`, `{ namespace: string }`.
 
@@ -45,10 +45,12 @@ Most methods take a `Scope`, `{ namespace: string; queue: string }`: one queue i
 
 | Method | Returns | Does |
 |---|---|---|
-| `open()` | `void` | Connects and checks the schema. Calls before `open` throw `StoreRequestError`. |
+| `open(opts?)` | `void` | Connects and checks the schema. Calls before `open` throw `StoreRequestError`. `opts` is `StoreOpenOptions`: `publish` (`false` publishes no event records) and `podId` (the process name in the records it publishes). `open` may be called again: the later options apply, and subscriptions made earlier stay live. |
 | `close()` | `void` | Stops serving calls. Calls after `close` throw `StoreRequestError`. Closing twice is harmless. |
 | `now()` | `StoreTime` | The store's own clock, in integer epoch ms. Leases, delays and schedules all use it, never a pod's clock. |
 | `subscribe?(scope, onWake)` | `() => Promise<void>` | Optional. Calls `onWake` soon after a job becomes ready. Resolves to an unsubscribe function. Only with the `notify` capability. |
+| `subscribeEvents?(scope, handlers)` | `() => Promise<void>` | Optional. Delivers the scope's event records to `handlers.onEvent`, and the channel's state to `handlers.onStatus`. Resolves to an unsubscribe function. Only with the `events` capability. See [Events and the change feed](#events-and-the-change-feed). |
+| `changedSince?(scope, req)` | `ChangedSinceResult` | Optional. One page of the scope's job changes after a cursor. Only with the `changeFeed` capability. See [Events and the change feed](#events-and-the-change-feed). |
 
 ### Jobs
 
@@ -128,13 +130,15 @@ The step-by-step rules for each method, and the database operations that meet th
 | `notify` | The store has `subscribe`, and a wake arrives within about two seconds of an add. | Workers wake at once instead of waiting for the next poll. |
 | `durable` | An acknowledged write survives a restart. | `health().store.durable`; without it, the first `process()` logs a warning. |
 | `shared` | Several store objects, even in several processes, can use one backend. | Checked by the conformance kit. |
+| `events` | The store has `subscribeEvents` and publishes a record for each write. | `queue.cluster` gets events by push. |
+| `changeFeed` | The store has `changedSince`. | `queue.cluster` polls it when the store cannot push events, or while its push channel is down. |
 
 | Limit | Default | Meaning |
 |---|---|---|
 | `limits.maxIdBytes` | `255` | Longest job id the store takes, in UTF-8 bytes. At least 36. |
 | `limits.maxClaimLimit` | `1000` | Most jobs one `claim` may return. At least 1. |
 
-The other flags, `ttl`, `claimConstraints`, `boundedAdd`, `flows`, `logs`, `archive`, `audit`, `metricsHistory`, `changeFeed`, `externalTransaction`, `migrations`, `singleNode`, `patch`, `deadlines` and `queueRecords`, are reserved. This release does not use them; leave them `false`.
+The other flags, `ttl`, `claimConstraints`, `boundedAdd`, `flows`, `logs`, `archive`, `audit`, `metricsHistory`, `externalTransaction`, `migrations`, `singleNode`, `patch`, `deadlines` and `queueRecords`, are reserved. This release does not use them; leave them `false`.
 
 ### defineCapabilities
 
@@ -166,6 +170,7 @@ Each store method has its own request and result types, all exported from `@sure
 | Schedules | `ScheduleRecord`, `NewSchedule`, `OverlapPolicy`, `PutScheduleRequest`, `PutScheduleResult`, `ListSchedulesRequest`, `ListSchedulesResult`, `DeleteScheduleRequest`, `DeleteScheduleResult`, `ListDueSchedulesResult`, `FireScheduleRequest`, `FireScheduleResult` |
 | Workers | `RegisterWorkerRequest`, `RegisterWorkerResult`, `HeartbeatWorkerRequest`, `WorkerRecord`, `ListWorkersResult`, `WorkerStatus` |
 | Format | `EnsureNamespaceMetaRequest`, `EnsureNamespaceMetaResult`, `StoreMeta` |
+| Events and change feed | `StoreOpenOptions`, `StoreEvent`, `StoreEventOp`, `StoreEventHandlers`, `JobChange`, `ChangedSinceRequest`, `ChangedSinceResult` |
 
 A few that shape every store:
 
@@ -173,6 +178,54 @@ A few that shape every store:
 - `ClaimResult` is `{ jobs, now, nextRunAt, paused, blocked?, recovered? }`. `nextRunAt` is the next due time, so an idle worker knows how long to sleep.
 - `FailResult` is `{ ok: true, state: 'delayed' | 'failed', runAt?, now, repeated? }` or a `FencedRejection`.
 - `StoreMeta` is `{ formatVersion, createdBy, lastRaisedBy, updatedAt }`: the namespace's format record, which lets pods of adjacent releases share one store.
+
+## Events and the change feed
+
+Both are optional. A store that has neither still works: `queue.cluster` then gets no events, and says so once. Correctness never depends on them; core uses them only to tell listeners what changed.
+
+`events` was added after the first release. A store written before it may leave it out of its capabilities, and core reads it as `false`. `defineCapabilities` always sets it.
+
+### Event records
+
+With `events`, every write that changes a job (or the queue's pause flag) publishes one `StoreEvent` per changed job, after the write commits. A write that does not commit, or is refused, publishes nothing. A store object opened with `publish: false` publishes nothing.
+
+`subscribeEvents(scope, handlers)` delivers every record of the scope, from every store object on the backend, its own included. The records of one job arrive in the order its writes committed. There is no order across jobs. `handlers.onStatus` gets `{ connected: true, gap: false }` once at the start, `{ connected: false, gap: true }` when the channel drops, and `{ connected: true, gap: true }` when it is back.
+
+A record is `{ queue, jobId?, op, from?, to?, reason?, rev, attempt?, at, podId, workerId?, progress? }`. It never carries job data, a result, an error or a snapshot. `rev` is the job's revision after the write (the queue record's for `setPaused`); `remove` carries the revision before the delete. `attempt` is the attempt after the write. `at` is store time. `podId` is the one given to `open`.
+
+| Write | `op` | `from` → `to` | `reason` |
+|---|---|---|---|
+| new job | `add` | – → `waiting`/`delayed` | – |
+| add that met a holder | `add` | holder's state → holder's state | `duplicate:<action>` (`ignored`, `replaced` or `rejected`) |
+| `putSchedule` that makes the first job | `add` | – → `waiting`/`delayed` | – |
+| claim | `claim` | `waiting`/`delayed` → `active` | – |
+| complete | `complete` | `active` → `completed` | – |
+| fail | `fail` | `active` → `waiting`/`delayed`/`failed` | `dead-letter` when the write made a dead letter |
+| release | `release` | `active` → `waiting`/`delayed` | the release reason |
+| sweep, per job | `sweep` | `active` → `waiting`/`delayed`/`failed` | `dead-letter` as for fail |
+| cancel | `cancel` | old → `cancelled` | – |
+| remove | `remove` | old → – | – |
+| update | `update` | state → state | – |
+| setProgress (unless `publish: false`) | `setProgress` | `active` → `active` | – (`progress` set) |
+| setPaused, only when the flag changed | `setPaused` | – | `paused` or `resumed` (no `jobId`) |
+| redrive, per job | `redrive` | `failed` → `waiting`/`delayed` | – |
+| fireSchedule, per inserted job | `fireSchedule` | – → `waiting`/`delayed` | – |
+
+`workerId` is the lease owner for `claim`, `complete`, `fail`, `release` and `setProgress`, and the swept job's last owner for `sweep`. `clean`, `obliterate`, `renew` and a delayed job becoming due publish nothing. A store may leave `progress` out when it does not fit its channel.
+
+Core sends `setProgress` a `publish` field only to a store that declares `events`, since stores refuse unknown request fields.
+
+### The change feed
+
+With `changeFeed`, `changedSince(scope, { cursor, limit, lookbackMs })` returns the scope's job changes in change order: `{ expired: false, changes, cursor, more }`. Each change is a `JobChange`, `{ jobId, state, attempt, rev, updatedAt }`.
+
+- The cursor is opaque: only the store reads it. `cursor: null` starts at store now minus `lookbackMs`. Any other cursor resumes after the last change it covered, moved back by `lookbackMs`.
+- `limit` is 1 to 1000. `more` is `true` when the page was full.
+- Core asks with a 5 s `lookbackMs` on the first page of each round and with 0 on the pages after it, so a write that committed late is still seen.
+- A store may report every change of a job, or only its latest one.
+- A cursor the store can no longer resume from answers `{ expired: true }`. A malformed cursor throws `StoreRequestError`.
+
+The conformance kit checks both with the `events` and `changefeed` groups. They run only for a store that declares the flag, so leaving them out keeps a run conformant. See [Conformance kit: event groups](03-conformance-kit.md#event-groups).
 
 ## Store errors
 

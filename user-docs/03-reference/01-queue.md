@@ -198,7 +198,7 @@ new Queue('emails', { reconnect: { jitter: 0 } })
 
 ### events
 
-`EventsOptions`. `publish` is one setting per store object: the first queue or producer on it sets it, and a later one that gives another value throws `InvalidOptionError` (path `events.publish`) until the last one closes. A store that does not support events ignores it.
+`EventsOptions`. `publish` is one setting per store object: the first queue or producer on it sets it, and a later one that gives another value throws `InvalidOptionError` (path `events.publish`) until the last one closes. A store that does not support events ignores it. See [Cluster events](../02-guides/17-cluster-events.md).
 
 | Name | Type | Default | Meaning |
 |---|---|---|---|
@@ -502,6 +502,7 @@ await queue.close({ timeoutMs: 10_000 })
 | `closed` | `boolean` | `true` once the queue is closed. |
 | `connectionState` | `ConnectionState` | `'connected'`, `'reconnecting'` or `'closed'`. |
 | `formatVersion` | `number` | The stored record format this release writes (`1` in this release). |
+| `cluster` | `QueueCluster` | Events from every pod on this queue. See [Events: cluster events](06-events.md#cluster-events). |
 
 ```ts
 console.log(queue.name, queue.namespace, queue.closed, queue.connectionState, queue.formatVersion)

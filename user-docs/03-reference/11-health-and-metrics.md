@@ -87,7 +87,7 @@ A producer's report has no workers and no alerts.
 | `SCHEDULER_STALE` | This pod's running scheduler has not finished a loop turn in 5 × `tickMs`. |
 | `NO_SCHEDULER_RUNNING` | The queue has unpaused schedules and no live worker reports a running scheduler. Only a pod running a worker checks this, when its first worker starts (again 5 s later if that check finds no scheduler, since other pods may still be starting) and then every 60 s; a pod with no worker (an API or admin pod) never reports it. A scheduler started with `startScheduler()` on a pod with no worker is not seen. |
 | `DEAD_LETTERS_HIGH` | The dead-letter count is above `deadLetter.warnAbove`. |
-| `CLUSTER_EVENTS_UNAVAILABLE` | The queue has `queue.cluster` listeners, but the store has neither live events nor a change feed, so they receive nothing. The first listener also logs this once as a warning. |
+| `CLUSTER_EVENTS_UNAVAILABLE` | The queue has `queue.cluster` listeners, but the store has neither live events nor a change feed, so they receive nothing. The first listener also logs this once as a warning. Like every warning, it makes `status` `'degraded'`, for as long as such listeners exist. Remove them, or set `events: { subscribe: false }`, to clear it. |
 
 ```ts
 for (const w of report.warnings) console.warn(w.code, w.message)

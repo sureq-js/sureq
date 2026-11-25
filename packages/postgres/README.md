@@ -71,7 +71,7 @@ not run. Several queues, and every pod, can share one schema.
 | `connectionString` | | Where to connect. The store creates a pool, and ends it on `close()`. |
 | `pool` | | A `pg` pool you own, in place of `connectionString`. The store never ends or changes it. |
 | `schema` | `'sureq'` | The schema the migrations created. |
-| `listen` | `true` | Wake-ups through LISTEN/NOTIFY; see below. |
+| `listen` | `true` | Wake-ups and cluster events through LISTEN/NOTIFY; see below. |
 | `statementTimeoutMs` | `30000` | Server-side limit of each statement on connections the store creates; `0` turns it off. |
 | `wakeCoalesceMs` | `10` | How long wake notifications are gathered into one. |
 | `applicationName` | `'sureq:<host>:<pid>'` | `application_name` of connections the store creates, as `pg_stat_activity` shows it. |
@@ -107,6 +107,22 @@ notifications. If your app goes through such a pooler:
 
 `listen: false` only stops this store from listening; it still sends wake-ups when it adds jobs, so pods that do
 listen are still woken by it.
+
+## Cluster events
+
+`queue.cluster` works on this store (see the
+[cluster events guide](https://github.com/sureq-js/sureq/blob/main/user-docs/02-guides/17-cluster-events.md)). Each
+write that changes a job sends one notification per changed job, in the same statement or transaction, so a pod hears
+of a change only once it has committed. The notification names the job, its state and the pod; it never carries job
+data, a result or an error. A progress value that would make it 8000 bytes or more is left out.
+
+- With `listen` on, events arrive by push over the listener connection the wake-ups use.
+- With `listen: false`, the store does not listen, so its queues get cluster events by polling the change feed every
+  `events.pollIntervalMs`, with the polling limits the guide lists. The store still publishes, so pods that listen
+  hear its changes.
+- While the listener connection is down for longer than `events.pollIntervalMs`, queues poll until it is back.
+- Publishing costs some write throughput. Set `events: { publish: false }` on the queues of pods whose changes nobody
+  listens to.
 
 ## Limits
 

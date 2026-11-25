@@ -182,6 +182,18 @@ A job with a delay is `delayed`, not `waiting`, until it is due. That is expecte
 
 **Fix.** Finish the deploy so every pod runs the same major and minor release. See [Upgrade notes](01-upgrade-notes.md#mixed-version-pods).
 
+### `health()` warns `CLUSTER_EVENTS_UNAVAILABLE`, and `status` is `'degraded'`
+
+**Cause.** The queue has `queue.cluster` listeners, but its store has neither live events nor a change feed, so they receive nothing. The warning stays while such listeners exist.
+
+**Fix.** Use a store that declares `events` or `changeFeed`. If you do not need cluster events, remove the listeners or set `events: { subscribe: false }`. See [Cluster events](../02-guides/17-cluster-events.md#a-store-without-events).
+
+### `queue.cluster` listeners miss events, or get `resync`
+
+**Cause.** Cluster events are hints. The store's event channel dropped, the pod is polling (which sees state changes only), or the listener fell more than 10 000 events behind.
+
+**Fix.** On `resync`, read again what you track with `getJob` or `getJobs`. Check `queue.cluster.status().mode`: `'polling'` on Postgres means the listener connection is down or `listen` is `false`. See [Cluster events](../02-guides/17-cluster-events.md#push-and-polling).
+
 ## Shutdown
 
 ### Pods are killed before shutdown ends, and jobs run again later

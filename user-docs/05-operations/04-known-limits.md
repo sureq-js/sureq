@@ -6,6 +6,7 @@ These are the limits of this release that you should plan around. Most are by de
 
 - **At least once, never exactly once.** A job can run again after a crash, a lost lease or a release on shutdown. Use `job.idempotencyKey` for side effects.
 - **A `retrying`, `completed` or `failed` event can go missing.** When an attempt's finishing write lands but its answer is lost, and the job moves on before the worker repeats the write, the worker reports the outcome as unconfirmed and emits no event. The stored job is still correct.
+- **Cluster events are hints.** They can arrive late or go missing; a `resync` says when some may have been missed. While a pod polls, it sees state changes only, can miss short-lived states, and sees no `progress`, `duplicate`, `stalled` or `deadLettered`. Read the job with `getJob` for certainty. See [Cluster events](../02-guides/17-cluster-events.md).
 
 ## Runtime and stores
 

@@ -215,4 +215,69 @@ producer.on('added', ({ job }) => console.log('added', job.id))
 
 ## EventOrigin
 
-`EventOrigin` is `{ podId: string; workerId?: string }`: the pod, and worker, an event came from. Every payload that has `origin?` may carry it. This release emits only events from its own pod and leaves `origin` unset.
+`EventOrigin` is `{ podId: string; workerId?: string }`: the pod, and worker, an event came from. Every payload that has `origin?` may carry it. `queue.on` hears only this pod's own events and leaves `origin` unset. Every [cluster event](#cluster-events) carries it.
+
+## Cluster events
+
+`queue.cluster` hears job changes from every pod on the queue, this pod's own included. See [Cluster events](../02-guides/17-cluster-events.md) for how and when they arrive.
+
+| Method | Returns |
+|---|---|
+| `on(event, fn)` | `Unsubscribe` |
+| `once(event, fn)` | `Unsubscribe` |
+| `off(event, fn)` | `void` |
+| `status()` | `ClusterStatus` |
+
+`event` is a `ClusterEventName` or `'*'` for every event. `fn` is a `ClusterListener`, `(e: ClusterEvent) => unknown`.
+
+```ts
+const stop = queue.cluster.on('completed', (e) => console.log(e.jobId, 'completed on', e.origin.podId))
+queue.cluster.once('resync', () => console.log('events may have been missed; read the jobs again'))
+console.log(queue.cluster.status())
+stop()
+```
+
+| Event | When | Polling reports it |
+|---|---|---|
+| `added` | A job was added, or a schedule made one. | yes, as a waiting or delayed job on its first attempt |
+| `duplicate` | An add met a job holding its id or singleton key. `reason` is `'ignored'`, `'replaced'` or `'rejected'`. | no |
+| `active` | A worker claimed the job. | yes |
+| `progress` | A worker stored progress. At most one per `events.progressThrottleMs` per job, and always the last value. | no |
+| `retrying` | The attempt failed and the job will run again. | yes, as a waiting or delayed job after its first attempt |
+| `completed` | The job completed. | yes |
+| `failed` | The job failed for good. | yes |
+| `deadLettered` | The failed job was kept as a dead letter. Right after its `failed` event. | no |
+| `cancelled` | The job was cancelled. | yes |
+| `stalled` | A sweeper found the job's lease expired and put it back or failed it. | no |
+| `paused` | The queue was paused for every pod. No `jobId`. | no |
+| `resumed` | The queue was resumed. No `jobId`. | no |
+| `resync` | Events may have been missed. Only `'*'` and `'resync'` listeners get it. | sent when the change feed can no longer resume |
+
+`ClusterEvent`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `eventId` | `string` | The same for the pushed and the polled observation of one write. Repeats are dropped for 60 s. |
+| `event` | `ClusterEventName` | What happened. |
+| `queue` | `string` | The queue name. |
+| `jobId` | `string`, optional | The job, when the event is about one. |
+| `state` | `JobState`, optional | The job's state after the change. |
+| `attempt` | `number`, optional | The job's attempt number after the change. |
+| `reason` | `string`, optional | The duplicate action of a `duplicate`. `'dead-letter'` on a `deadLettered`. |
+| `progress` | `JobProgress`, optional | The stored progress of a `progress` event, when the store could carry it. |
+| `at` | `number` | Store time of the change, in epoch ms. For a `resync`, an estimate. |
+| `origin` | `EventOrigin` | The pod and worker that made the change. `podId` is `''` for a polled event. |
+
+A cluster event never carries job data, a result or an error. Read the job with `getJob` for those.
+
+`ClusterStatus`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `mode` | `'notify' \| 'polling' \| 'off'` | `'notify'`: the store pushes events. `'polling'`: the queue reads the store's change feed every `events.pollIntervalMs`. `'off'`: no events (the store has neither, or `events.subscribe` is `false`). |
+| `connected` | `boolean` | The push channel is up, or the last poll succeeded. |
+| `lastEventAt` | `number`, optional | Store time of the last event received. |
+
+A cluster listener that throws or rejects is reported as an `error` event with `source: 'listener'` and `context.event` set to `'cluster.<name>'`, such as `'cluster.completed'`. The other listeners still run.
+
+A queue whose store has neither live events nor a change feed logs `CLUSTER_EVENTS_UNAVAILABLE` once, at its first cluster listener, and lists it as a health warning while it has any. See [Health and metrics](11-health-and-metrics.md#health-warnings).

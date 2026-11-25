@@ -26,4 +26,5 @@ Jobs live in a store: an in-memory store is built in, and other stores plug in t
 - Run jobs: [Processing jobs](02-guides/02-processing-jobs.md)
 - Retry failed jobs: [Retries and failures](02-guides/03-retries-and-failures.md)
 - Shut down cleanly: [Graceful shutdown](02-guides/13-graceful-shutdown.md)
+- Hear what other pods do: [Cluster events](02-guides/17-cluster-events.md)
 - Get ready for production: [Going to production](02-guides/16-going-to-production.md)
