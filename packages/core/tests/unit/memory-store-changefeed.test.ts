@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { StoreRequestError } from '../../src/errors/catalog.js';
 import type { ChangedSinceResult } from '../../src/store/contract.js';
 import { MemoryStore } from '../../src/store/memory/memory-store.js';
-import { SCOPE, fakeClock, newJob } from '../helpers/store.js';
+import { SCOPE, claimReq, fakeClock, newJob } from '../helpers/store.js';
 
 const live = (r: ChangedSinceResult) => {
   if (r.expired) throw new Error('expired');
@@ -75,6 +75,20 @@ describe('memstore (changefeed)', () => {
     await store.add(SCOPE, [newJob({ id: 'a' })]);
     const r1 = live(await store.changedSince(SCOPE, { cursor: null, limit: 10, lookbackMs: 1000 }));
     await store.remove(SCOPE, { id: 'a' });
+    const r2 = live(await store.changedSince(SCOPE, { cursor: r1.cursor, limit: 10, lookbackMs: 0 }));
+    expect(r2.changes).toEqual([]);
+  });
+
+  it('memstore changefeed: a progress write appends nothing, published or not', async () => {
+    const { store, c } = await opened();
+    await store.open({ publish: true });
+    await store.add(SCOPE, [newJob({ id: 'a' })]);
+    const [job] = (await store.claim(SCOPE, claimReq())).jobs;
+    const r1 = live(await store.changedSince(SCOPE, { cursor: null, limit: 10, lookbackMs: 1000 }));
+    c.t += 10;
+    expect((await store.setProgress(SCOPE, { id: 'a', token: job!.token, progress: '1', publish: false })).ok).toBe(true);
+    expect((await store.setProgress(SCOPE, { id: 'a', token: job!.token, progress: '2', publish: true })).ok).toBe(true);
+    expect((await store.setProgress(SCOPE, { id: 'a', token: job!.token, progress: '3' })).ok).toBe(true);
     const r2 = live(await store.changedSince(SCOPE, { cursor: r1.cursor, limit: 10, lookbackMs: 0 }));
     expect(r2.changes).toEqual([]);
   });

@@ -680,7 +680,8 @@ export class MemoryStore implements Store {
     scope: Scope, now: number, rec: JobRecord, op: StoreEvent['op'], from: JobState | undefined, to: JobState | undefined,
     extra: { reason?: string | undefined; workerId?: string | undefined; progress?: string } = {},
   ): void {
-    if (op !== 'remove') this.#changes.append(scope, { jobId: rec.id, state: rec.state, attempt: rec.attempt, rev: rec.rev, updatedAt: now });
+    // A progress write changes no state, so the change feed leaves it out (as on Postgres, where it keeps `updated_at`).
+    if (op !== 'remove' && op !== 'setProgress') this.#changes.append(scope, { jobId: rec.id, state: rec.state, attempt: rec.attempt, rev: rec.rev, updatedAt: now });
     if (!this.#bus.enabled) return;
     const { reason, workerId, progress } = extra;
     this.#emit(scope, {
@@ -992,8 +993,7 @@ export class MemoryStore implements Store {
     if (verdict.verdict === 'reject') return { ok: false, reason: verdict.reason };
     verdict.rec[req.field ?? 'progress'] = { value: structuredClone(req.progress), updatedAt: now };
     verdict.rec.rev += 1;
-    if (req.publish === false) this.#changes.append(scope, { jobId: verdict.rec.id, state: verdict.rec.state, attempt: verdict.rec.attempt, rev: verdict.rec.rev, updatedAt: now });
-    else this.#emitJob(scope, now, verdict.rec, 'setProgress', 'active', 'active', { workerId: verdict.rec.workerId ?? undefined, progress: progressText(req.progress) });
+    if (req.publish !== false) this.#emitJob(scope, now, verdict.rec, 'setProgress', 'active', 'active', { workerId: verdict.rec.workerId ?? undefined, progress: progressText(req.progress) });
     return { ok: true, now };
   }
 
