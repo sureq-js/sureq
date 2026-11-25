@@ -80,15 +80,19 @@ export class ClusterListeners {
     return this.#count > 0 && this.#deps.subscribe !== false && this.#deps.hub.status().mode === 'off';
   }
 
-  /** Release the hub, wait for what its subscription still delivers, then detach. Called once the workers are done. */
-  async close(): Promise<void> {
+  /**
+   * Release the hub, wait (within `bound`) for what its subscription still delivers, then detach. Called once the
+   * workers are done.
+   */
+  async close(bound: (settled: Promise<void>) => Promise<void>): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
     if (this.#retained) this.#deps.hub.release();
     if (this.#pinned) this.#deps.hub.release();
     this.#retained = this.#pinned = false;
     try {
-      await this.#deps.hub.settle();
+      // Bounded: a release that never answers must not keep this object's listeners attached.
+      await bound(this.#deps.hub.settle());
     } finally {
       for (const off of this.#detach.splice(0)) off();
     }

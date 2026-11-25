@@ -18,6 +18,7 @@ const packageRoot = fileURLToPath(new URL('../..', import.meta.url));
 const FORBIDDEN = [
   'src/worker/', 'src/queue/queue.ts', 'src/scheduler/scheduler.ts', 'src/worker/batch.ts', 'src/metrics/metrics.ts', 'src/metrics/alerts.ts',
   'src/registry/heartbeat.ts', 'src/registry/skew.ts', 'src/format/watch.ts', 'src/store/memory/memory-store.ts', 'src/retention/cleaner.ts',
+  'src/events/cluster-hub.ts', 'src/events/cluster.ts',
 ];
 
 let inputs: string[] = [];

@@ -142,7 +142,8 @@ describe('cluster hub', () => {
     const errors: ErrorEvent[] = [];
     d.q.on('error', (e) => void errors.push(e));
     const attempts = () => d.calls.filter((c) => c.op === 'subscribeEvents').length;
-    d.q.cluster.on('*', () => {});
+    const star: ClusterEvent[] = [];
+    d.q.cluster.on('*', (e) => void star.push(e));
     await vi.advanceTimersByTimeAsync(0);
     expect(attempts()).toBe(1);
     expect(d.q.cluster.status()).toEqual({ mode: 'notify', connected: false });
@@ -159,5 +160,149 @@ describe('cluster hub', () => {
     expect(d.q.cluster.status().connected).toBe(true);
     expect(errors).toHaveLength(1);
     expect(errors[0]).toMatchObject({ source: 'store', context: { operation: 'subscribeEvents' } });
+    // Listeners existed while it was down: the first status after the failures raises one resync.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(star.map((e) => e.event)).toEqual(['resync']);
+  });
+
+  it('events: a subscribe that never answers times out and retries', async () => {
+    useFakeTime();
+    const d = driven({ storeCallTimeout: 500, reconnect: { initialDelay: 100, maxDelay: 1000, factor: 2, jitter: 0 } }, async (n) => {
+      if (n === 1) await new Promise(() => {});
+    });
+    const errors: ErrorEvent[] = [];
+    d.q.on('error', (e) => void errors.push(e));
+    const attempts = () => d.calls.filter((c) => c.op === 'subscribeEvents').length;
+    d.q.cluster.on('*', () => {});
+    await vi.advanceTimersByTimeAsync(499);
+    expect(attempts()).toBe(1);
+    expect(errors).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({ source: 'store', context: { operation: 'subscribeEvents' } });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(attempts()).toBe(2);
+    d.status({ connected: true, gap: false });
+    expect(d.q.cluster.status().connected).toBe(true);
+  });
+
+  it('events: a hung subscribe never blocks close or leaks listeners', async () => {
+    useFakeTime();
+    const inner = new MemoryStore();
+    const handlers: StoreEventHandlers[] = [];
+    const { store, calls } = spyStore(inner, {
+      subscribeEvents: (_scope, h) => {
+        handlers.push(h);
+        return new Promise(() => {});
+      },
+    });
+    const opts = { logger: silent, store, shutdownAbortGrace: 0 };
+    const first = new Queue('ev', opts);
+    const heard: ClusterEvent[] = [];
+    first.cluster.on('*', (e) => void heard.push(e));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls.filter((c) => c.op === 'subscribeEvents')).toHaveLength(1);
+    let firstClosed = false;
+    void first.close({ timeoutMs: 0 }).then(() => (firstClosed = true));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(firstClosed).toBe(true);
+    // A record arriving later on the hung channel reaches no listener of the closed queue.
+    handlers[0]!.onEvent(rec());
+    await vi.advanceTimersByTimeAsync(10);
+    expect(heard).toEqual([]);
+
+    // A second queue object on the same client (and hub) listens and closes just as promptly.
+    const second = new Queue('ev', opts);
+    second.cluster.on('*', () => {});
+    await vi.advanceTimersByTimeAsync(0);
+    let secondClosed = false;
+    void second.close({ timeoutMs: 0 }).then(() => (secondClosed = true));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(secondClosed).toBe(true);
+  });
+
+  it('events: close while a subscribe is in flight releases it once it lands', async () => {
+    const inner = new MemoryStore();
+    let land!: () => void;
+    const landed = new Promise<void>((r) => (land = r));
+    let unsubscribed = 0;
+    const { store } = spyStore(inner, {
+      subscribeEvents: async (scope, h) => {
+        await landed;
+        const off = await inner.subscribeEvents(scope, h);
+        return async () => {
+          unsubscribed++;
+          await off();
+        };
+      },
+    });
+    const q = new Queue('ev', { logger: silent, store });
+    const heard: ClusterEvent[] = [];
+    q.cluster.on('*', (e) => void heard.push(e));
+    await settle();
+    const started = Date.now();
+    await q.close({ timeoutMs: 100 });
+    // Not held until the store-call deadline of close (about 3 s here) by the subscribe in flight.
+    expect(Date.now() - started).toBeLessThan(500);
+    expect(unsubscribed).toBe(0);
+    land();
+    await vi.waitFor(() => expect(unsubscribed).toBe(1));
+    expect(q.cluster.status().connected).toBe(false);
+    expect(heard).toEqual([]);
+  });
+
+  it('events: two queue objects share a hub; one closing leaves the other subscribed and receiving', async () => {
+    const inner = new MemoryStore();
+    let unsubscribed = 0;
+    const { store, calls } = spyStore(inner, {
+      subscribeEvents: async (scope, h) => {
+        const off = await inner.subscribeEvents(scope, h);
+        return async () => {
+          unsubscribed++;
+          await off();
+        };
+      },
+    });
+    const first = new Queue('ev', { logger: silent, store });
+    const second = new Queue('ev', { logger: silent, store });
+    closers.push(second);
+    const heardFirst: ClusterEvent[] = [];
+    const heardSecond: ClusterEvent[] = [];
+    first.cluster.on('*', (e) => void heardFirst.push(e));
+    second.cluster.on('*', (e) => void heardSecond.push(e));
+    await vi.waitFor(() => expect(second.cluster.status().connected).toBe(true));
+    await first.close();
+    expect(unsubscribed).toBe(0);
+    expect(second.cluster.status().connected).toBe(true);
+    const { job } = await second.add(1);
+    await vi.waitFor(() => expect(heardSecond.map((e) => e.jobId)).toEqual([job.id]));
+    expect(heardFirst).toEqual([]);
+    expect(calls.filter((c) => c.op === 'subscribeEvents')).toHaveLength(1);
+  });
+
+  it('events: a fired once listener releases an auto subscription', async () => {
+    const inner = new MemoryStore();
+    let unsubscribed = 0;
+    const { store } = spyStore(inner, {
+      subscribeEvents: async (scope, h) => {
+        const off = await inner.subscribeEvents(scope, h);
+        return async () => {
+          unsubscribed++;
+          await off();
+        };
+      },
+    });
+    const q = new Queue('ev', { logger: silent, store });
+    closers.push(q);
+    const heard: ClusterEvent[] = [];
+    q.cluster.once('added', (e) => void heard.push(e));
+    await vi.waitFor(() => expect(q.cluster.status().connected).toBe(true));
+    await q.add(1);
+    await vi.waitFor(() => expect(heard).toHaveLength(1));
+    await vi.waitFor(() => expect(unsubscribed).toBe(1));
+    expect(q.cluster.status().connected).toBe(false);
+    await q.add(2);
+    await settle();
+    expect(heard).toHaveLength(1);
   });
 });

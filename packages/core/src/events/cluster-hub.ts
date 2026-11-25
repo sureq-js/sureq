@@ -22,10 +22,10 @@ interface Subscription {
   /** Failed attempts in a row: the backoff exponent. */
   failures: number;
   reported: boolean;
+  /** It came up after failed attempts: its first connected status raises a `resync`. */
+  owesResync: boolean;
   unsubscribe?: (() => Promise<void>) | undefined;
   retry?: Timer | undefined;
-  /** The attempt in flight (or the last one), so dropping can wait for it. */
-  pending: Promise<void>;
 }
 
 /**
@@ -48,8 +48,8 @@ export class ClusterHub {
   #overflowed = false;
   #flushScheduled = false;
   #sub: Subscription | undefined;
-  /** Settles once every dropped subscription has been released. */
-  #released: Promise<void> = Promise.resolve();
+  /** The releases of dropped subscriptions still under way; each settles on its own. */
+  readonly #drops = new Set<Promise<void>>();
   #connected = false;
   /** Set by the polling fallback while it runs; mode `'polling'`. */
   #polling = false;
@@ -94,12 +94,13 @@ export class ClusterHub {
   }
 
   /**
-   * Resolve once every dropped subscription is released (records arriving until then are taken in), then deliver
-   * the whole backlog at once. A closing queue waits for this before it detaches.
+   * Resolve once the subscriptions dropped so far are released (records arriving until then are taken in), then
+   * deliver the whole backlog at once. A subscribe still in flight is not waited for: it releases itself when it lands.
+   * A closing queue waits for this, bounded by its deadline, before it detaches.
    */
   async settle(): Promise<void> {
     // No timer when nothing was subscribed: a queue without cluster listeners closes as before.
-    await this.#released;
+    await Promise.all([...this.#drops]);
     while (this.#size() > 0 || this.#overflowed) this.#flush(Number.POSITIVE_INFINITY);
   }
 
@@ -129,44 +130,52 @@ export class ClusterHub {
       sub.stopped = true;
       sub.retry?.cancel();
       this.#connected = false;
-      // After a subscribe still in flight, and one turn later, so records of writes just committed still come in.
-      this.#released = this.#released
-        .then(() => sub.pending)
-        .then(() => new Promise<void>((r) => platform.defer(r)))
-        .then(() => this.#drop(sub));
+      // A subscribe in flight releases itself when it lands; a failed one holds nothing.
+      if (!sub.unsubscribe) {
+        sub.live = false;
+        return;
+      }
+      // One turn later, so records of writes just committed still come in.
+      const drop = new Promise<void>((r) => platform.defer(r)).then(() => this.#drop(sub));
+      this.#drops.add(drop);
+      void drop.finally(() => this.#drops.delete(drop));
     }
   }
 
   #subscribe(): void {
-    const sub: Subscription = { stopped: false, live: true, failures: 0, reported: false, pending: Promise.resolve() };
+    const sub: Subscription = { stopped: false, live: true, failures: 0, reported: false, owesResync: false };
     this.#sub = sub;
     const attempt = async (): Promise<void> => {
       sub.retry = undefined;
+      // Handlers of an attempt that timed out stay deaf, even if the store answers late.
+      const own = { live: true };
       try {
         const now = await this.#client.call('now');
         this.#storeOffset = now - platform.monotonicMs();
         if (sub.stopped) return;
         sub.unsubscribe = await this.#client.subscribeEvents(this.#scope, {
           onEvent: (r) => {
-            if (sub.live) this.#receive(r);
+            if (own.live && sub.live) this.#receive(r);
           },
           onStatus: (s) => {
-            if (sub.live && !sub.stopped) this.#onStatus(s);
+            if (own.live && sub.live && !sub.stopped) this.#onStatus(sub, s);
           },
         });
+        sub.owesResync = sub.failures > 0;
         sub.failures = 0;
         sub.reported = false;
         // Dropped while subscribing: release it now.
         if (sub.stopped) await this.#drop(sub);
       } catch (e) {
+        own.live = false;
         if (sub.stopped) return;
         if (!sub.reported) this.#report(wrapStoreError('subscribeEvents', e));
         sub.reported = true;
         this.#onDisconnected();
-        sub.retry = platform.setTimer(() => void (sub.pending = attempt()), this.#retryDelay(sub.failures++));
+        sub.retry = platform.setTimer(() => void attempt(), this.#retryDelay(sub.failures++));
       }
     };
-    sub.pending = attempt();
+    void attempt();
   }
 
   /** The client's reconnect schedule: `min(maxDelayMs, initialDelayMs * factor^n)`, then ± `jitter`. */
@@ -188,13 +197,16 @@ export class ClusterHub {
     }
   }
 
-  #onStatus(s: { connected: boolean; gap: boolean }): void {
+  #onStatus(sub: Subscription, s: { connected: boolean; gap: boolean }): void {
     if (!s.connected) {
       this.#onDisconnected();
       return;
     }
     this.#onConnected();
-    if (s.gap) this.#enqueue(this.#resync());
+    // Listeners waited through the failed attempts, so they may have missed events, though the store reports no gap.
+    const gap = s.gap || sub.owesResync;
+    sub.owesResync = false;
+    if (gap) this.#enqueue(this.#resync());
   }
 
   /** The subscription is up. The polling fallback stops here. */

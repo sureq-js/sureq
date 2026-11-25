@@ -355,16 +355,38 @@ export class StoreClient {
     }
   }
 
-  /** Subscribe to event records after the format check; `undefined` when the store does not declare `events` or lacks `subscribeEvents`. */
-  async subscribeEvents(scope: Scope, handlers: StoreEventHandlers): Promise<(() => Promise<void>) | undefined> {
-    if (!this.store.subscribeEvents || !this.capabilities.events) return undefined;
-    await this.open();
-    await this.checkFormat(scope.namespace);
-    try {
-      return await this.store.subscribeEvents(scope, handlers);
-    } catch (e) {
-      throw wrapStoreError('subscribeEvents', e);
-    }
+  /**
+   * Subscribe to event records after the format check; `undefined` when the store does not declare `events` or lacks
+   * `subscribeEvents`. The whole call has the call deadline: past it the call fails like an unreachable store, and a
+   * subscription that lands later is released at once.
+   */
+  subscribeEvents(scope: Scope, handlers: StoreEventHandlers): Promise<(() => Promise<void>) | undefined> {
+    const subscribeEvents = this.store.subscribeEvents;
+    if (!subscribeEvents || !this.capabilities.events) return Promise.resolve(undefined);
+    const ms = this.#callTimeoutMs ?? CALL_TIMEOUT_MS;
+    return new Promise((resolve, reject) => {
+      let expired = false;
+      const timer = platform.setTimer(() => {
+        expired = true;
+        reject(wrapStoreError('subscribeEvents', new RangeError(`no answer within ${ms} ms`)));
+      }, ms);
+      (async () => {
+        await this.open();
+        await this.checkFormat(scope.namespace);
+        if (expired) return undefined;
+        return subscribeEvents.call(this.store, scope, handlers);
+      })().then(
+        (off) => {
+          timer.cancel();
+          if (!expired) resolve(off);
+          else if (off) off().catch(() => {});
+        },
+        (e: unknown) => {
+          timer.cancel();
+          if (!expired) reject(wrapStoreError('subscribeEvents', e));
+        },
+      );
+    });
   }
 
   /** One user is done; the last one closes the store, and only if a user owned it. */

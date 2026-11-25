@@ -214,10 +214,10 @@ export class Queue<D = unknown, R = unknown, Names extends NameMap = Record<stri
     this.#workers.clear();
     this.#syncSubscription();
     // Only now: the final events of the jobs the workers just finished still reach this pod's listeners.
-    const clusterClosed = this.#cluster.close();
+    const clusterClosed = this.#cluster.close((settled) => until(settled, storeDeadline));
     // A store call that never answers is given up at the deadline; its late answer is dropped quietly.
     await until(this.#unsubscribed, storeDeadline);
-    await until(clusterClosed, storeDeadline);
+    await clusterClosed;
     if (schedulerStopped) await until(schedulerStopped, storeDeadline);
     if (alertsStopped) await until(alertsStopped, giveUpAt);
     await pauseChecked();
