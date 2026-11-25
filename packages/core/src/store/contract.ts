@@ -79,8 +79,9 @@ export interface Store {
   */
   readonly capabilities: StoreCapabilities;
   /**
-  * Connect and check the schema. Calls before `open` throw `StoreRequestError`. `opts.publish: false` makes this store
-  * object publish no event records; `opts.podId` names the process in the records it does publish. `open` may be called
+  * Connect and check the schema. Calls before `open` throw `StoreRequestError`. Only `opts.publish: true` makes this
+  * store object publish event records (default `false`; core always passes it); `opts.podId` names the process in the
+  * records it does publish. `open` may be called
   * again: the options of the later call apply, and subscriptions made earlier stay live.
   * @beta
   */
@@ -303,7 +304,8 @@ export interface Store {
  */
 export interface StoreOpenOptions {
   /**
-  * `false` makes the store object publish no event records (default `true`).
+  * `true` makes the store object publish event records; absent or `false`, it publishes none (default `false`). Core
+  * always passes it, from the queue's `events.publish`.
   * @beta
   */
   publish?: boolean;

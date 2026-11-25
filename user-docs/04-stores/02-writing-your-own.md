@@ -146,7 +146,7 @@ import { defineCapabilities } from '@sureq/core'
 export const withEvents = defineCapabilities({ transactions: true, skipLocked: true, durable: true, events: true, changeFeed: true })
 ```
 
-`open(opts)` receives `{ publish, podId }` from core. Keep them for the records you publish: with `publish: false`, publish nothing.
+`open(opts)` receives `{ publish, podId }` from core. Keep them for the records you publish: publish only when `publish` is `true`. Absent means `false`; core always passes it.
 
 ## The template
 
