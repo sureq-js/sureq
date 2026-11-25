@@ -7,7 +7,8 @@
 //   t "ev", q queue, j jobId, o op, f from, s to, r reason, v rev, a attempt, at store time (epoch ms), p podId,
 //   w workerId, g progress.
 // A notification payload must stay under 8000 bytes; a record that would not drops `g` and is still sent. Without
-// `g` a record always fits, since ids are at most 255 bytes.
+// `g` a record always fits: a job id is at most 276 bytes (255, or a superseded record's `id#<seq>`), `open` refuses a
+// podId over 200 bytes, and the other fields are names and numbers of the same order.
 
 import type { StoreEvent } from '@sureq/core';
 
