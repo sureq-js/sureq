@@ -122,7 +122,7 @@ queue.on('error', ({ source, context }) => {
 
 ## Progress
 
-A `progress` event carries the stored progress value. A worker publishes at most one per `events.progressThrottleMs` (1 s by default) per job, and always its last value. If writing that last value fails, it is not sent again. Read the job for its current progress.
+A `progress` event carries the stored progress value. A worker publishes at most one per `events.progressThrottleMs` (1 s by default) per job, and always its last value. If writing that last value fails, it is not sent again. Read the job for its current progress. Batch progress (`ctx.batchProgress`) is never published.
 
 ## Publishing
 

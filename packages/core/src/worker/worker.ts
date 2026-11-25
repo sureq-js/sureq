@@ -849,9 +849,11 @@ export class Worker<D = unknown, R = unknown> {
     return new ProgressChannel({
       intervalMs: this.#opts.progressInterval,
       now: () => platform.monotonicMs(),
-      // `publish` is sent only to a store that declares `events`, and only while this queue publishes.
-      publishEveryMs: client.capabilities.events && events.publish ? events.progressThrottleMs : undefined,
-      write: async (p, publish) => {
+      // `publish` is sent only to a store that declares `events`, and only while this queue publishes. Batch progress
+      // never publishes: its writes carry `publish: false` to a store that declares `events`, else no flag.
+      publishEveryMs: field === 'progress' && client.capabilities.events && events.publish ? events.progressThrottleMs : undefined,
+      write: async (p, flag) => {
+        const publish = field === 'batchProgress' ? (client.capabilities.events ? false : undefined) : flag;
         const res = await client.call('setProgress', scope, { id: rec.id, token, progress: p, ...(field === 'batchProgress' && { field }), ...(publish !== undefined && { publish }) });
         this.#progressFailing = false;
         return res;

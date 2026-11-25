@@ -49,6 +49,29 @@ describe('events: progress publishing', () => {
 });
 
 describe('events: progress request from a worker', () => {
+  it('events: a batch progress write publishes no progress event', async () => {
+    useFakeTime();
+    const store = new MemoryStore();
+    const spy = spyStore(podView(store), {});
+    const a = queueOn(spy.store);
+    const b = queueOn(podView(store));
+    const seen: ClusterEvent[] = [];
+    b.cluster.on('progress', (e) => void seen.push(e));
+    await vi.waitFor(() => expect(b.cluster.status()).toMatchObject({ connected: true }));
+    a.processBatch(async (_batch, ctx) => {
+      await ctx.batchProgress(1, 2);
+      await new Promise((r) => setTimeout(r, 1500));
+      await ctx.batchProgress(2, 2);
+    }, { ...live, batchSize: 2, batchDelay: 0, progressInterval: 0 });
+    await a.add(1);
+    await vi.advanceTimersByTimeAsync(3000);
+    const writes = spy.calls.filter((c) => c.op === 'setProgress').map((c) => c.args[1] as Record<string, unknown>);
+    expect(writes.length).toBeGreaterThanOrEqual(2);
+    // The store declares events: every batch write says so, and none publishes.
+    for (const w of writes) expect(w).toMatchObject({ field: 'batchProgress', publish: false });
+    expect(seen).toEqual([]);
+  });
+
   it('events: the publish key is omitted when events.publish is off', async () => {
     useFakeTime();
     const spy = spyStore(new MemoryStore(), {});
