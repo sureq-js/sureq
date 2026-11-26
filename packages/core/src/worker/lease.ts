@@ -151,6 +151,11 @@ export class LeaseKeeper {
     return true;
   }
 
+  /** An attempt of job `id` is tracked: running, or its outcome not yet settled. */
+  tracks(id: string): boolean {
+    return this.#entries.has(id);
+  }
+
   isLost(id: string, token?: number): boolean {
     return this.#find(id, token)?.lost ?? false;
   }

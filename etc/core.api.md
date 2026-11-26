@@ -581,6 +581,12 @@ export type FilterVerdict = true | false | string | {
 };
 
 // @public
+export interface FinishedOptions {
+    signal?: AbortSignal;
+    timeoutMs?: number;
+}
+
+// @public
 export class FinishedTimeoutError extends SureQError {
     constructor(opts: {
         jobId: string;
@@ -792,6 +798,7 @@ export interface Job<D = unknown, R = unknown> {
     readonly deadLetter: DeadLetterInfo | null;
     readonly error: SerializedError | null;
     readonly failedReason: SerializedError | null;
+    finished(opts?: FinishedOptions): Promise<Jsonify<R> | null | undefined>;
     readonly finishedAt: number | null;
     getAttempts(): Promise<AttemptRecord[]>;
     readonly id: string;
@@ -801,6 +808,9 @@ export interface Job<D = unknown, R = unknown> {
     readonly maxAttempts: number;
     readonly name: string | null;
     readonly namespace: string;
+    off(event: JobEventName, fn: (e: JobEvent) => unknown): void;
+    on(event: JobEventName, fn: (e: JobEvent) => unknown): Unsubscribe;
+    once(event: JobEventName, fn: (e: JobEvent) => unknown): Unsubscribe;
     readonly priority: number;
     readonly progress: JobProgress | null;
     readonly queue: string;
@@ -876,6 +886,18 @@ export interface JobDefaults {
     maxAttempts?: number;
     priority?: number;
 }
+
+// @public
+export interface JobEvent {
+    at: number;
+    attempt: number;
+    event: JobEventName;
+    jobId: string;
+    progress?: JobProgress;
+}
+
+// @public
+export type JobEventName = 'active' | 'progress' | 'completed' | 'failed';
 
 // @public
 export class JobFailedError extends SureQError {

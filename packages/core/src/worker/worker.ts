@@ -443,6 +443,11 @@ export class Worker<D = unknown, R = unknown> {
     return hit;
   }
 
+  /** @internal An attempt of job `id` is tracked here: running, or its outcome not yet written and announced. */
+  holds(id: string): boolean {
+    return this.#keeper.tracks(id);
+  }
+
   /** @internal New work may be claimable (a local add, a store notification): skip the rest of the poll wait. */
   wake(source: 'local' | 'push' = 'local'): void {
     if (source === 'push' && !this.#opts.notify) return;

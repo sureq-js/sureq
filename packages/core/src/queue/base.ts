@@ -13,7 +13,7 @@ import { FORMAT_VERSION } from '../store/memory/format.js';
 import { clientFor, isUnavailable, type ConnectionState, type StoreClient } from '../store/client.js';
 import { AddGate, resolveAmbiguousAdd } from './outage.js';
 import { PauseFlag } from './pause.js';
-import type { AddOutcome, CleanableState, DeadLetterReason, JobCounts, JobRecord, JobState, ListRequest, NewJob, RedriveOutcome, Scope, Store } from '../store/contract.js';
+import type { AddOutcome, CancelResult, CleanableState, DeadLetterReason, JobCounts, JobRecord, JobState, ListRequest, NewJob, RedriveOutcome, Scope, Store } from '../store/contract.js';
 import { JOB_STATES } from '../util/job-states.js';
 import { uuidv7 } from '../util/uuidv7.js';
 import type { Duration } from '../util/duration.js';
@@ -42,6 +42,9 @@ import { isSureQError, type SureQError } from '../errors/base.js';
 import { toWorkerInfos, type WorkerInfo } from '../registry/info.js';
 import { Counter, NameLabels, SCOPES, storeSamples, type MetricSample, type MetricsSnapshot } from '../metrics/catalogue.js';
 import { platform, type Timer } from '../platform/index.js';
+import { hubFor } from '../events/cluster-hub.js';
+import { FinishedWaiters } from '../job/waiters.js';
+import { JobWatchers } from '../job/watchers.js';
 
 /** One prepared input: the job for the store, plus core's merge function and the incoming data it merges. */
 interface Prepared {
@@ -168,6 +171,8 @@ export interface QueueHooks {
   close(opts: { timeoutMs?: number }, deadlines: CloseDeadlines): Promise<unknown[]>;
   /** Close has finished, just before `closed`. */
   onClosed(): void;
+  /** A worker of this object holds an attempt of job `id`: its outcome is not written and announced yet. */
+  holds(id: string): boolean;
 }
 
 /** When close gives up on workers and store calls (pod-monotonic ms), and the wait for an in-flight pause read. */
@@ -180,7 +185,7 @@ export interface CloseDeadlines {
 /** What a producer does: nothing beyond the shared members. Copied into each object's own `hooks`. */
 const NO_HOOKS: QueueHooks = {
   onAdded() {}, onCancelled() {}, onPauseChange() {}, onResumed() {}, onRemoved() {}, beforeClose() {},
-  health: () => ({}), podSamples: () => [], close: async (_o, d) => (await d.pauseChecked(), []), onClosed() {},
+  health: () => ({}), podSamples: () => [], close: async (_o, d) => (await d.pauseChecked(), []), onClosed() {}, holds: () => false,
 };
 
 /** The listing order the queue documents for each state. */
@@ -270,6 +275,13 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
   #pauseCheck: Promise<void> | undefined;
   #pauseCheckAt = -Infinity;
   readonly #schedules: ScheduleManager;
+  /** This object's pending `job.finished()` calls and `job.on` handlers. */
+  readonly #waiters: FinishedWaiters;
+  readonly #watchers: JobWatchers;
+  /** Ids this object is cancelling now, with how many calls: a missing record may be this cancel's own delete. */
+  readonly #cancelling = new Map<string, number>();
+  /** A producer's own report of its hub's store failures (a queue's cluster listeners report them). */
+  readonly #offHubError: Unsubscribe | undefined;
   readonly #addedTotal = new Counter('sureq_jobs_added_total');
   readonly #rejectedTotal = new Counter('sureq_jobs_rejected_total');
 
@@ -341,7 +353,40 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
       get format() {
         return client.__formatSupport;
       },
+      finished: (id, seq, o) => (this.#stopping ? Promise.reject(this.#closedError()) : this.#waiters.wait(id, seq, o)),
+      on: (id, event, fn, once) => {
+        if (this.#stopping) throw this.#closedError();
+        return this.#watchers.on(id, event, fn, once);
+      },
+      off: (id, event, fn) => this.#watchers.off(id, event, fn),
     };
+    // A producer listens like `subscribe: 'auto'`: only while something waits or watches.
+    const hub = resolved.events.subscribe === false ? null : hubFor(client, scope);
+    if (hub && kind === 'producer') {
+      hub.configure(resolved.events.pollIntervalMs);
+      this.#offHubError = hub.onError((e, operation) => this.report(e, 'store', { operation }));
+    }
+    const { binding } = this;
+    this.#waiters = new FinishedWaiters({
+      client, scope, hub, pollMs: resolved.events.finishedPollMs, random: resolved.random ?? Math.random,
+      deserialize: (text) => binding.deserialize(text),
+      get format() {
+        return client.__formatSupport;
+      },
+      // The reporter never throws.
+      reportStore: (e, operation) => this.report(e, 'store', { operation }),
+      closedError: () => this.#closedError(),
+      settling: (id) => this.#cancelling.has(id) || this.hooks.holds(id),
+    });
+    this.#watchers = new JobWatchers({ hub, reportError: (e) => this.events.reportError(e), queue: name, logger });
+    // This object's own terminal events: an early re-read, and the outcome of a job the store deleted with the write.
+    // Their job is built from the stored result text, so its `result` is what a store read decodes.
+    this.events.on('completed', ({ job, removed }) => {
+      this.#waiters.local({ id: job.id, seq: job.seq, outcome: 'completed', result: job.result, removed: removed === true });
+    });
+    this.events.on('failed', ({ job, error, removed }) => {
+      this.#waiters.local({ id: job.id, seq: job.seq, outcome: 'failed', error, removed: removed === true });
+    });
     this.#schedules = new ScheduleManager({
       client, scope, queue: name, maxPayloadBytes: resolved.maxPayloadBytes, logger,
       keyLimit: () => this.#keyLimit(),
@@ -350,7 +395,10 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
     });
     this.#offConnection = client.onConnection((e) => {
       if (e.type === 'disconnected') this.events.emit('storeDisconnected', { error: e.error });
-      else this.events.emit('storeReconnected', { downForMs: e.downForMs, attempts: e.attempts });
+      else {
+        this.#waiters.reconnected();
+        this.events.emit('storeReconnected', { downForMs: e.downForMs, attempts: e.attempts });
+      }
     });
   }
 
@@ -1064,8 +1112,17 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
     const ext = finishExt(retention, before, 'cancelled');
     // A discarding cancel leaves no record to read back, so its finish time is the store time read before the write.
     const discardAt = ext.retention?.discard === true ? await client.call('now') : undefined;
-    // A producer keeps no history settings: it sends none, so the store only closes an open attempt record.
-    const res = await client.call('cancel', scope, { id, ...(this.#kind === 'queue' && { history }), ...ext });
+    this.#cancelling.set(id, (this.#cancelling.get(id) ?? 0) + 1);
+    let res: CancelResult;
+    try {
+      // A producer keeps no history settings: it sends none, so the store only closes an open attempt record.
+      res = await client.call('cancel', scope, { id, ...(this.#kind === 'queue' && { history }), ...ext });
+      if (res.ok) this.#waiters.local({ id, seq: before.seq, outcome: 'cancelled', removed: discardAt !== undefined });
+    } finally {
+      const n = this.#cancelling.get(id)! - 1;
+      if (n === 0) this.#cancelling.delete(id);
+      else this.#cancelling.set(id, n);
+    }
     if (!res.ok && res.reason === 'not-found') throw new JobNotFoundError({ jobId: id });
     // Also a worker closing on its own: its handlers still run.
     if (res.ok) this.hooks.onCancelled(id);
@@ -1265,6 +1322,9 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
     const queue = this.#kind === 'queue';
     this.hooks.beforeClose();
     this.#stopping = true;
+    // Before the hub is released: pending waits reject with QueueClosedError and job.on handlers are dropped.
+    this.#waiters.close();
+    this.#watchers.close();
     if (queue) this.events.emit('closing', { queue: this.#name });
     this.shared.addGate.close();
     this.#closeSignal.abort();
@@ -1274,6 +1334,7 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
     };
     const errors = await this.hooks.close(opts, { giveUpAt, storeDeadline, pauseChecked });
     this.#offConnection();
+    this.#offHubError?.();
     this.#closed = true;
     let closeError: { error: unknown } | undefined;
     try {

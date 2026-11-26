@@ -26,8 +26,14 @@ export interface WaiterDeps {
   /** The queue's result decoder. */
   deserialize(s: string): unknown;
   format: FormatSupport;
+  /** Must not throw. */
   reportStore(e: SureQError, operation: string): void;
   closedError(): Error;
+  /**
+   * This object is still finishing job `id` itself (its outcome written or being written, not yet passed to
+   * `local`): a read that finds no record keeps waiting, since the store may have deleted it with that write.
+   */
+  settling(id: string): boolean;
 }
 
 /** A terminal event of this queue object's own write. */
@@ -35,6 +41,7 @@ export interface LocalOutcome {
   id: string;
   seq: number;
   outcome: 'completed' | 'failed' | 'cancelled';
+  /** The result as a store read decodes it: the stored text deserialized, `undefined` when none was stored. */
   result?: unknown;
   error?: SerializedError;
   /** The store deleted the job with the write, so no record is left to read. */
@@ -115,10 +122,11 @@ export class FinishedWaiters {
       };
       this.#add(id, seq, waiter);
       if (timeoutMs !== undefined) {
+        // Ref'd, like the poll: the caller awaits it.
         timer = platform.setTimer(() => {
           const state = this.#entries.get(id)?.state ?? null;
           waiter.settle(failure(new FinishedTimeoutError({ jobId: id, timeoutMs, state })));
-        }, timeoutMs);
+        }, timeoutMs, { ref: true });
       }
       signal?.addEventListener('abort', onAbort, { once: true });
       this.#want([id]);
@@ -204,10 +212,11 @@ export class FinishedWaiters {
     const { pollMs, hub, random } = this.#deps;
     const status = hub?.status();
     const base = pollMs ?? (status?.mode === 'notify' && status.connected ? 10_000 : 1_000);
+    // Ref'd: a pending finished() is work its caller awaits, so it keeps the process alive.
     this.#poll = platform.setTimer(() => {
       this.#want(this.#entries.keys());
       this.#armPoll();
-    }, Math.min(MAX_TIMER_MS, base * (0.8 + 0.4 * random())));
+    }, Math.min(MAX_TIMER_MS, base * (0.8 + 0.4 * random())), { ref: true });
   }
 
   /** Add the waited ones of `ids` to the next read, flushed on a later turn once no read is in flight. */
@@ -261,6 +270,8 @@ export class FinishedWaiters {
 
   /** How the record settles a waiter of generation `seq`; `undefined` keeps it waiting. */
   #outcome(id: string, seq: number, rec: JobRecord | undefined): Outcome | undefined {
+    // The store may have deleted the job with this object's own write: its local event settles it.
+    if (!rec && this.#deps.settling(id)) return undefined;
     if (!rec || rec.seq !== seq) return failure(new JobNotFoundError({ jobId: id }));
     if (!isTerminal(rec.state)) return undefined;
     try {

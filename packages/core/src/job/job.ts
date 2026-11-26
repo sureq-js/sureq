@@ -5,9 +5,19 @@ import type { DeadLetterInfo, JobRecord, Payload, RedriveOutcome } from '../stor
 import type { RedriveOptions } from '../admin/redrive.js';
 import type { JobCancelResult } from '../queue/base.js';
 import type { AttemptRecord } from '../history/attempts.js';
+import type { Unsubscribe } from '../events/types.js';
 import { checkReadable, type FormatSupport } from '../format/support.js';
 import { deriveProgress, type JobProgress } from './progress.js';
 import { effectiveState, type JobState } from './states.js';
+import type { JobEvent, JobEventName } from './watchers.js';
+
+/** Options of `job.finished()`. */
+export interface FinishedOptions {
+  /** Reject FinishedTimeoutError after this many ms (an integer from 1); the job is not cancelled. No limit by default. */
+  timeoutMs?: number;
+  /** Stop waiting when aborted, rejecting with the signal's reason; the job is not cancelled. */
+  signal?: AbortSignal;
+}
 
 /** What a Job snapshot needs from its Queue. */
 export interface JobBinding {
@@ -21,6 +31,10 @@ export interface JobBinding {
   deserialize(serialized: string): unknown;
   /** The formats this pod reads; a record outside them is refused. */
   readonly format: FormatSupport;
+  /** Wait for the outcome of job `id` while it is the generation `seq`. */
+  finished(id: string, seq: number, opts?: FinishedOptions): Promise<unknown>;
+  on(id: string, event: JobEventName, fn: (e: JobEvent) => unknown, once: boolean): Unsubscribe;
+  off(id: string, event: JobEventName, fn: (e: JobEvent) => unknown): void;
 }
 
 /** Who holds an active job and until when (store time). */
@@ -104,6 +118,23 @@ export interface Job<D = unknown, R = unknown> {
   getAttempts(): Promise<AttemptRecord[]>;
   /** Move this failed job (dead letter or not) back to waiting; `queue.redrive(this.id)` with the errors of a single job. */
   retry(opts?: RedriveOptions): Promise<RedriveOutcome>;
+  /**
+   * Wait for this job's outcome, seen from any pod: resolves with its result (as `result` reads it), rejects
+   * JobFailedError when it failed for good, JobCancelledError when cancelled, JobNotFoundError when no record of this
+   * job is left (removed, or its id now held by a later job). Reads the store once even when this snapshot is
+   * already finished, so a redriven job waits for its new outcome. Events only trigger reads; a safety poll settles
+   * it without them. A queue object's `close()` rejects its pending calls with QueueClosedError.
+   */
+  finished(opts?: FinishedOptions): Promise<Jsonify<R> | null | undefined>;
+  /**
+   * Run `fn` on this job's `active`, `progress`, `completed` or `failed` event from any pod, until its last
+   * event; events are hints with no job data beyond progress. Throws QueueClosedError on a closed queue object.
+   */
+  on(event: JobEventName, fn: (e: JobEvent) => unknown): Unsubscribe;
+  /** `on` for the next matching event only. */
+  once(event: JobEventName, fn: (e: JobEvent) => unknown): Unsubscribe;
+  /** Remove one registration of `fn` for `event`. */
+  off(event: JobEventName, fn: (e: JobEvent) => unknown): void;
 }
 
 const utf8 = new TextDecoder();
@@ -182,6 +213,10 @@ export function toJob<D = unknown, R = unknown>(rec: JobRecord, now: number, bou
     cancel: () => bound.cancel(rec.id) as Promise<JobCancelResult<Job<D, R>>>,
     getAttempts: () => bound.getAttempts(rec.id),
     retry: (opts) => bound.retry(rec.id, rec.seq, opts),
+    finished: (opts) => bound.finished(rec.id, rec.seq, opts) as Promise<Jsonify<R> | null | undefined>,
+    on: (event, fn) => bound.on(rec.id, event, fn, false),
+    once: (event, fn) => bound.on(rec.id, event, fn, true),
+    off: (event, fn) => bound.off(rec.id, event, fn),
   };
   if (liveLease) Object.defineProperty(job, 'lease', { get: liveLease, enumerable: true });
   return Object.freeze(job);

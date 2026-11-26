@@ -10,7 +10,9 @@ export type JobEventName = 'active' | 'progress' | 'completed' | 'failed';
 
 /** What a `job.on` handler receives: a hint that the event happened, with no job data beyond progress. */
 export interface JobEvent {
+  /** The job the event is about. */
   jobId: string;
+  /** What happened. */
   event: JobEventName;
   /** Store time of the write. */
   at: number;

@@ -202,6 +202,7 @@ export class Queue<D = unknown, R = unknown, Names extends NameMap = Record<stri
       beforeClose: () => void (this.#alertsStopped = this.#alerts?.stop()),
       close: (o, deadlines) => this.#closeParts(o, deadlines),
       onClosed: () => this.#offSignals?.(),
+      holds: (id) => [...this.#reported].some((w) => w.holds(id)),
     } satisfies QueueHooks));
   }
 

@@ -67,7 +67,7 @@ describe('progress (reading)', () => {
       batchProgress: stored(counter(1, 3, { baseAt: 0 }), 11_000),
     } satisfies JobRecord;
     const binding: JobBinding = {
-      remove: async () => true, cancel: async () => ({ ok: false, reason: 'not-found' }) as never, getAttempts: async () => [], retry: async () => ({ id: 'j1', status: 'skipped', reason: 'not-failed' }) as never, deserialize: JSON.parse, format: FORMAT_SUPPORT,
+      remove: async () => true, cancel: async () => ({ ok: false, reason: 'not-found' }) as never, getAttempts: async () => [], retry: async () => ({ id: 'j1', status: 'skipped', reason: 'not-failed' }) as never, deserialize: JSON.parse, format: FORMAT_SUPPORT, finished: async () => undefined, on: () => () => {}, off: () => {},
     };
     const job = toJob(rec, 11_000, binding);
     expect(job.progress).toMatchObject({ n: 25, message: 'resizing', etaMs: 30_000 });

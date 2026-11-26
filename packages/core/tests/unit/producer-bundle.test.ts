@@ -9,17 +9,19 @@ import { beforeAll, describe, expect, it } from 'vitest';
  * to 37 120 when the 1.1 store-contract additions (reserved fields, release reasons, later capability flags, version
  * and migration errors) joined those fixes, at 37 002; raised to 37 500 when the events options, the per-store publish setting and the pod id took it to 37 330; raised
  * to 37 800 when the client's event subscription passthrough and the CLUSTER_EVENTS_UNAVAILABLE health warning took it to 37 514; raised
- * to 37 900 when reading jobs by id (`listByIds`) took it to 37 893.
+ * to 37 900 when reading jobs by id (`listByIds`) took it to 37 893; raised to 38 100 when JobFailedError and
+ * FinishedTimeoutError joined the producer entry, at 38 037; raised to 42 700 when `job.finished()` and `job.on` on a
+ * producer brought in the cluster hub, its change-feed poller and the waiter and watcher registries, at 42 663.
  * Little headroom is left: re-measure before the next raise.
  */
-export const PRODUCER_BUDGET_BYTES = 38_100;
+export const PRODUCER_BUDGET_BYTES = 42_700;
 
 const packageRoot = fileURLToPath(new URL('../..', import.meta.url));
-/** Worker-side modules the producer entry must never pull in. */
+/** Worker-side modules the producer entry must never pull in. The cluster hub is in: a producer's finished() and job.on use it. */
 const FORBIDDEN = [
   'src/worker/', 'src/queue/queue.ts', 'src/scheduler/scheduler.ts', 'src/worker/batch.ts', 'src/metrics/metrics.ts', 'src/metrics/alerts.ts',
   'src/registry/heartbeat.ts', 'src/registry/skew.ts', 'src/format/watch.ts', 'src/store/memory/memory-store.ts', 'src/retention/cleaner.ts',
-  'src/events/cluster-hub.ts', 'src/events/cluster.ts',
+  'src/events/cluster.ts',
 ];
 
 let inputs: string[] = [];

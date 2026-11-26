@@ -13,13 +13,14 @@ const rec = (over: Partial<StoreRecord> = {}): StoreRecord => ({
   missedTicks: null, snoozeCount: 0, ...over,
 });
 const binding = (): JobBinding & { remove: ReturnType<typeof vi.fn>; retry: ReturnType<typeof vi.fn> } => ({
-  remove: vi.fn(async () => true), cancel: vi.fn(), getAttempts: vi.fn(async () => []), retry: vi.fn(async () => ({ id: 'x', status: 'redriven' as const, state: 'waiting' as const, viaDeadLetter: true })), deserialize: JSON.parse, format: FORMAT_SUPPORT,
+  remove: vi.fn(async () => true), cancel: vi.fn(), getAttempts: vi.fn(async () => []), retry: vi.fn(async () => ({ id: 'x', status: 'redriven' as const, state: 'waiting' as const, viaDeadLetter: true })), deserialize: JSON.parse, format: FORMAT_SUPPORT, finished: vi.fn(), on: vi.fn(), off: vi.fn(),
 });
 
 const PUBLIC_KEYS = [
   'id', 'name', 'queue', 'namespace', 'state', 'priority', 'seq', 'attempt', 'maxAttempts', 'crashCount', 'createdAt',
   'runAt', 'startedAt', 'finishedAt', 'workerId', 'lease', 'token', 'data', 'result', 'error', 'failedReason', 'progress', 'batchProgress', 'idempotencyKey',
   'schedule', 'remove', 'cancel', 'getAttempts', 'deadLetter', 'redriveCount', 'lastError', 'retry', 'retainUntil',
+  'finished', 'on', 'once', 'off',
 ].sort();
 
 describe('meta (Job snapshot)', () => {

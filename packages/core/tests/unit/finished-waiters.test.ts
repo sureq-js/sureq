@@ -6,7 +6,7 @@ import {
 import { ClusterHub } from '../../src/events/cluster-hub.js';
 import { FORMAT_SUPPORT } from '../../src/format/support.js';
 import { FinishedWaiters, type WaiterDeps } from '../../src/job/waiters.js';
-import { MAX_TIMER_MS } from '../../src/platform/index.js';
+import { MAX_TIMER_MS, platform } from '../../src/platform/index.js';
 import { serializeError } from '../../src/serialize/error.js';
 import { StoreClient } from '../../src/store/client.js';
 import type { JobRecord, Payload, Store } from '../../src/store/contract.js';
@@ -52,6 +52,8 @@ interface Setup {
   deserialize?: (s: string) => unknown;
   /** The memory store to use; a new one by default. */
   mem?: MemoryStore;
+  /** Which ids this object is still finishing itself; none by default. */
+  settling?: (id: string) => boolean;
 }
 
 /** A registry over a memory store, its own client and hub, with fake time. */
@@ -75,6 +77,7 @@ async function setup(o: Setup = {}) {
     format: FORMAT_SUPPORT,
     reportStore: (e, op) => void reports.push({ e, op }),
     closedError: () => new QueueClosedError('queue is closed'),
+    settling: o.settling ?? (() => false),
   };
   const w = new FinishedWaiters(deps);
   open.push(w);
@@ -429,6 +432,54 @@ describe('finished waiters: local events', () => {
     w.local({ id: 'kept', seq: kept.seq, outcome: 'completed', result: 'from event', removed: false });
     await turns();
     expect(pKept).toMatchObject({ settled: true, value: 'stored' });
+  });
+
+  it('finished: a not-found answer waits while this object is still finishing the job, then the local event settles it', async () => {
+    const finishing = new Set<string>();
+    const { mem, w, lists } = await setup({ hub: false, settling: (id) => finishing.has(id) });
+    const job = await addJob(mem, 'a');
+    const p = track(w.wait('a', job.seq));
+    await turns();
+    finishing.add('a');
+    await complete(mem, 'a', '"done"', true);
+    // A read lands after the delete and before the local event: it must not reject.
+    w.reconnected();
+    await turns();
+    expect(lists().length).toBe(2);
+    expect(p.settled).toBe(false);
+    w.local({ id: 'a', seq: job.seq, outcome: 'completed', result: 'done', removed: true });
+    finishing.delete('a');
+    await turns(1);
+    expect(p).toMatchObject({ settled: true, value: 'done' });
+  });
+
+  it('finished: once this object stopped finishing without a local event, the next read rejects JobNotFoundError', async () => {
+    const finishing = new Set<string>(['a']);
+    const { mem, w } = await setup({ hub: false, settling: (id) => finishing.has(id) });
+    const job = await addJob(mem, 'a');
+    await complete(mem, 'a', '"done"', true);
+    const p = track(w.wait('a', job.seq));
+    await turns();
+    expect(p.settled).toBe(false);
+    finishing.clear();
+    w.reconnected();
+    await turns();
+    expect(p.error).toBeInstanceOf(JobNotFoundError);
+  });
+});
+
+describe('finished waiters: timers', () => {
+  it('finished: a pending waiter\'s poll and timeout timers hold the process open', async () => {
+    const { mem, w } = await setup({ hub: false });
+    const setTimer = vi.spyOn(platform, 'setTimer');
+    const job = await addJob(mem, 'a');
+    const p = track(w.wait('a', job.seq, { timeoutMs: 5000 }));
+    await turns();
+    const waits = setTimer.mock.calls.filter(([, ms]) => ms === 5000 || (ms >= 800 && ms <= 1200));
+    expect(waits.length).toBeGreaterThanOrEqual(2);
+    for (const [, , opts] of waits) expect(opts).toEqual({ ref: true });
+    setTimer.mockRestore();
+    expect(p.settled).toBe(false);
   });
 });
 
