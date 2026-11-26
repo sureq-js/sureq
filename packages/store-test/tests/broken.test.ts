@@ -1,7 +1,7 @@
 import { MemoryStore, type RenewRequest, type RenewResult, type Scope } from '@sureq/core';
 import { describe, expect, it } from 'vitest';
 import { BROKEN, type BrokenStore } from './broken/index.js';
-import { IgnoresTransaction, noopTransactions } from './helpers/ignores-transaction.js';
+import { ChecksHandleShapeOnly, IgnoresTransaction, noopTransactions } from './helpers/ignores-transaction.js';
 import { runAgainst } from './helpers/run-against.js';
 
 const store = (name: string): BrokenStore => BROKEN.find((b) => b.name === name)!;
@@ -66,6 +66,13 @@ describe('broken stores', { timeout: 120_000 }, () => {
     expect(r.passed, 'the harness check passes when externalTransactions is given').toContain(
       'capabilities: externalTransaction true — the harness provides externalTransactions',
     );
+  });
+
+  it('broken: a store without externalTransaction that writes with a well-formed handle is caught', async () => {
+    const title = 'capabilities: externalTransaction false rejects a transaction';
+    const r = await runAgainst((opts) => new ChecksHandleShapeOnly(opts), [title]);
+    expect(r.failed).toEqual([title]);
+    expect(r.harnessErrors).toEqual([]);
   });
 
   it('broken: a store that declares externalTransaction without externalTransactions fails with the option named', async () => {

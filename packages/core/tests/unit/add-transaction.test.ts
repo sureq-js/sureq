@@ -78,6 +78,15 @@ describe('add with a caller transaction', () => {
     await expect(q.addBulk([{ data: 1 }], { transaction: undefined })).resolves.toMatchObject([{ ok: true, added: true }]);
   });
 
+  it('txenqueue: an empty addBulk with a transaction on an unsupported store throws CapabilityError', async () => {
+    const store = new MemoryStore();
+    const q = queue(store);
+    await expect(q.addBulk([], { transaction: fake })).rejects.toMatchObject({ constructor: CapabilityError, capability: 'externalTransaction' });
+    // the handle's shape is checked first
+    expect(paths(await q.addBulk([], { transaction: {} as SqlExecutor }).catch((x: unknown) => x))).toEqual(['transaction']);
+    await expect(queue(new TxStore()).addBulk([], { transaction: fake })).resolves.toEqual([]);
+  });
+
   it('txenqueue: a merge function is refused with a transaction', async () => {
     const store = new TxStore();
     const q = queue(store);

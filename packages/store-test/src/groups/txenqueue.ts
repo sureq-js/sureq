@@ -342,7 +342,9 @@ export const txenqueueGroup: ConformanceGroup = {
 
     t.test('capabilities: externalTransaction false rejects a transaction', async (env) => {
       const s = env.scope();
-      await rejectsRequest(env.store.add(s, [env.job()], { transaction: {} as SqlExecutor }), 'add with a transaction');
+      // a well-formed handle: a store that only refuses a malformed one does not pass
+      const handle: SqlExecutor = { query: async () => ({ rows: [], rowCount: 0 }) };
+      await rejectsRequest(env.store.add(s, [env.job()], { transaction: handle }), 'add with a transaction');
       assert.deepEqual({ ...(await env.store.counts(s)) }, ZERO_COUNTS, 'nothing is written');
     }, { absent: 'externalTransaction' });
   },

@@ -649,8 +649,11 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
   add(data: D, opts?: AddOptions<D>): Promise<AddResult<D, R>>;
   async add(data: unknown, given: object = {}): Promise<AddResult<unknown, unknown>> {
     if (this.#stopping) throw this.#closedError();
-    // the handle is no job option: the job, the filter and the option checks never see it
-    const { transaction: tx, ...opts } = given as { transaction?: SqlExecutor };
+    // the handle is no job option: the job, the filter and the option checks never see it; without one the options
+    // object passes as given
+    let opts = given as Record<string, unknown>;
+    let tx: SqlExecutor | undefined;
+    if ('transaction' in given) ({ transaction: tx, ...opts } = given as { transaction?: SqlExecutor });
     const txIssue = tx === undefined ? undefined : transactionIssue(tx, 'transaction');
     if (txIssue) throw new InvalidOptionError('add', [txIssue]);
     const { client, scope, addGate } = this.shared;
@@ -800,7 +803,11 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
     if (carrying >= 0) {
       throw new InvalidOptionError('addBulk', [{ path: `items[${carrying}].opts.transaction`, code: 'unknown_option', message: 'give transaction in the call options' }]);
     }
-    if (items.length === 0) return [];
+    if (items.length === 0) {
+      // an empty call on the caller's transaction is still refused by a store without it
+      if (tx) this.#checkTransactional('addBulk', [], []);
+      return [];
+    }
     const turn = tx ? undefined : this.#gateTurn();
     let entry: Promise<BulkOutcome<D, R>[]>;
     try {
