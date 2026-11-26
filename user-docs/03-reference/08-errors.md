@@ -37,7 +37,7 @@ console.log(JSON.stringify(new JobNotFoundError({ jobId: 'a' })))
 
 ## Catalogue
 
-`errorCatalogue` maps each code to its class. It has 42 entries.
+`errorCatalogue` maps each code to its class. It has 47 entries.
 
 ```ts
 import { errorCatalogue } from '@sureq/core'
@@ -57,7 +57,7 @@ const ErrorClass = errorCatalogue['JOB_NOT_FOUND'] // JobNotFoundError
 | `DeserializationError` | `DESERIALIZATION_FAILED` | A job's stored data, result or error is not valid JSON, for example after a store adapter bug or a hand edit in the database. Reading the job (`getJob`, `getJobs` and the like) throws it. A worker that claims such a job fails it for good with this error, without running the handler and without retries, so it becomes a dead letter with reason `unrecoverable`; a batch worker leaves it out of the batch. The failed job shows `data: null`. `details` has `jobId` and `field` (`'data'` or `'result'`). The message never quotes the stored text. | Fix or remove the stored record, then redrive the job if it should run. |
 | `PayloadTooLargeError` | `PAYLOAD_TOO_LARGE` | Job data (or a schedule template's data) is over `maxPayloadBytes`, or a progress value is over its limit. `field` is `'data'` or `'progress'`; `size`, `limit` and `queue` say by how much. | Send a smaller payload, such as an id to look up, or raise the limit. |
 | `ResultTooLargeError` | `RESULT_TOO_LARGE` | A handler returned a result over `maxResultBytes`. The attempt fails with it. | Return less, or store the result elsewhere and return a reference. |
-| `QueueClosedError` | `QUEUE_CLOSED` | `add`, `process`, `cancel` or another call on a queue or producer that is closing or closed. | Make the call before `close()`, or create a new queue. |
+| `QueueClosedError` | `QUEUE_CLOSED` | `add`, `process`, `cancel`, `job.finished()`, `job.on()` or another call on a queue or producer that is closing or closed. A pending `job.finished()` rejects with it when its queue or producer closes. | Make the call before `close()`, or create a new queue. |
 | `WorkerClosedError` | `WORKER_CLOSED` | `run`, `pause` or `resume` on a worker that is closing or closed. | Start a new worker with `queue.process`. |
 | `DuplicateHandlerError` | `DUPLICATE_HANDLER` | `process` with a handler for a job name that another running worker of this queue object already handles. `jobName` names it. | Use one worker per job name, or close the old worker first. |
 | `UnsupportedRuntimeError` | `UNSUPPORTED_RUNTIME` | A `Queue` or `Producer` was made on a runtime without Node's `process`. Importing SureQ does not throw, and the Node version is not checked. | Run on Node.js 22 or newer. |
@@ -85,7 +85,7 @@ These usually reach you as `ctx.signal.reason`, as the `error` of a `failed` or 
 | `PoisonPillError` | `POISON_PILL` | A job's lease expired `maxCrashes` times (its worker kept crashing or hanging). The job fails for good; `crashCount` and `maxCrashes` say why. A subclass of `UnrecoverableError`. | Find what crashes the worker on this job, then redrive it. |
 | `StalledJobError` | `JOB_STALLED` | A job's lease expired and it had no attempts left. The sweeper fails the job with this error. | Check why the worker stopped; raise `leaseDuration` for long jobs. |
 | `JobTimeoutError` | `JOB_TIMEOUT` | A handler ran past its `timeout`. `ctx.signal` aborts with it; past `timeoutGrace` the attempt fails with it (`abandoned: true`). | Honour `ctx.signal`, or raise `timeout`. |
-| `JobCancelledError` | `JOB_CANCELLED` | The running job was cancelled. `ctx.signal` aborts with it and the attempt's outcome is discarded. | Stop work when `ctx.signal` aborts. |
+| `JobCancelledError` | `JOB_CANCELLED` | The running job was cancelled. `ctx.signal` aborts with it and the attempt's outcome is discarded. `job.finished()` of a cancelled job rejects with it. | Stop work when `ctx.signal` aborts. |
 | `JobFailedError` | `JOB_FAILED` | `job.finished()` found the job failed (dead-lettered included). `jobId` and `error` (the stored error) say which; `cause` is the error rebuilt. | Handle the failure, or redrive the job. |
 | `FinishedTimeoutError` | `FINISHED_TIMEOUT` | `job.finished({ timeoutMs })` waited that long and the job had not finished. `state` is the last state seen. The job is not cancelled. | Wait longer, or check why the job is stuck. |
 | `LeaseLostError` | `LEASE_LOST` | This worker no longer holds the job's lease: it `'expired'`, was `'superseded'` by a newer claim, or the job is `'not-active'`. `ctx.signal` aborts with it and none of the worker's writes land. | Stop work. Another worker may run the job again. |
@@ -99,7 +99,7 @@ These usually reach you as `ctx.signal.reason`, as the `error` of a `failed` or 
 
 | Class | Code | When thrown | What to do |
 |---|---|---|---|
-| `JobNotFoundError` | `JOB_NOT_FOUND` | `cancel` (or `job.cancel()`) of an unknown id, or `job.retry()` of a job that was removed. `jobId` names it. | Treat the job as gone. |
+| `JobNotFoundError` | `JOB_NOT_FOUND` | `cancel` (or `job.cancel()`) of an unknown id, `job.retry()` of a job that was removed, or `job.finished()` when no record of the job is left (removed, or its id now held by a later job). `jobId` names it. | Treat the job as gone. |
 | `InvalidJobStateError` | `INVALID_JOB_STATE` | A call not allowed in the job's state, such as `remove` of an active job or `job.retry()` of a job that is not failed. `jobId` and `state` say which. | Wait for the job to finish, or cancel it first. |
 | `ScheduleNotFoundError` | `SCHEDULE_NOT_FOUND` | `pauseSchedule`, `resumeSchedule` or `nextRuns` of an unknown key. `key` names it. | Create it with `upsertSchedule`, or check the key. |
 | `ScheduleConflictError` | `SCHEDULE_CONFLICT` | A schedule kept changing under other writers while this call tried to write it. `key` names it. | Retry the call. |
@@ -171,6 +171,8 @@ Each class also has its fields as properties.
 | `LeaseLostError` | `jobId`, `token`, `reason` |
 | `JobTimeoutError` | `jobId`, `attempt`, `timeoutMs`, `graceMs`, `abandoned` |
 | `JobCancelledError` | `jobId` |
+| `JobFailedError` | `jobId`, `error` (`SerializedError`) |
+| `FinishedTimeoutError` | `jobId`, `timeoutMs`, `state` (`JobState \| null`) |
 | `PoisonPillError` | `jobId`, `crashCount`, `maxCrashes` |
 | `DuplicateJobError` | `jobId`, `existingState`, `by`, `reason?` |
 | `MergeConflictError` | `jobId` |

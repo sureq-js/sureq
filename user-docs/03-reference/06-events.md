@@ -281,3 +281,22 @@ A cluster event never carries job data, a result or an error. Read the job with 
 A cluster listener that throws or rejects is reported as an `error` event with `source: 'listener'` and `context.event` set to `'cluster.<name>'`, such as `'cluster.completed'`. The other listeners still run.
 
 A queue whose store has neither live events nor a change feed logs `CLUSTER_EVENTS_UNAVAILABLE` once, at its first cluster listener, and lists it as a health warning while it has any. See [Health and metrics](11-health-and-metrics.md#health-warnings).
+
+## Per-job events
+
+`job.on(event, fn)` hears one job's events from every pod, this pod's included. It uses the same events as `queue.cluster`, so it follows the same rules for push and polling.
+
+| Event | When | Polling reports it |
+|---|---|---|
+| `active` | A worker claimed the job. | yes, unless the job ended within one poll |
+| `progress` | A worker stored progress. | no |
+| `completed` | The job completed. | yes |
+| `failed` | The job failed for good. | yes |
+
+- The handler gets a `JobEvent`: `jobId`, `event`, `at`, `attempt` and, for `progress`, `progress`. See [Job and context](07-job-and-context.md#job-events).
+- A job's handlers are removed after its last event: completed, failed for good, or cancelled. A cancelled job delivers nothing to them.
+- A handler that throws or rejects is reported as an `error` event with `source: 'listener'` and `context.event` set to `'job.<name>'`, such as `'job.completed'`. The other handlers still run.
+- With `events: { subscribe: false }`, handlers are kept but never run, and one warning is logged.
+- A queue or producer with no handler and no pending `finished()` call holds no listener on the store.
+
+See [Waiting for results](../02-guides/18-waiting-for-results.md).

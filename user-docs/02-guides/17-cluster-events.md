@@ -149,6 +149,10 @@ A store with `listen: false` still publishes its changes, so pods that do listen
 
 **Do cluster events slow down writes?** Yes, somewhat. Publishing is on by default on a store that supports events. On Postgres, each changed job sends one notification in the same statement or transaction. On one test machine that cost about 7.5 % on single adds, about 19 % on adds of 100 jobs, and about 14 % on claim and complete. Turn it off with `events: { publish: false }` on pods whose changes nobody listens to.
 
+## Waiting for one job
+
+To wait for one job's outcome, or to hear its events, use `job.finished()` and `job.on` instead of filtering `queue.cluster`. See [Waiting for results](18-waiting-for-results.md).
+
 ## Reference
 
 - [Queue options: events](../03-reference/01-queue.md#events)

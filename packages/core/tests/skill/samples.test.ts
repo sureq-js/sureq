@@ -120,9 +120,9 @@ describe('skill: samples', () => {
     runs.forEach((run, i) => expect(run.code, `recipe ${i} exits 0 within 20 seconds:\n${samples[i]}\n${run.output}`).toBe(0));
   });
 
-  it('skill: recipes.md has 9 recipes', () => {
+  it('skill: recipes.md has 10 recipes', () => {
     const recipes = readSkill('references/recipes.md').match(/^### /gm) ?? [];
-    expect(recipes).toHaveLength(9);
-    expect(tsSamples('references/recipes.md')).toHaveLength(9);
+    expect(recipes).toHaveLength(10);
+    expect(tsSamples('references/recipes.md')).toHaveLength(10);
   });
 });

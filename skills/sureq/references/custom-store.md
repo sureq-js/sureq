@@ -28,7 +28,7 @@ The full signatures are in [The Store interface](https://github.com/sureq-js/sur
 
 - `add`: insert jobs in input order under the duplicate rules; with `atomic: true`, one refused input writes nothing (needs `transactions`).
 - `get`: one job by id, or null.
-- `list`: one page of jobs in one state.
+- `list`: one page of jobs in one state. With the `listIds` capability it also takes `{ ids }` and returns the current records of those ids that exist, in any state and in no promised order: 1 to 1000 distinct ids and no other field, else `StoreRequestError`. Without the flag core reads one `get` per id, which is correct but slower.
 - `counts`: jobs per state, plus `blocked`.
 - `update`: edit a waiting or delayed job, guarded by its revision.
 - `cancel`: cancel a job that has not finished.

@@ -137,6 +137,7 @@ Two flags give `queue.cluster` its events. Both are optional, and a store withou
 
 - `events`: declare it when your store has `subscribeEvents` and publishes a record for every write in the [op table](01-store-contract.md#event-records), after the write commits. Your database needs a channel that delivers a message only when the write commits, such as Postgres `NOTIFY` in the same transaction. The `events` group checks it.
 - `changeFeed`: declare it when your store has `changedSince`. It needs a way to read jobs in the order of their last change, such as an index on the change time. The `changefeed` group checks it.
+- `listIds`: declare it when `list(scope, { ids })` works. It returns the current record of each id that exists, in any state and in no promised order, for 1 to 1000 distinct ids, and refuses anything else, such as no ids, 1001 ids, a repeated id or another field next to `ids`, with `StoreRequestError`. Core uses it to read every job a pod waits for in one call. Without the flag it reads one `get` per id, 16 at a time, which is correct but slower. The `listids` group checks it, and runs only for a store that declares the flag.
 
 If you can, declare both. With `events` alone, listeners get nothing while your channel is down, and a `resync` when it is back. With `changeFeed` alone, they get only polled state changes. With both, core pushes and falls back to polling while the channel is down. A store written before `events` existed may leave it out; core reads it as `false`.
 

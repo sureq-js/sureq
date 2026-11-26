@@ -1,6 +1,6 @@
 # Recipes
 
-Nine common tasks, each with a complete sample for `@sureq/core` 1.0.0.
+Ten common tasks, each with a complete sample for `@sureq/core` 1.0.0.
 A sample whose first line is `// runs: memory` needs no database: it runs as it is, on the in-memory store, and exits.
 The other samples need a durable store; they show it as a `store` value you create once per process.
 
@@ -258,6 +258,45 @@ process.once('SIGTERM', async () => {
 ```
 
 The queue name and `namespace` must match the worker pods exactly, or the jobs wait where no worker looks; and create the producer once, not per request.
+
+### Wait for a job's result from a web pod
+
+Add a job from a web server and answer with its result, or with the job id when it takes too long.
+
+```ts
+import { createServer } from 'node:http'
+import type { Store } from '@sureq/core'
+import { FinishedTimeoutError, JobFailedError } from '@sureq/core'
+import { Producer } from '@sureq/core/producer'
+
+type Report = { account: string }
+type Done = { rows: number }
+
+// Your durable store, created once per process.
+declare const store: Store
+
+const producer = new Producer<Report, Done>('reports', { store, namespace: 'production' })
+producer.on('error', ({ error }) => console.error('producer error', error))
+await producer.ready()
+
+const server = createServer(async (req, res) => {
+  const account = new URL(req.url ?? '/', 'http://localhost').searchParams.get('account')
+  if (!account) return void res.writeHead(400).end()
+  const { job } = await producer.add({ account })
+  try {
+    // Always pass timeoutMs: without it the request waits as long as the job takes.
+    const result = await job.finished({ timeoutMs: 30_000 })
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(result))
+  } catch (e) {
+    if (e instanceof FinishedTimeoutError) res.writeHead(202, { 'content-type': 'application/json' }).end(JSON.stringify({ id: e.jobId }))
+    else if (e instanceof JobFailedError) res.writeHead(422).end(e.error.message)
+    else res.writeHead(500).end()
+  }
+})
+server.listen(3000)
+```
+
+A timeout does not cancel the job. Keep finished jobs longer than the longest wait, because a job that retention deleted before the call read it rejects `JobNotFoundError`.
 
 ### A health endpoint
 
