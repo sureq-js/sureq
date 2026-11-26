@@ -16,7 +16,7 @@ describe('errors (finished)', () => {
   it('errors: JobFailedError carries the job id and stored error, and restores the cause chain', () => {
     const inner = new RangeError('inner');
     const outer = new TypeError('boom', { cause: inner });
-    const stored = serializeError(outer);
+    const stored = serializeError(outer, { maxErrorBytes: 16_384, storeStacks: false });
     const e = new JobFailedError({ jobId: 'sync-42', error: stored });
     expect(e).toBeInstanceOf(SureQError);
     expect(e.code).toBe('JOB_FAILED');
