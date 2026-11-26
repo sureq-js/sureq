@@ -50,6 +50,7 @@
   ],
   "scripts": {
     "gen:migrations": "node scripts/gen-migrations.mjs",
+    "lint:migrations": "node scripts/lint-migrations.mjs",
     "prebuild": "node scripts/gen-migrations.mjs",
     "build": "tsdown",
     "typecheck": "tsc --noEmit",
