@@ -74,7 +74,7 @@ Use one database role to migrate and another to run the app.
 
 | Role | Used by | Needs |
 |---|---|---|
-| Migration role | `migrate`, or the DBA who runs the `print` SQL | `CREATE` on the database, always: every run starts with `CREATE SCHEMA IF NOT EXISTS`, and Postgres checks that right even when the schema exists. If someone made the schema already, also ownership of it or `CREATE` on it. It owns every table and sequence the migrations make. |
+| Migration role | `migrate`, or the DBA who runs the `print` SQL | For the first `migrate`, and for the SQL from `print`: `CREATE` on the database. Both run `CREATE SCHEMA IF NOT EXISTS`, and Postgres checks that right even when the schema exists. Later runs send no `CREATE SCHEMA` and need only ownership of the schema, or `CREATE` on it. It owns every table and sequence the migrations make. |
 | Runtime role | Every `PostgresStore`, and the clients you pass as `transaction` | Read and write on the schema's tables and use of its sequences. Nothing else: it never runs DDL. |
 
 Keeping them apart means a pod can never change the schema, even by mistake: the store sends no DDL, and the runtime role could not run it.

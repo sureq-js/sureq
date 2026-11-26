@@ -30,7 +30,7 @@ Within 1.x every migration is additive (expand only: no drop, rename or narrowin
 
 ### `@sureq/postgres`
 
-1.1 is the first release of the Postgres store, so there is nothing to upgrade from. Set it up in this order:
+`@sureq/postgres` 1.0.0 is first released with core 1.1, so there is nothing to upgrade from. Set it up in this order:
 
 1. Create the schema with a role that may create it: `npx sureq-postgres migrate --url "$DATABASE_URL"` (add `--schema <name>` for another schema than `sureq`). For your own migration tool, `npx sureq-postgres print` writes the SQL.
 2. Grant the app's role read and write on the schema with the script in [Postgres migrations and permissions](user-docs/04-stores/05-postgres-migrations-and-permissions.md#grants-for-the-runtime-role).

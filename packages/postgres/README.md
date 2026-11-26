@@ -40,9 +40,9 @@ console.log('schema at version', report.current)
 ```
 
 `migrate` takes a lock, so pods that start together apply each migration once. `--schema` (`schema` in code) picks
-another schema than `sureq`. The role that migrates needs `CREATE` on the database (each run starts with
-`CREATE SCHEMA IF NOT EXISTS`, which Postgres checks even when the schema exists); the role the app runs as only reads
-and writes the tables and uses the sequences. The exact `GRANT` script for it is in
+another schema than `sureq`. The first `migrate` (and the SQL from `print`) runs `CREATE SCHEMA IF NOT EXISTS`,
+which needs `CREATE` on the database even when the schema exists; later runs need only ownership of the schema, or
+`CREATE` on it. The role the app runs as only reads and writes the tables and uses the sequences. The exact `GRANT` script for it is in
 [migrations and permissions](https://github.com/sureq-js/sureq/blob/main/user-docs/04-stores/05-postgres-migrations-and-permissions.md#grants-for-the-runtime-role).
 
 After it creates tables, `migrate` runs `ANALYZE` on them, so the planner uses the indexes from the first job on. If

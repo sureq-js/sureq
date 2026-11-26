@@ -14,7 +14,8 @@ First release of the Postgres store.
 - The `sureq-postgres` bin: `migrate` (with `--dry-run`), `status` and `print`.
 - Docs: a getting-started page, a migrations and permissions page with the runtime role's exact `GRANT` script
   (a test runs the store under a role granted exactly that script), and the README links to them. The README now says
-  the migration role needs `CREATE` on the database even when the schema exists.
+  the first `migrate` (and the SQL from `print`) needs `CREATE` on the database even when the schema exists, and later
+  runs need only ownership of the schema or `CREATE` on it.
 - Wake-ups over LISTEN/NOTIFY, sent only after commit and coalesced, on one listening connection per store that
   reconnects and resyncs. `listen: { connectionString }` listens on a direct connection when queries go through a
   pooler; `listen: false` polls instead and still sends wake-ups for pods that listen.

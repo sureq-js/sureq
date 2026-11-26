@@ -15,7 +15,7 @@ const PAGE = new URL('../../../user-docs/04-stores/05-postgres-migrations-and-pe
 
 /** The page's only sql block, with its placeholder names replaced by this run's. */
 function grantScript(names: { schema: string; role: string; migrator: string }): string {
-  const blocks = [...readFileSync(PAGE, 'utf8').matchAll(/^```sql\n([\s\S]*?)^```$/gm)].map((m) => m[1]!);
+  const blocks = [...readFileSync(PAGE, 'utf8').matchAll(/^```sql\r?\n([\s\S]*?)^```\r?$/gm)].map((m) => m[1]!);
   expect(blocks).toHaveLength(1);
   return blocks[0]!
     .replace(/\bsureq_app\b/g, `"${names.role}"`)
