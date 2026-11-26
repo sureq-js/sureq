@@ -12,7 +12,7 @@ class PlainStore extends MemoryStore {
   override readonly capabilities = defineCapabilities({ transactions: false, skipLocked: true, notify: false, ttl: false, durable: false, shared: false });
   override add(scope: Scope, jobs: NewJob[], opts?: { atomic?: boolean }): Promise<AddOutcome[]> {
     if (opts?.atomic) return Promise.reject(new CapabilityError('transactions', 'atomic add needs transactions'));
-    return super.add(scope, jobs);
+    return super.add(scope, jobs, opts);
   }
 }
 

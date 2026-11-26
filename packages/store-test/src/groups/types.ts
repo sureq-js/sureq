@@ -1,6 +1,6 @@
 import type { TestEnv } from '../harness.js';
 
-export type CapabilityGate = 'transactions' | 'skipLocked' | 'notify' | 'durable' | 'shared' | 'events' | 'changeFeed' | 'listIds';
+export type CapabilityGate = 'transactions' | 'skipLocked' | 'notify' | 'durable' | 'shared' | 'events' | 'changeFeed' | 'listIds' | 'externalTransaction';
 
 export interface TestOptions {
   /** Run only when the flag is true; otherwise counted skipped. */

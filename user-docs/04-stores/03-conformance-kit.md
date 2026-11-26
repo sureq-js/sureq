@@ -35,15 +35,16 @@ For your own store, return your store from `createStore` instead, opened or not:
 - Each test uses its own namespace, `conf-<id>`, and removes its jobs when it ends. `ctx.scopeId` is unique per call: use it as a key prefix or a database schema name.
 - Long tests, such as the real-time groups, take longer than a runner's default timeout. Raise it; for Vitest, `testTimeout: 600_000`. The suite enforces its own limit per test and reports a timeout as a failure.
 
-## Event groups
+## Gated groups
 
-Three groups run only for a store that declares their capability; for any other store their tests are skipped as not applicable, and the run can still be conformant.
+Four groups run only for a store that declares their capability; for any other store their tests are skipped as not applicable, and the run can still be conformant.
 
 | Group | Runs when | Checks |
 |---|---|---|
 | `events` | `capabilities.events` | `subscribeEvents`: a record reaches a subscriber on another store object after the write, the `op`, `from`, `to`, `reason`, `rev`, `attempt`, `workerId` and `podId` of every write the [store contract](01-store-contract.md) lists (duplicate reasons are `duplicate:ignored`, `duplicate:replaced` and `duplicate:rejected`; a core merge reaches the store as a replace, so there is no `merged`), nothing for a refused write, a store opened with `publish: false` or a `setProgress` with `publish: false`, and only the subscriber's own queue. |
 | `changefeed` | `capabilities.changeFeed` | `changedSince`: changes in change order, a cursor that resumes after the changes it covered, `lookbackMs` returning changes again, paging that ends with `more: false`, and a malformed cursor refused with `StoreRequestError`. |
 | `listids` | `capabilities.listIds` | `list({ ids })`: the current jobs of the given ids in every state, unknown ids left out, 1000 ids in one call, and 1001 ids, a repeated id or no id refused with `StoreRequestError`. |
+| `txenqueue` | `capabilities.externalTransaction` | `add(scope, jobs, { transaction })` on a transaction the harness opens with `externalTransactions`: the job is not seen by `get`, `claim` or `counts` before commit and is claimable after; a rollback leaves no job and frees the id; a rejected duplicate leaves the transaction usable; a second transaction adding the same id waits for the first and then applies the duplicate rule; `delayMs` counts from the add, not from the transaction's start; an atomic batch with a rejected duplicate writes none of the batch; a handle outside a transaction or on another database is refused with `InvalidTransactionError`; event records arrive only after commit. No statement the store sends on the handle may begin, commit or roll back the transaction (savepoints aside) or `SET` anything. For a store without the flag, `add` with a `transaction` must be refused with `StoreRequestError`. |
 
 The `events` group opens store objects with `{ publish: true, podId: 'A' }` and `{ publish: true, podId: 'B' }` (and one with `publish: false`). For a `shared` store each is a new object from `createStore`; for any other store the group's one object is opened again with the new options, as the contract allows: a later `open` applies its options and keeps earlier subscriptions live. A store that `createStore` returns already open is opened again the same way. Records are awaited for up to 2 s × `timeScale`. A check that a write published nothing follows it with a later write of the same job and waits for that record, since the records of one job arrive in commit order; records that no later write of the same job can rule out (another queue's jobs, a `setPaused` that changed nothing) are checked by waiting 200 ms × `timeScale`. The change feed may report every change of a job or only its latest one: the tests check the order of each job's last change and that it matches the stored job.
 
@@ -59,11 +60,12 @@ The `events` group opens store objects with `{ publish: true, podId: 'A' }` and 
 | `concurrency` | `number` | `20` | Simulated pods in race tests. Below 10 the run is not conformant. |
 | `iterations` | `number` | `200` | Repeats of every race test. One failed iteration fails the test; nothing is retried. |
 | `timeScale` | `number` | `1` | Multiplies every real wait. Use `3` for a slow database. |
-| `skip` | `string[]` | `[]` | Groups to skip. Only `capabilities:notify`, `capabilities:transactions`, `capabilities:durable`, `capabilities:shared`, `capabilities:skipLocked`, `capabilities:events`, `capabilities:changeFeed` and `capabilities:listIds` keep the run conformant. |
+| `skip` | `string[]` | `[]` | Groups to skip. Only `capabilities:notify`, `capabilities:transactions`, `capabilities:durable`, `capabilities:shared`, `capabilities:skipLocked`, `capabilities:events`, `capabilities:changeFeed`, `capabilities:listIds` and `capabilities:externalTransaction` keep the run conformant. |
 | `groups` | `string[]` | `[]` | Extra opt-in groups to run. `stress` is one: many claimers on one queue at a large size. It never counts toward conformance. A name that is not a group throws `InvalidOptionError` with the closest group name. |
 | `realTime` | `boolean` | `false` | Run every group on the store's real clock, for a store whose clock cannot be faked. The one test that checks the store follows an injected clock is then skipped; the run can still be conformant. |
 | `core` | `(store: Store, scope: Scope) => unknown` | none | Builds a core queue over the store in `scope`, for tests that need core's own loops. Without it, those tests are left out and `merge:core` is listed in `skippedGroups`; the run can still be conformant. |
 | `report` | `string` | none | Path of the JSON report to write. |
+| `externalTransactions` | `ExternalTransactions` | none | Opens transactions on the store's database for the `txenqueue` group. Required when the store declares `externalTransaction`; without it, the `capabilities` check of the flag fails. See [externalTransactions](#externaltransactions). |
 
 ```ts
 runStoreConformance({ name: 'sureq-store-mydb', createStore, concurrency: 50 })
@@ -93,6 +95,29 @@ runStoreConformance({ name: 'sureq-store-mydb', createStore, runner: { describe,
 | `reopen` | `() => Promise<Store>`, optional | A new store object over the same data, as after a restart. Required when the store declares `durable`. |
 
 `TestClock` is `{ now(): number; advance(ms: number): void }`.
+
+### externalTransactions
+
+| `ExternalTransactions` method | Returns | Meaning |
+|---|---|---|
+| `begin(opts?)` | `Promise<TestTransaction>` | A new transaction on the store's database. `opts.isolation` is `'read committed'` (the default) or `'serializable'`. |
+| `autocommit()` | `Promise<{ handle: SqlExecutor; close(): Promise<void> }>` | A handle on the store's database outside any transaction. |
+| `foreign()` | `Promise<TestTransaction>` | A transaction on a database that is not the store's. |
+
+A `TestTransaction` is `{ handle: SqlExecutor; commit(): Promise<void>; rollback(): Promise<void> }`. The suite calls `commit` or `rollback` once per transaction, and `close` once per autocommit handle, also when a test fails; release the connection there.
+
+```ts
+const externalTransactions = {
+  async begin(opts) {
+    const c = new pg.Client({ connectionString: url })
+    await c.connect()
+    await c.query(`BEGIN ISOLATION LEVEL ${opts?.isolation === 'serializable' ? 'SERIALIZABLE' : 'READ COMMITTED'}`)
+    const end = (sql) => async () => { try { await c.query(sql) } finally { await c.end() } }
+    return { handle: c, commit: end('COMMIT'), rollback: end('ROLLBACK') }
+  },
+  // autocommit: a connected client, closed with c.end(); foreign: begin() on a second database
+}
+```
 
 ## Time
 
@@ -153,6 +178,6 @@ With `report` set, the suite writes a `ConformanceReport` as JSON after the last
 |---|---|
 | `runStoreConformance(options)` | Registers the suite with the test runner. Returns nothing. |
 | `SUITE_VERSION` | The suite version, `'1'`. |
-| `ConformanceOptions`, `ConformanceReport`, `HarnessContext`, `StoreHandle`, `RunnerHooks`, `TestClock` | The types above. |
+| `ConformanceOptions`, `ConformanceReport`, `HarnessContext`, `StoreHandle`, `RunnerHooks`, `TestClock`, `ExternalTransactions`, `TestTransaction` | The types above. |
 
 See [Writing your own store](02-writing-your-own.md) for the build order that maps each group to the methods it checks.

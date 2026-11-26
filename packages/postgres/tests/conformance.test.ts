@@ -1,5 +1,7 @@
+import { randomBytes } from 'node:crypto';
 import { Queue } from '@sureq/core';
-import { runStoreConformance } from '@sureq/store-test';
+import { runStoreConformance, type ExternalTransactions, type TestTransaction } from '@sureq/store-test';
+import pg from 'pg';
 import { afterAll, beforeAll, describe, it, vi } from 'vitest';
 import { migrate } from '../src/migrations/runner.js';
 import { PostgresStore } from '../src/store.js';
@@ -22,7 +24,84 @@ function backend(): Promise<{ url: string; schema: string }> {
   return shared;
 }
 
+// The database the foreign-transaction test opens its transaction on: created once per run, dropped after the last test.
+let foreignDb: Promise<string> | undefined;
+
+function foreignUrl(): Promise<string> {
+  foreignDb ??= (async () => {
+    const { url } = await backend();
+    const name = `sureq_foreign_${randomBytes(4).toString('hex')}`;
+    await withAdmin(url, (c) => c.query(`CREATE DATABASE ${c.escapeIdentifier(name)}`));
+    const out = new URL(url);
+    out.pathname = `/${name}`;
+    return out.toString();
+  })();
+  return foreignDb;
+}
+
+async function withAdmin<T>(url: string, run: (c: pg.Client) => Promise<T>): Promise<T> {
+  const c = new pg.Client({ connectionString: url });
+  await c.connect();
+  try {
+    return await run(c);
+  } finally {
+    await c.end();
+  }
+}
+
+// Every client the transaction factory opened; the ones a test did not end are ended after the last test.
+const clients = new Set<pg.Client>();
+
+async function connect(url: string): Promise<pg.Client> {
+  const c = new pg.Client({ connectionString: url });
+  clients.add(c);
+  await c.connect();
+  return c;
+}
+
+async function end(c: pg.Client): Promise<void> {
+  if (!clients.delete(c)) return;
+  await c.end();
+}
+
+/** A transaction on `url`; commit or rollback ends its client, which also ends a transaction left open. */
+async function beginOn(url: string, isolation: 'read committed' | 'serializable' = 'read committed'): Promise<TestTransaction> {
+  const c = await connect(url);
+  try {
+    await c.query(`BEGIN ISOLATION LEVEL ${isolation === 'serializable' ? 'SERIALIZABLE' : 'READ COMMITTED'}`);
+  } catch (err) {
+    await end(c);
+    throw err;
+  }
+  const finish = (sql: string) => async (): Promise<void> => {
+    try {
+      await c.query(sql);
+    } finally {
+      await end(c);
+    }
+  };
+  return { handle: c, commit: finish('COMMIT'), rollback: finish('ROLLBACK') };
+}
+
+const externalTransactions: ExternalTransactions = {
+  begin: async (opts) => beginOn((await backend()).url, opts?.isolation),
+  async autocommit() {
+    const c = await connect((await backend()).url);
+    return { handle: c, close: () => end(c) };
+  },
+  foreign: async () => beginOn(await foreignUrl()),
+};
+
 afterAll(async () => {
+  await Promise.all([...clients].map((c) => end(c).catch(() => {})));
+  if (foreignDb) {
+    const { url } = await backend();
+    const name = new URL(await foreignDb).pathname.slice(1);
+    await withAdmin(url, async (c) => {
+      await c.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()', [name]);
+      await c.query(`DROP DATABASE IF EXISTS ${c.escapeIdentifier(name)}`);
+    });
+  }
   if (!shared) return;
   const { url, schema } = await shared;
   await dropSchema(url, schema);
@@ -58,6 +137,7 @@ function conformance(name: string, listen: boolean, groups: string[]): void {
       };
     },
     core: (store, { namespace, queue }) => new Queue(queue, { store, namespace, logger: false }),
+    externalTransactions,
   });
 }
 

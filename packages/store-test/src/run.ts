@@ -5,7 +5,7 @@ import { GATED_SKIPS, registerAll, type ResolvedOptions } from './register.js';
 import { detectRunner } from './runner.js';
 import type { ConformanceOptions } from './types.js';
 
-const KEYS = ['name', 'createStore', 'runner', 'concurrency', 'iterations', 'timeScale', 'skip', 'groups', 'realTime', 'core', 'report'];
+const KEYS = ['name', 'createStore', 'runner', 'concurrency', 'iterations', 'timeScale', 'skip', 'groups', 'realTime', 'core', 'report', 'externalTransactions'];
 
 /** Register `groups` with the test runner and, when asked, write the report after the last test. */
 export function runGroups(options: ConformanceOptions, groups: readonly ConformanceGroup[]): void {
@@ -45,6 +45,10 @@ function resolve(o: ConformanceOptions, groups: readonly ConformanceGroup[]): Re
     if (v !== undefined && !(Number.isInteger(v) && v >= 1)) issues.push({ path: key, code: 'out_of_range', message: `${key} must be a positive integer` });
   }
   if (o?.timeScale !== undefined && !(o.timeScale > 0)) issues.push({ path: 'timeScale', code: 'out_of_range', message: 'timeScale must be above 0' });
+  const tx = o?.externalTransactions;
+  if (tx !== undefined && !(['begin', 'autocommit', 'foreign'] as const).every((k) => typeof (tx as unknown as Partial<Record<string, unknown>> | null)?.[k] === 'function')) {
+    issues.push({ path: 'externalTransactions', code: 'invalid_type', message: 'externalTransactions must have begin, autocommit and foreign functions' });
+  }
   if (o?.groups !== undefined) {
     // A misspelt group would quietly run nothing extra, so every name must be a real group.
     const names = groups.map((g) => g.name);
@@ -73,6 +77,7 @@ function resolve(o: ConformanceOptions, groups: readonly ConformanceGroup[]): Re
     realTime: o.realTime ?? false,
     ...(o.core && { core: o.core }),
     ...(o.report !== undefined && { report: o.report }),
+    ...(o.externalTransactions && { externalTransactions: o.externalTransactions }),
   };
 }
 

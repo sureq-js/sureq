@@ -226,7 +226,7 @@ With `changeFeed`, `changedSince(scope, { cursor, limit, lookbackMs })` returns 
 - A store may report every change of a job, or only its latest one.
 - A cursor the store can no longer resume from answers `{ expired: true }`. A malformed cursor throws `StoreRequestError`.
 
-The conformance kit checks both with the `events` and `changefeed` groups. They run only for a store that declares the flag, so leaving them out keeps a run conformant. See [Conformance kit: event groups](03-conformance-kit.md#event-groups).
+The conformance kit checks both with the `events` and `changefeed` groups. They run only for a store that declares the flag, so leaving them out keeps a run conformant. See [Conformance kit: gated groups](03-conformance-kit.md#gated-groups).
 
 ## Store errors
 

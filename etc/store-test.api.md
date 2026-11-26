@@ -5,6 +5,7 @@
 ```ts
 
 import { Scope } from '@sureq/core';
+import { SqlExecutor } from '@sureq/core';
 import { Store } from '@sureq/core';
 import { StoreCapabilities } from '@sureq/core';
 
@@ -13,6 +14,7 @@ export interface ConformanceOptions {
     concurrency?: number;
     core?: (store: Store, scope: Scope) => unknown;
     createStore(ctx: HarnessContext): Promise<StoreHandle>;
+    externalTransactions?: ExternalTransactions;
     groups?: string[];
     iterations?: number;
     name: string;
@@ -41,6 +43,18 @@ export interface ConformanceReport {
     skippedGroups: string[];
     store: string;
     suite: string;
+}
+
+// @public
+export interface ExternalTransactions {
+    autocommit(): Promise<{
+        handle: SqlExecutor;
+        close(): Promise<void>;
+    }>;
+    begin(opts?: {
+        isolation?: 'read committed' | 'serializable';
+    }): Promise<TestTransaction>;
+    foreign(): Promise<TestTransaction>;
 }
 
 // @public
@@ -74,6 +88,13 @@ export const SUITE_VERSION: string;
 export interface TestClock {
     advance(ms: number): void;
     now(): number;
+}
+
+// @public
+export interface TestTransaction {
+    commit(): Promise<void>;
+    handle: SqlExecutor;
+    rollback(): Promise<void>;
 }
 
 // (No @packageDocumentation comment for this package)

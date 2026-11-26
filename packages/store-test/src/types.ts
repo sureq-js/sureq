@@ -1,4 +1,4 @@
-import type { Scope, Store, StoreCapabilities } from '@sureq/core';
+import type { Scope, SqlExecutor, Store, StoreCapabilities } from '@sureq/core';
 
 /** The store's clock under test: the suite moves it to expire leases and reach due times. */
 export interface TestClock {
@@ -24,6 +24,26 @@ export interface StoreHandle {
   reopen?: () => Promise<Store>;
   /** Drop what this store created. Called when the group ends. */
   cleanup: () => Promise<void>;
+}
+
+/** A transaction the suite drives, opened by the harness on the store's database. */
+export interface TestTransaction {
+  /** The handle the suite passes to `add` as `transaction`. */
+  handle: SqlExecutor;
+  /** Commit the transaction and release its connection. */
+  commit(): Promise<void>;
+  /** Roll the transaction back and release its connection. */
+  rollback(): Promise<void>;
+}
+
+/** The harness's way to open transactions on the store's database. Required when the store declares `externalTransaction`. */
+export interface ExternalTransactions {
+  /** A new transaction on the store's database, at `read committed` unless `isolation` says otherwise. */
+  begin(opts?: { isolation?: 'read committed' | 'serializable' }): Promise<TestTransaction>;
+  /** A handle on the store's database outside any transaction. */
+  autocommit(): Promise<{ handle: SqlExecutor; close(): Promise<void> }>;
+  /** A transaction on a database that is not the store's. */
+  foreign(): Promise<TestTransaction>;
 }
 
 /** The test runner functions the suite registers with. */
@@ -62,6 +82,8 @@ export interface ConformanceOptions {
   core?: (store: Store, scope: Scope) => unknown;
   /** Path of the JSON report to write. */
   report?: string;
+  /** Opens transactions for the `txenqueue` group. Required when the store declares `externalTransaction`. */
+  externalTransactions?: ExternalTransactions;
 }
 
 /** The JSON report written to the `report` path. */

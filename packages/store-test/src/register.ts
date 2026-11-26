@@ -5,12 +5,12 @@ import { makeEnv, newId, type GroupRun, type TestEnv } from './harness.js';
 import type { ConformanceOptions, ConformanceReport, RunnerHooks, StoreHandle } from './types.js';
 
 /** Options with every default applied. */
-export type ResolvedOptions = Required<Omit<ConformanceOptions, 'runner' | 'core' | 'report'>> & { runner: RunnerHooks } & Pick<
+export type ResolvedOptions = Required<Omit<ConformanceOptions, 'runner' | 'core' | 'report' | 'externalTransactions'>> & { runner: RunnerHooks } & Pick<
   ConformanceOptions,
-  'core' | 'report'
+  'core' | 'report' | 'externalTransactions'
 >;
 
-export const GATED_SKIPS = ['transactions', 'skipLocked', 'notify', 'durable', 'shared', 'events', 'changeFeed', 'listIds'].map((f) => `capabilities:${f}`);
+export const GATED_SKIPS = ['transactions', 'skipLocked', 'notify', 'durable', 'shared', 'events', 'changeFeed', 'listIds', 'externalTransaction'].map((f) => `capabilities:${f}`);
 const DEFAULT_TIMEOUT_MS = 120_000;
 
 /**
@@ -139,6 +139,7 @@ const pick = (o: ResolvedOptions) => ({
   iterations: o.iterations,
   timeScale: o.timeScale,
   core: o.core,
+  externalTransactions: o.externalTransactions,
 });
 
 /** `false` to run; else the capability that gated it (`null` when the whole group is skipped). */

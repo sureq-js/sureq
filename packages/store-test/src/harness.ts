@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { ClaimRequest, ClaimResult, JobRecord, JobState, NewJob, Scope, Store, StoreCapabilities, StoreOpenOptions } from '@sureq/core';
-import type { HarnessContext, StoreHandle, TestClock } from './types.js';
+import type { ExternalTransactions, HarnessContext, StoreHandle, TestClock } from './types.js';
 
 /** What a group test sees: one store, a unique namespace and helpers. */
 export interface TestEnv {
@@ -17,6 +17,8 @@ export interface TestEnv {
   readonly leaseMs: number;
   /** `ConformanceOptions.core`: builds a core queue over a store in a scope; tests that need it run only when it is given. */
   readonly core: ((store: Store, scope: Scope) => unknown) | undefined;
+  /** `ConformanceOptions.externalTransactions`: opens transactions on the store's database for the `txenqueue` group. */
+  readonly externalTransactions: ExternalTransactions | undefined;
   /** A scope in this test's namespace; no queue name gives a new unique queue. */
   scope(queue?: string, namespace?: string): Scope;
   /** `n` store objects on one backend when the store is shared, else `n` references to `store`. */
@@ -49,6 +51,7 @@ export interface GroupRun {
   iterations: number;
   timeScale: number;
   core?: ((store: Store, scope: Scope) => unknown) | undefined;
+  externalTransactions?: ExternalTransactions | undefined;
 }
 
 export const newId = (): string => randomUUID().replaceAll('-', '');
@@ -83,6 +86,7 @@ export function makeEnv(run: GroupRun): { env: TestEnv; dispose: () => Promise<v
     timeScale: run.timeScale,
     leaseMs: 1000 * run.timeScale,
     core: run.core,
+    externalTransactions: run.externalTransactions,
     scope(queue, namespace) {
       const s = { namespace: namespace === undefined ? `conf-${scopeId}` : `conf-${scopeId}-${namespace}`, queue: queue ?? `q${++queues}` };
       scopes.set(`${s.namespace}\u0000${s.queue}`, s);

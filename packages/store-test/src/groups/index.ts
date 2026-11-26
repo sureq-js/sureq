@@ -29,7 +29,8 @@ import { statsGroup } from './stats.js';
 import { stressGroup } from './stress.js';
 import { sweepGroup } from './sweep.js';
 import type { ConformanceGroup } from './types.js';
+import { txenqueueGroup } from './txenqueue.js';
 import { workersGroup } from './workers.js';
 
 /** Every group, in execution order. */
-export const GROUPS: ConformanceGroup[] = [contractGroup, capabilitiesGroup, claimGroup, leaseGroup, leaseConfigGroup, fencingGroup, progressGroup, sweepGroup, historyGroup, dlqGroup, poisonGroup, releaseGroup, batchGroup, cancelGroup, gpauseGroup, clockGroup, dedupGroup, singletonGroup, idemGroup, workersGroup, mergeGroup, metaGroup, statsGroup, scheduleGroup, adminGroup, retentionGroup, reservedGroup, eventsGroup, changefeedGroup, listidsGroup, stressGroup];
+export const GROUPS: ConformanceGroup[] = [contractGroup, capabilitiesGroup, claimGroup, leaseGroup, leaseConfigGroup, fencingGroup, progressGroup, sweepGroup, historyGroup, dlqGroup, poisonGroup, releaseGroup, batchGroup, cancelGroup, gpauseGroup, clockGroup, dedupGroup, singletonGroup, idemGroup, workersGroup, mergeGroup, metaGroup, statsGroup, scheduleGroup, adminGroup, retentionGroup, reservedGroup, eventsGroup, changefeedGroup, listidsGroup, txenqueueGroup, stressGroup];

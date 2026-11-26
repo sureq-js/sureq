@@ -74,7 +74,7 @@ describe('suite', { timeout: 600_000 }, () => {
   it('suite: group titles are string literals with the group prefix', () => {
     const dir = join(root, 'src/groups');
     // a group may also hold titles of other areas it checks
-    const areas: Record<string, string[]> = { stats: ['metrics', 'age'], schedule: ['schedule-store', 'schedule-fire'] };
+    const areas: Record<string, string[]> = { stats: ['metrics', 'age'], schedule: ['schedule-store', 'schedule-fire'], txenqueue: ['capabilities'] };
     const bad: string[] = [];
     let calls = 0;
     for (const f of readdirSync(dir).filter((x) => x.endsWith('.ts'))) {

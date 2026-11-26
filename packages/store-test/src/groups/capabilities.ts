@@ -101,6 +101,14 @@ export const capabilitiesGroup: ConformanceGroup = {
     );
 
     t.test(
+      'capabilities: externalTransaction true — the harness provides externalTransactions',
+      async (env) => {
+        assert.ok(env.externalTransactions, 'the store declares externalTransaction, so ConformanceOptions.externalTransactions must be provided');
+      },
+      { requires: 'externalTransaction' },
+    );
+
+    t.test(
       'capabilities: skipLocked true — 20 concurrent claimers finish within a time bound',
       async (env) => {
         const s = env.scope();
