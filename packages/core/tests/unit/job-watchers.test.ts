@@ -76,6 +76,30 @@ async function completeQuietly(mem: MemoryStore, id: string) {
   await mem.complete(SCOPE, { id, token: held.get(id)!, result: '1' });
 }
 
+/** Fail `id` for good in `mem` without any event reaching the watchers. */
+async function failQuietly(mem: MemoryStore, id: string) {
+  let held = tokens.get(mem);
+  if (!held) tokens.set(mem, (held = new Map()));
+  for (const j of await claimJobs(mem, SCOPE, { limit: 10 })) held.set(j.id, j.token);
+  await mem.fail(SCOPE, { id, token: held.get(id)!, error: '{"v":1,"name":"Error","message":"x"}' });
+}
+
+/** A `list` override whose answers wait for `open()`; each answer reads the store when it is let through. */
+function gatedList() {
+  const gates: Array<() => void> = [];
+  let mem!: MemoryStore;
+  const over = (m: MemoryStore) => {
+    mem = m;
+    return {
+      list: async (...a: Parameters<MemoryStore['list']>) => {
+        await new Promise<void>((r) => gates.push(r));
+        return mem.list(...a);
+      },
+    };
+  };
+  return { over, open: () => gates.shift()?.(), waiting: () => gates.length };
+}
+
 const collect = (w: JobWatchers, id: string, event: Parameters<JobWatchers['on']>[1]) => {
   const got: JobEvent[] = [];
   w.on(id, event, (e) => void got.push(e), false);
@@ -210,7 +234,7 @@ describe('job watchers', () => {
     expect(got.some((g) => g.endsWith(':progress'))).toBe(false);
   });
 
-  it('jobevents: handlers on a job that already ended are dropped and the hub released', async () => {
+  it('jobevents: handlers on a job that already ended get its completion once, then are dropped and the hub released', async () => {
     const { w, mem, release, push } = await driven();
     await completeQuietly(mem, 'j1');
     const done = collect(w, 'j1', 'completed');
@@ -218,7 +242,8 @@ describe('job watchers', () => {
     await settle();
     expect(release).toHaveBeenCalledTimes(1);
     await push(rec(), claim(2, { jobId: 'missing' }));
-    expect(done).toHaveLength(0);
+    // The ended job delivered its completion once, from the stored record; the missing one delivered nothing.
+    expect(done).toHaveLength(1);
     expect(gone).toHaveLength(0);
   });
 
@@ -242,7 +267,7 @@ describe('job watchers', () => {
     expect(release).toHaveBeenCalledTimes(1);
   });
 
-  it('jobevents: a resync after a missed completion drops the handlers', async () => {
+  it('jobevents: a resync after a missed completion delivers it from the record and drops the handlers', async () => {
     const { w, mem, release, status } = await driven();
     const done = collect(w, 'j1', 'completed');
     const other = collect(w, 'j2', 'active');
@@ -250,9 +275,9 @@ describe('job watchers', () => {
     expect(release).not.toHaveBeenCalled();
     await completeQuietly(mem, 'j1');
     await status(true);
-    // j1 ended in the gap: its handlers go; j2 still waits, so the hub stays held.
+    // j1 ended in the gap: its handlers get its completion from the record and go; j2 still waits, so the hub stays held.
     expect(release).not.toHaveBeenCalled();
-    expect(done).toHaveLength(0);
+    expect(done).toHaveLength(1);
     expect(other).toHaveLength(0);
     await completeQuietly(mem, 'j2');
     await status(true);
@@ -287,5 +312,79 @@ describe('job watchers', () => {
     w.on('missing', 'active', () => {}, false);
     await settle();
     expect(calls.filter((c) => c.op === 'list' || c.op === 'get')).toHaveLength(0);
+  });
+
+  it('jobevents: a job that ended before its event arrived delivers completed once from the check, not again from the event', async () => {
+    const { w, mem, release, push } = await driven();
+    await completeQuietly(mem, 'j1');
+    const got: JobEvent[] = [];
+    w.on('j1', 'completed', (e) => void got.push(e), true);
+    const act = collect(w, 'j1', 'active');
+    await settle();
+    expect(got).toEqual([{ jobId: 'j1', event: 'completed', at: expect.any(Number), attempt: 1 }]);
+    expect(act).toHaveLength(0);
+    expect(release).toHaveBeenCalledTimes(1);
+    // The withheld hub event arrives late: nothing is left to run.
+    await push(rec());
+    expect(got).toHaveLength(1);
+  });
+
+  it('jobevents: a job that failed before its event arrived delivers failed once from the check', async () => {
+    const { w, mem, push } = await driven();
+    await failQuietly(mem, 'j1');
+    const got = collect(w, 'j1', 'failed');
+    const done = collect(w, 'j1', 'completed');
+    await settle();
+    expect(got).toMatchObject([{ jobId: 'j1', event: 'failed', attempt: 1 }]);
+    expect(done).toHaveLength(0);
+    await push(rec({ op: 'fail', to: 'failed' }));
+    expect(got).toHaveLength(1);
+  });
+
+  it('jobevents: a terminal event that arrives while the check reads is delivered once, not again from the check', async () => {
+    for (const [end, event] of [[completeQuietly, 'completed'], [failQuietly, 'failed']] as const) {
+      const gate = gatedList();
+      const { w, mem, push } = await driven({ over: gate.over });
+      const got = collect(w, 'j1', event);
+      await vi.waitFor(() => expect(gate.waiting()).toBe(1));
+      await end(mem, 'j1');
+      await push(event === 'completed' ? rec() : rec({ op: 'fail', to: 'failed' }));
+      expect(got).toHaveLength(1);
+      gate.open();
+      await settle();
+      expect(got).toHaveLength(1);
+      w.close();
+    }
+  });
+
+  it('jobevents: a handler registered after the check was sent is not dropped by it', async () => {
+    let calls = 0;
+    const gate = gatedList();
+    const { w, mem, release, push } = await driven({
+      over: (m) => {
+        const g = gate.over(m);
+        return {
+          list: async (...a: Parameters<MemoryStore['list']>) => {
+            // The second check fails, so only the first one can drop anything.
+            if (++calls === 2) throw new Error('down');
+            return g.list(...a);
+          },
+        };
+      },
+    });
+    const first = collect(w, 'j1', 'completed');
+    await vi.waitFor(() => expect(gate.waiting()).toBe(1));
+    const late = collect(w, 'j1', 'completed');
+    await completeQuietly(mem, 'j1');
+    gate.open();
+    await settle();
+    expect(first).toHaveLength(1);
+    expect(late).toHaveLength(0);
+    expect(calls).toBe(2);
+    expect(release).not.toHaveBeenCalled();
+    await push(rec());
+    expect(first).toHaveLength(1);
+    expect(late).toHaveLength(1);
+    expect(release).toHaveBeenCalledTimes(1);
   });
 });

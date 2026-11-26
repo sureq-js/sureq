@@ -5,7 +5,7 @@ import type { ErrorEvent, Unsubscribe } from '../events/types.js';
 import type { Logger } from '../logger/logger.js';
 import { platform } from '../platform/index.js';
 import type { StoreClient } from '../store/client.js';
-import type { Scope } from '../store/contract.js';
+import type { JobRecord, Scope } from '../store/contract.js';
 import type { JobProgress } from './progress.js';
 import { isTerminal } from './states.js';
 
@@ -187,8 +187,11 @@ export class JobWatchers {
     const checkNo = ++this.#sent;
     try {
       const recs = await this.#deps.client.listByIds(this.#deps.scope, ids);
-      const live = new Set(recs.filter((r) => !isTerminal(r.state)).map((r) => r.id));
-      for (const id of ids) if (!live.has(id)) this.#dropEnded(id, checkNo);
+      const byId = new Map(recs.map((r) => [r.id, r]));
+      for (const id of ids) {
+        const rec = byId.get(id);
+        if (!rec || isTerminal(rec.state)) this.#dropEnded(id, checkNo, rec);
+      }
     } catch {
       // Nothing changes: the handlers stay and the next registration or resync checks again. The client reports
       // the outage itself (`storeDisconnected`).
@@ -198,16 +201,23 @@ export class JobWatchers {
     this.#check([]);
   }
 
-  /** Drop the handlers of `id` registered before check `checkNo` was sent; the job ended, nothing is delivered. */
-  #dropEnded(id: string, checkNo: number): void {
+  /**
+   * The job ended (or is gone): drop the handlers of `id` registered before check `checkNo` was sent. A completed or
+   * failed record delivers its terminal event to them, once, since the hub's may not have arrived yet; a hub event
+   * that came first already removed them, and one that comes later finds them gone. Cancelled or gone: nothing.
+   */
+  #dropEnded(id: string, checkNo: number, rec: JobRecord | undefined): void {
     const list = this.#byId.get(id);
     if (!list) return;
+    const ended = list.filter((r) => r.after < checkNo);
+    if (ended.length === 0) return;
     const keep = list.filter((r) => r.after >= checkNo);
-    const n = list.length - keep.length;
-    if (n === 0) return;
     if (keep.length === 0) this.#byId.delete(id);
     else this.#byId.set(id, keep);
-    this.#dropped(n);
+    this.#dropped(ended.length);
+    if (rec?.state !== 'completed' && rec?.state !== 'failed') return;
+    const event: JobEvent = { jobId: id, event: rec.state, at: rec.finishedAt ?? rec.startedAt ?? rec.createdAt, attempt: rec.attempt };
+    for (const r of ended) if (r.event === rec.state) this.#run(r, event);
   }
 
   #run(reg: Registration, event: JobEvent): void {
