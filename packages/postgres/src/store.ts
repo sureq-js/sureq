@@ -8,7 +8,7 @@ import type {
   JobCounts, JobRecord, ListDueSchedulesResult, ListByIdsRequest, ListRequest, ListSchedulesRequest, ListSchedulesResult, ListWorkersResult,
   NamespaceScope, NewJob, ObliterateRequest, ObliterateResult, PutScheduleRequest, PutScheduleResult, RedriveOutcome, RedriveRequest,
   RegisterWorkerRequest, RegisterWorkerResult, ReleaseRequest, ReleaseResult, RemoveResult, RenewRequest, RenewResult,
-  ScheduleRecord, Scope, SetProgressRequest, StoreEventHandlers, SetProgressResult, StatsResult, Store, StoreCapabilities, StoreMeta, StoreOpenOptions, StoreTime,
+  ScheduleRecord, Scope, SetProgressRequest, SqlExecutor, StoreEventHandlers, SetProgressResult, StatsResult, Store, StoreCapabilities, StoreMeta, StoreOpenOptions, StoreTime,
   SweepRequest, SweepResult, UpdateRequest, UpdateResult,
 } from '@sureq/core';
 import { schemaCompat } from './compat.js';
@@ -77,6 +77,10 @@ export class PostgresStore implements Store {
   #listener: Listener | undefined;
   /** Set while the store publishes event records: from the latest `open`, off by default. */
   #events: EventConfig | undefined;
+  /** The database the store works on, read by the first add on a caller's transaction. */
+  #database: Promise<string> | undefined;
+  /** Caller transaction handles found to be on this store's database and schema. */
+  readonly #checked = new WeakSet<object>();
 
   constructor(options: PostgresStoreOptions) {
     this.#opts = resolveOptions(options);
@@ -89,7 +93,7 @@ export class PostgresStore implements Store {
       durable: true,
       shared: true,
       changeFeed: true,
-      externalTransaction: false,
+      externalTransaction: true,
       migrations: true,
       singleNode: false,
       listIds: true,
@@ -208,14 +212,30 @@ export class PostgresStore implements Store {
 
   /**
    * Inserts jobs in input order under the duplicate rules (`onDuplicate`, `uniqueWhile`, `singletonKey`). A finished
-   * record whose id is reused moves to `id#<seq>`. `atomic`: a rejected input writes nothing.
+   * record whose id is reused moves to `id#<seq>`. `atomic`: a rejected input writes nothing. `transaction`: the
+   * add runs on the caller's transaction under a savepoint, and commits or rolls back with it.
    */
-  async add(scope: Scope, jobs: NewJob[], opts?: { atomic?: boolean }): Promise<AddOutcome[]> {
+  async add(scope: Scope, jobs: NewJob[], opts?: { atomic?: boolean; transaction?: SqlExecutor }): Promise<AddOutcome[]> {
     const pool = this.#ready('add');
     const { schema, clock, finalsTtlMs } = this.#opts;
     const maxIdBytes = this.capabilities.limits.maxIdBytes;
-    const ctx = { pool, schema, clock, finalsTtlMs, maxIdBytes, ensured: this.#ensured, wake: this.#wake!, events: this.#events };
+    const ctx = {
+      pool, schema, clock, finalsTtlMs, maxIdBytes, ensured: this.#ensured, wake: this.#wake!, events: this.#events,
+      database: () => this.#databaseName(pool), checked: this.#checked,
+    };
     return add(ctx, scope, jobs, opts);
+  }
+
+  /** The store's database name, read once; a failed read is tried again by the next call. */
+  #databaseName(pool: Pool): Promise<string> {
+    this.#database ??= query(pool, 'SELECT current_database() AS db').then(
+      (result) => String(result.rows[0]?.['db']),
+      (error: unknown) => {
+        this.#database = undefined;
+        throw error;
+      },
+    );
+    return this.#database;
   }
   /**
    * Claims up to `limit` effective waiting jobs (due delayed ones included) by priority then `seq`, in one statement

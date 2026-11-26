@@ -1,6 +1,6 @@
 import pg from 'pg';
 import { StoreRequestError, StoreUnavailableError } from '@sureq/core';
-import type { StoreEvent, StoreEventHandlers } from '@sureq/core';
+import type { SqlExecutor, StoreEvent, StoreEventHandlers } from '@sureq/core';
 import { END_GRACE_MS } from './connection.js';
 import { mapPgError } from './errors.js';
 import { decodeEvent } from './events.js';
@@ -26,7 +26,7 @@ export function wakeCte(channel: string, rows: string): string {
 export const WOKE = '(SELECT count(*) FROM wake) AS sent_wake';
 
 /** Sends a wake-up inside the caller's transaction on `client`; it is delivered at commit, and dropped by a rollback. */
-export async function wakeIn(client: pg.ClientBase, channel: string): Promise<void> {
+export async function wakeIn(client: Pick<SqlExecutor, 'query'>, channel: string): Promise<void> {
   await client.query('SELECT pg_notify($1, $2)', [channel, WAKE]);
 }
 

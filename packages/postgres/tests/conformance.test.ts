@@ -54,8 +54,15 @@ const clients = new Set<pg.Client>();
 
 async function connect(url: string): Promise<pg.Client> {
   const c = new pg.Client({ connectionString: url });
+  // a backend terminated under a test must not crash the worker
+  c.on('error', () => {});
   clients.add(c);
-  await c.connect();
+  try {
+    await c.connect();
+  } catch (err) {
+    clients.delete(c);
+    throw err;
+  }
   return c;
 }
 
@@ -94,9 +101,11 @@ const externalTransactions: ExternalTransactions = {
 
 afterAll(async () => {
   await Promise.all([...clients].map((c) => end(c).catch(() => {})));
-  if (foreignDb) {
+  // a foreign database that failed to be created has nothing to drop, and the shared schema is still dropped
+  const foreign = foreignDb ? await foreignDb.catch(() => null) : null;
+  if (foreign !== null) {
     const { url } = await backend();
-    const name = new URL(await foreignDb).pathname.slice(1);
+    const name = new URL(foreign).pathname.slice(1);
     await withAdmin(url, async (c) => {
       await c.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()', [name]);
       await c.query(`DROP DATABASE IF EXISTS ${c.escapeIdentifier(name)}`);

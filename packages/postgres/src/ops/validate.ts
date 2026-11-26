@@ -14,7 +14,7 @@ const NEW_JOB_KEYS = [
   'missedTicks',
 ];
 const DEFAULTED = ['priority', 'maxAttempts', 'backoff'];
-const ADD_OPTS_KEYS = ['atomic'];
+const ADD_OPTS_KEYS = ['atomic', 'transaction'];
 // The 32-bit integer columns.
 export const INT32_MIN = -2147483648;
 export const INT32_MAX = 2147483647;
@@ -137,6 +137,10 @@ export function checkAdd(scope: unknown, jobs: unknown, opts: unknown, maxIdByte
   if (opts !== undefined) {
     fields('add', 'opts', opts, ADD_OPTS_KEYS);
     optional(opts['atomic'], () => oneOf('add', 'atomic', opts['atomic'], [true, false]));
+    const tx = opts['transaction'] as { query?: unknown } | null | undefined;
+    optional(tx, () => {
+      if (typeof tx !== 'object' || tx === null || typeof tx.query !== 'function') bad('add', 'transaction must be an object with a query function');
+    });
   }
   if (!Array.isArray(jobs)) bad('add', 'jobs must be an array');
   for (const job of jobs) checkNewJob('add', job, maxIdBytes);

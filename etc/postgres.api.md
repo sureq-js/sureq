@@ -55,6 +55,7 @@ import { ScheduleRecord } from '@sureq/core';
 import { Scope } from '@sureq/core';
 import { SetProgressRequest } from '@sureq/core';
 import { SetProgressResult } from '@sureq/core';
+import { SqlExecutor } from '@sureq/core';
 import { StatsResult } from '@sureq/core';
 import { Store } from '@sureq/core';
 import { StoreCapabilities } from '@sureq/core';
@@ -101,6 +102,7 @@ export class PostgresStore implements Store {
     constructor(options: PostgresStoreOptions);
     add(scope: Scope, jobs: NewJob[], opts?: {
         atomic?: boolean;
+        transaction?: SqlExecutor;
     }): Promise<AddOutcome[]>;
     cancel(scope: Scope, req: CancelRequest): Promise<CancelResult>;
     readonly capabilities: StoreCapabilities;

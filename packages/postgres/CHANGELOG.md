@@ -29,3 +29,12 @@ First release of the Postgres store.
   never expires. With `listen: false` the store's queues get cluster events by polling, and it still publishes.
   `open` refuses a `podId` over 200 UTF-8 bytes. A listener that stops reading fills the server's notification queue,
   and then every write that notifies fails at commit: the README says how to watch `pg_notification_queue_usage()`.
+- Adds inside your transaction: the store declares `externalTransaction`, and `add`/`addBulk` with `transaction` (a
+  `pg` client or pool client that already began a transaction) run under the savepoint `sureq_add` on that handle. The
+  job, its event records and its wake-up commit or roll back with your transaction; SureQ never begins, commits or
+  rolls back it and sets nothing on the connection. Adds on one handle run one at a time. The first add on a handle
+  checks it sees the store's schema on the store's database (`InvalidTransactionError` `foreign-transaction`); a
+  handle outside a transaction is `InvalidTransactionError` `no-transaction`, an already aborted transaction a
+  `StoreError`. A failure rolls the savepoint back and leaves your transaction usable; a timeout of yours or a
+  serialization failure or deadlock is a `StoreUnavailableError` and is not retried inside your transaction. A
+  missing queue row is created on the store's own pool, so other adds to the queue never wait on your transaction.

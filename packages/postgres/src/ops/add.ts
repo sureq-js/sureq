@@ -1,7 +1,7 @@
 import type pg from 'pg';
 import type { Pool } from 'pg';
 import { QueueObliteratingError, StoreError, StoreRequestError } from '@sureq/core';
-import type { AddOutcome, JobRecord, NewJob, Scope } from '@sureq/core';
+import type { AddOutcome, JobRecord, NewJob, Scope, SqlExecutor } from '@sureq/core';
 import { mapPgError } from '../errors.js';
 import { EVENTED, eventCte, valuesEvents, type EventConfig, type EventRow } from '../events.js';
 import { WOKE, commitWaking, wakeCte, wakeIn, type WakeCoalescer } from '../notify.js';
@@ -9,6 +9,7 @@ import { channelName } from '../sql/ident.js';
 import { query, retryConflict } from '../sql/query.js';
 import { clockCte, epochMs } from '../sql/clock.js';
 import { planAdd, type AddPlan, type Sim } from './add-plan.js';
+import { addInTransaction } from './add-tx.js';
 import { fromMs, inputCte, inputRow, insertCte, json, jsonList, supersedeCtes, ts } from './add-sql.js';
 import { encodePayload, encodePayloadOrNull, jobColumnsAt, toJobRecord } from './rows.js';
 import { checkAdd, checkRunAt } from './validate.js';
@@ -26,12 +27,16 @@ export interface AddContext {
   wake: WakeCoalescer;
   /** Set when the store publishes event records. */
   events?: EventConfig | undefined;
+  /** The store's database name, read once. */
+  database: () => Promise<string>;
+  /** Caller transaction handles already found to be on the store's database and schema. */
+  checked: WeakSet<object>;
 }
 
 const OP = 'add';
 const MAX_SAFE = '9007199254740991';
 /** Tries before a conflict with concurrent adds of the same ids or keys is reported. */
-const MAX_TRIES = 5;
+export const MAX_TRIES = 5;
 
 /** Thrown inside the slow path when a concurrent add won a race; the whole add is tried again. */
 class Retry extends Error {}
@@ -45,10 +50,18 @@ class Retry extends Error {}
  * row with a plain `INSERT`. Any unique-index conflict aborts that statement, so nothing is written, and the add runs
  * again on the slow path: one transaction that locks the rows the inputs meet, works the rules out in order in memory
  * and writes the result in at most four statements whatever the number of inputs.
+ *
+ * With `transaction`, the add runs on the caller's transaction instead (`addInTransaction`).
  */
-export async function add(ctx: AddContext, scope: Scope, jobs: NewJob[], opts?: { atomic?: boolean }): Promise<AddOutcome[]> {
+export async function add(
+  ctx: AddContext,
+  scope: Scope,
+  jobs: NewJob[],
+  opts?: { atomic?: boolean; transaction?: SqlExecutor | undefined },
+): Promise<AddOutcome[]> {
   checkAdd(scope, jobs, opts, ctx.maxIdBytes);
   const atomic = opts?.atomic === true;
+  if (opts?.transaction !== undefined) return addInTransaction(ctx, opts.transaction, scope, jobs, atomic);
   const key = `${scope.namespace}\u0000${scope.queue}`;
   const channel = channelName(scope.namespace, scope.queue);
   const ticket = ctx.wake.begin(channel);
@@ -258,11 +271,11 @@ async function addSlow(
 }
 
 /** A plan that commits a new or replaced job. */
-function makesClaimable(plan: AddPlan): boolean {
+export function makesClaimable(plan: AddPlan): boolean {
   return plan.rejectedAt === undefined && plan.inserts.length + plan.replaced.length > 0;
 }
 
-interface Planned {
+export interface Planned {
   plan: AddPlan;
   now: number;
 }
@@ -271,13 +284,13 @@ interface Planned {
  * Whether the plan writes. An atomic add with a rejection keeps nothing; it writes (and then rolls back) only when the
  * rejection names a row this add would insert, whose `seq` the answer needs.
  */
-function needsWrite({ plan }: Planned): boolean {
+export function needsWrite({ plan }: Planned): boolean {
   if (plan.rejectedAt !== undefined) return plan.outcomes[plan.rejectedAt]!.sim !== undefined;
   return plan.inserts.length > 0 || plan.replaced.length > 0 || plan.supersede.length > 0;
 }
 
 /** The outcomes of a planned (and, when it writes, written) add, with every new row's `seq` filled in. */
-function answer({ plan }: Planned, jobs: readonly NewJob[]): AddOutcome[] {
+export function answer({ plan }: Planned, jobs: readonly NewJob[]): AddOutcome[] {
   for (const { outcome, sim } of plan.outcomes) {
     if (sim && outcome.status !== 'not-applied') outcome.job.seq = sim.rec.seq;
   }
@@ -286,10 +299,11 @@ function answer({ plan }: Planned, jobs: readonly NewJob[]): AddOutcome[] {
   return jobs.map((_, k) => (k === rejectedAt ? plan.outcomes[k]!.outcome : { status: 'not-applied' }));
 }
 
-type Queryable = Pick<pg.Pool, 'query'> | pg.PoolClient;
+/** Anything that runs one statement: a pool, a client, or a caller's transaction handle. */
+type Queryable = Pick<SqlExecutor, 'query'>;
 
 /** What planning and writing an add inside a transaction needs. */
-type TxContext = Pick<AddContext, 'schema' | 'clock' | 'finalsTtlMs' | 'events'>;
+export type TxContext = Pick<AddContext, 'schema' | 'clock' | 'finalsTtlMs' | 'events'>;
 
 /**
  * Inserts jobs with \`onDuplicate: 'ignore'\` inside the caller's transaction on \`client\`, all or nothing, as \`add\`
@@ -325,7 +339,7 @@ export async function insertScheduled(
  * obliterate marker, and plans the add over them. `lock`: inside the transaction, the rows `FOR UPDATE` and the queue
  * row `FOR SHARE` (an obliterate waits for this add, a later add sees its marker); a missing queue row is inserted.
  */
-async function readAndPlan(
+export async function readAndPlan(
   ctx: TxContext,
   db: Queryable,
   scope: Scope,
@@ -371,7 +385,7 @@ async function readAndPlan(
 }
 
 /** Writes a plan in dependency order: give up keys, give up ids, replace, insert. Each step is one statement. */
-async function writePlan(ctx: TxContext, client: pg.PoolClient, scope: Scope, plan: AddPlan, now: number): Promise<void> {
+export async function writePlan(ctx: TxContext, client: Queryable, scope: Scope, plan: AddPlan, now: number): Promise<void> {
   const { schema } = ctx;
   if (plan.release.length > 0) {
     await client.query(`UPDATE ${ts(schema, 'jobs')} SET singleton_held = false WHERE seq = ANY($1::bigint[])`, [plan.release]);
@@ -391,13 +405,13 @@ async function writePlan(ctx: TxContext, client: pg.PoolClient, scope: Scope, pl
       `WITH ${input}, ${insertCte(schema, ['$1', '$2'], fromMs('$3::bigint'), 'true')} SELECT id, seq FROM ins`,
       params,
     );
-    const seqs = new Map(rows.map((r: Record<string, unknown>) => [String(r['id']), Number(r['seq'])]));
+    const seqs = new Map((rows as Record<string, unknown>[]).map((r) => [String(r['id']), Number(r['seq'])]));
     for (const sim of plan.inserts) sim.rec.seq = seqs.get(sim.rec.id)!;
   }
 }
 
 /** One statement that sets every field a replace may change on each replaced row, to its planned value. */
-async function writeReplaced(schema: string, client: pg.PoolClient, sims: readonly Sim[], now: number): Promise<void> {
+async function writeReplaced(schema: string, client: Queryable, sims: readonly Sim[], now: number): Promise<void> {
   const columns = [
     ['seq', 'bigint', (r: JobRecord) => r.seq],
     ['name', 'text', (r: JobRecord) => r.name],
@@ -452,7 +466,7 @@ function insertEvents(params: unknown[], scope: Scope, events: EventConfig, t: s
  * The records of a planned add, one per outcome in input order (`added` only when `insertsOnly`): a new job, or a
  * duplicate with the holder's state before and after and `duplicate:<action>`.
  */
-function planEvents(scope: Scope, events: EventConfig, op: string, { plan, now }: Planned, insertsOnly: boolean): { sql: string; params: unknown[] } {
+export function planEvents(scope: Scope, events: EventConfig, op: string, { plan, now }: Planned, insertsOnly: boolean): { sql: string; params: unknown[] } {
   const rows: EventRow[] = [];
   for (const { outcome } of plan.outcomes) {
     if (outcome.status === 'not-applied' || (insertsOnly && outcome.status !== 'added')) continue;

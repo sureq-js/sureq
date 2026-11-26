@@ -1,4 +1,4 @@
-import { StoreError, StoreUnavailableError, isSureQError } from '@sureq/core';
+import { InvalidTransactionError, StoreError, StoreUnavailableError, isSureQError } from '@sureq/core';
 
 const SOCKET_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'ENOTFOUND', 'EAI_AGAIN', 'ECONNABORTED']);
 
@@ -31,12 +31,37 @@ function field(err: unknown, key: string): string | undefined {
 /**
  * Maps a driver error to a typed store error. Messages carry the SQLSTATE and, for constraint violations, the
  * constraint name only; the driver's own message may hold SQL text or parameters, so it stays in `cause`.
- * `sent` says whether a write was sent before the failure.
+ * `sent` says whether a write was sent before the failure. `transactional`: the statement ran on the caller's
+ * transaction, which SureQ never commits, so nothing it sent can be kept without the caller's commit: the outcome is
+ * known (`outcomeUnknown: false`), a statement timeout or lock timeout of the caller's is transient, and an aborted or
+ * missing transaction is named.
  */
-export function mapPgError(err: unknown, operation: string, sent: boolean, details?: Record<string, unknown>): Error {
+export function mapPgError(err: unknown, operation: string, sent: boolean, details?: Record<string, unknown>, transactional = false): Error {
   if (isSureQError(err)) return err as Error;
   const code = field(err, 'code');
   const extra = details ? { details } : {};
+  if (transactional) {
+    if (code === '25P01') return new InvalidTransactionError({ reason: 'no-transaction' });
+    if (code === '25P02') {
+      return new StoreError(`The caller's transaction is already aborted during ${operation} (${code})`, {
+        operation,
+        retryable: false,
+        outcomeUnknown: false,
+        cause: err,
+        ...extra,
+      });
+    }
+    if (code === '57014' || code === '55P03') {
+      return new StoreUnavailableError(`A timeout of the caller's transaction ended ${operation} (${code}); it can be retried`, {
+        operation,
+        retryable: true,
+        outcomeUnknown: false,
+        cause: err,
+        ...extra,
+      });
+    }
+    sent = false;
+  }
   if (err instanceof globalThis.Error && err.message === POOL_ENDED_MESSAGE) {
     return new StoreUnavailableError(`The store was closed during ${operation}`, {
       operation,
