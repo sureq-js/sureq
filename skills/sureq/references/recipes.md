@@ -1,6 +1,6 @@
 # Recipes
 
-Ten common tasks, each with a complete sample for `@sureq/core` 1.0.0.
+Ten common tasks, each with a complete sample for `@sureq/core` 1.0.0, except the one marked as needing a release with `finished()`.
 A sample whose first line is `// runs: memory` needs no database: it runs as it is, on the in-memory store, and exits.
 The other samples need a durable store; they show it as a `store` value you create once per process.
 
@@ -262,6 +262,7 @@ The queue name and `namespace` must match the worker pods exactly, or the jobs w
 ### Wait for a job's result from a web pod
 
 Add a job from a web server and answer with its result, or with the job id when it takes too long.
+This recipe needs a release with `job.finished()`; 1.0.0 does not have it.
 
 ```ts
 import { createServer } from 'node:http'

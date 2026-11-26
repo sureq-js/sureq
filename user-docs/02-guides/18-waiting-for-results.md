@@ -75,7 +75,7 @@ Output:
 - A timeout rejects `FinishedTimeoutError`. It has `jobId`, `timeoutMs` and `state`, the last state read (`null` when nothing was read yet).
 - A timeout does not cancel the job. It keeps its place in the queue and runs. Cancel it with `job.cancel()` if you want it gone.
 - `signal` stops the wait the same way. An aborted signal rejects with `signal.reason`, and the job is not cancelled.
-- `timeoutMs` is a whole number from 1. Anything else throws `InvalidOptionError`.
+- `timeoutMs` is a whole number from 1 to 2147483647 (ms). Anything else makes the call reject `InvalidOptionError`, and so does a `signal` that is not an `AbortSignal`.
 
 ```ts
 const controller = new AbortController()
@@ -89,7 +89,7 @@ In this snippet `req` is the incoming request of your server.
 
 `finished()` settles from the job's stored record, never from an event. Events only tell it when to look.
 
-- It reads the job right away, and again on each event about it and every safety poll.
+- It reads the job right away, and again on each event that says the job ended, after a gap in events (`resync`), when the store is back, and at every safety poll.
 - The first final state it reads wins.
 - The result is `undefined` when the handler returned nothing, and `null` when it returned `null`.
 - A job that failed and was dead-lettered rejects `JobFailedError` too. `error` is the stored error and `cause` is the same error rebuilt.
@@ -159,10 +159,12 @@ In this snippet `queue` is a `Queue<{ n: number }>` whose worker reports progres
 - The events are `active`, `progress`, `completed` and `failed`. Any other name throws `InvalidOptionError`.
 - `once(event, fn)` runs `fn` for the next matching event only. `off(event, fn)` removes one registration.
 - The handler gets `jobId`, `event`, `at` (store time), `attempt`, and `progress` on a progress event. It does not get the job's data or result. Read the job for those.
-- Handlers are removed once the job ends: completed, failed for good, or cancelled.
+- Handlers are removed once the job's terminal event (completed, failed for good, or cancelled) reaches this pod.
+- They are also removed, without being called, when this pod reads the job and finds it already ended or gone. It reads when you register handlers and after a gap in events (`resync`), so a job that ended before you registered, or during a gap, holds nothing. A job that ends just as you register can lose its handlers this way before its terminal event arrives: to know that a job ended, use `finished()`.
+- Handlers match the job id only. If a later job takes the same id while handlers of the earlier one are still registered, they receive the later job's events.
 - A handler that throws or rejects does not stop the others. The failure goes to the queue's `error` event with `source: 'listener'` and `context.event` set to `'job.<name>'`, such as `'job.completed'`.
 - In polling mode `progress` is not delivered, and a job shorter than one poll may not show `active`. See [Cluster events](17-cluster-events.md#push-and-polling).
-- With `events: { subscribe: false }`, handlers never run, and one warning is logged.
+- With `events: { subscribe: false }`, handlers never run and the job is never read for them: they stay until you call the returned function or close the queue or producer. One warning is logged.
 - Closing the queue or producer drops its handlers. `on()` on a closed one throws `QueueClosedError`.
 
 ## Common questions

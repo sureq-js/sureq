@@ -294,9 +294,11 @@ A queue whose store has neither live events nor a change feed logs `CLUSTER_EVEN
 | `failed` | The job failed for good. | yes |
 
 - The handler gets a `JobEvent`: `jobId`, `event`, `at`, `attempt` and, for `progress`, `progress`. See [Job and context](07-job-and-context.md#job-events).
-- A job's handlers are removed after its last event: completed, failed for good, or cancelled. A cancelled job delivers nothing to them.
+- A job's handlers are removed after its terminal event (completed, failed for good, or cancelled) reaches this pod. A cancelled job delivers nothing to them.
+- They are also removed, without being called, when this pod reads the job and finds it ended or gone: it reads when handlers are registered and after every `resync`. So a job that ended before registration, or in a gap, holds no listener. To know that a job ended, use `finished()`.
+- Handlers match the job id only: a later job that takes the same id reaches handlers still registered for the earlier one.
 - A handler that throws or rejects is reported as an `error` event with `source: 'listener'` and `context.event` set to `'job.<name>'`, such as `'job.completed'`. The other handlers still run.
-- With `events: { subscribe: false }`, handlers are kept but never run, and one warning is logged.
+- With `events: { subscribe: false }`, handlers are kept but never run or checked, until removed or the queue closes, and one warning is logged.
 - A queue or producer with no handler and no pending `finished()` call holds no listener on the store.
 
 See [Waiting for results](../02-guides/18-waiting-for-results.md).

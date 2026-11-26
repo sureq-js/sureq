@@ -90,8 +90,8 @@ const records = await job.getAttempts()
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `timeoutMs` | `number` | none | Reject `FinishedTimeoutError` after this many ms. A whole number from 1 up to the largest timer delay, else `InvalidOptionError`. The job is not cancelled. |
-| `signal` | `AbortSignal` | none | Stop waiting when aborted and reject with `signal.reason`. The job is not cancelled. |
+| `timeoutMs` | `number` | none | Reject `FinishedTimeoutError` after this many ms. A whole number from 1 to 2147483647, else the call rejects `InvalidOptionError`. The job is not cancelled. |
+| `signal` | `AbortSignal` | none | Stop waiting when aborted and reject with `signal.reason`. The job is not cancelled. Anything that is not an `AbortSignal` rejects `InvalidOptionError`. |
 
 | The record says | The call |
 |---|---|
@@ -125,9 +125,10 @@ const outcome = await job.finished({ signal: AbortSignal.timeout(5000) })
 | `progress` | `JobProgress`, optional | The stored progress, on a `progress` event that carries it. |
 
 - Events are hints: they carry no job data and no result. Read the job for those.
-- A job's handlers are removed after its last event: completed, failed for good, or cancelled.
+- A job's handlers are removed after its terminal event (completed, failed for good, or cancelled) reaches this pod, or, without being called, when this pod reads the job and finds it ended or gone. It reads when handlers are registered and after a `resync`.
+- Handlers match the job id only: a later job that takes the same id reaches handlers still registered for the earlier one.
 - A handler that throws or rejects becomes a queue `error` event (`source: 'listener'`, `context.event` `'job.<name>'`). The others still run.
-- In polling mode `progress` is not delivered, and a job shorter than one poll may not show `active`. With `events: { subscribe: false }` handlers never run, and one warning is logged.
+- In polling mode `progress` is not delivered, and a job shorter than one poll may not show `active`. With `events: { subscribe: false }` handlers never run and stay until removed or the queue closes, and one warning is logged.
 
 ```ts
 const stop = job.on('failed', (e) => console.warn(e.jobId, 'failed on attempt', e.attempt))
