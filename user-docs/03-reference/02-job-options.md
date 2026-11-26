@@ -64,6 +64,18 @@ A job that already started is never replaced or merged. The add then reports `ig
 
 `singletonKey`: while another job holds the key, the add returns that job (`by: 'singletonKey'`). The key is free again once the holder starts.
 
+### Transaction
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `transaction` | `SqlExecutor` | none | Add the job inside this database transaction. It is durable when you commit and gone when you roll back. |
+
+```ts
+await queue.add(data, { transaction: client })
+```
+
+`SqlExecutor` is `{ query(text, values?): Promise<{ rows: unknown[]; rowCount: number | null }> }`. A `pg` client inside `BEGIN` fits; a `pool` does not. `client` is a `pg` client that ran `BEGIN`. `addBulk` takes `transaction` as a call option, not on an item (see [Adding](01-queue.md#adding)). The queue's store must declare `externalTransaction`, or the add throws `CapabilityError`. A merge function as `onDuplicate` is refused with `transaction`. `delay` counts from the add statement, and the add emits no local `added` event. The guide has the rest: [Adding jobs inside your own transaction](../02-guides/19-transactional-enqueue.md).
+
 ### Timing and order
 
 | Name | Type | Default | Meaning |

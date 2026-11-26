@@ -28,4 +28,5 @@ Jobs live in a store: an in-memory store is built in, and other stores plug in t
 - Shut down cleanly: [Graceful shutdown](02-guides/13-graceful-shutdown.md)
 - Hear what other pods do: [Cluster events](02-guides/17-cluster-events.md)
 - Wait for a job's result: [Waiting for results](02-guides/18-waiting-for-results.md)
+- Add a job in the same transaction as your own rows: [Adding jobs inside your own transaction](02-guides/19-transactional-enqueue.md)
 - Get ready for production: [Going to production](02-guides/16-going-to-production.md)

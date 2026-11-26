@@ -299,6 +299,44 @@ server.listen(3000)
 
 A timeout does not cancel the job. Keep finished jobs longer than the longest wait, because a job that retention deleted before the call read it rejects `JobNotFoundError`.
 
+### Add a job in the same transaction as your own rows
+
+Write a row and its follow-up job together, so either both exist or neither does (a transactional outbox).
+This needs a store that declares `externalTransaction`, such as the Postgres store; `MemoryStore` throws `CapabilityError`.
+
+```ts
+import type { Queue, SqlExecutor } from '@sureq/core'
+
+type Receipt = { orderId: number }
+
+// A pg client: query(text, values) resolves { rows, rowCount }.
+type Client = SqlExecutor & { release(): void }
+
+// Your pool (the one the Postgres store uses) and your queue, created once per process.
+declare const pool: { connect(): Promise<Client> }
+declare const queue: Queue<Receipt>
+
+export async function placeOrder(customerId: number, total: number): Promise<number> {
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    const { rows } = await client.query('INSERT INTO orders (customer_id, total) VALUES ($1, $2) RETURNING id', [customerId, total])
+    const orderId = (rows[0] as { id: number }).id
+    // A fixed id makes a retried transaction add the same job, not a second one.
+    await queue.add({ orderId }, { id: `receipt:${orderId}`, transaction: client })
+    await client.query('COMMIT')
+    return orderId
+  } catch (error) {
+    await client.query('ROLLBACK')
+    throw error
+  } finally {
+    client.release()
+  }
+}
+```
+
+Pass the client that ran `BEGIN`, never the pool: a pool runs each query as its own transaction and the add throws `InvalidTransactionError`. `added: true` means inserted in your transaction, durable only at commit; `job.finished()` before the commit rejects `JobNotFoundError`. Await each add before your next query on that client, and give the pool a spare client. A merge function as `onDuplicate` is refused with `transaction`, and `addBulk` takes `transaction` in its second argument, not on items.
+
 ### A health endpoint
 
 Answer the orchestrator's liveness and readiness probes from the queue's own health report.

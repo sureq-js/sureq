@@ -78,6 +78,8 @@ A producer has the same methods as a queue, minus the ones that run jobs. Each o
 | Life cycle | `ready`, `health`, `close` |
 | Events | `on`, `once`, `off` |
 
+`add` and `addBulk` take `transaction` too, so an API pod can add a job inside its own database transaction. See [Adding jobs inside your own transaction](../02-guides/19-transactional-enqueue.md).
+
 It has no `process`, `processBatch`, `startScheduler`, `stopScheduler` or `getAlerts`. Its properties are `name`, `namespace`, `closed`, `connectionState` and `formatVersion`.
 
 ```ts

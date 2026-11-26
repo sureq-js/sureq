@@ -1,0 +1,104 @@
+# Adding jobs inside your own transaction
+
+Pass `transaction` to `add` or `addBulk` and the job is stored in your database transaction. It becomes real when you commit and never exists if you roll back. This is the transactional outbox: the row you write and the job that follows it succeed or fail together.
+This page needs a store that can do it. The Postgres store can; `MemoryStore` cannot.
+
+## Example
+
+```ts
+import { Pool } from 'pg'
+import { Queue } from '@sureq/core'
+import { PostgresStore } from '@sureq/postgres'
+
+type Receipt = { orderId: number }
+
+// One pool for your app and the store. Give it room: an add inside a transaction can need a second client.
+const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 10 })
+const store = new PostgresStore({ pool })
+const queue = new Queue<Receipt>('receipts', { store, namespace: 'shop' })
+queue.on('error', ({ error }) => console.error('queue error', error))
+await queue.ready()
+
+async function placeOrder(customerId: number, total: number): Promise<number> {
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    const { rows } = await client.query<{ id: number }>('INSERT INTO orders (customer_id, total) VALUES ($1, $2) RETURNING id', [customerId, total])
+    const orderId = rows[0]!.id
+    await queue.add({ orderId }, { id: `receipt:${orderId}`, transaction: client })
+    await client.query('COMMIT')
+    return orderId
+  } catch (error) {
+    await client.query('ROLLBACK')
+    throw error
+  } finally {
+    client.release()
+  }
+}
+
+console.log(await placeOrder(7, 4200))
+await queue.close()
+await store.close()
+await pool.end()
+```
+
+`transaction` is the `pg` client that ran `BEGIN`. SureQ adds the job with that client, so it sees your uncommitted rows and your commit or rollback decides its fate. SureQ never begins, commits or rolls back your transaction, and it sends no `SET` on your connection.
+
+In the example, a worker on any pod picks the job up after `COMMIT`. If the insert or the add throws, `ROLLBACK` removes the order and the job together.
+
+## What the result means
+
+- `added: true` means the job was inserted in your transaction. It is durable only when you commit.
+- `job` is a snapshot of the inserted job. Until you commit, nobody else can see it, and `job.finished()` called before the commit (or after a rollback) rejects `JobNotFoundError`.
+- A duplicate id behaves as it does outside a transaction: `'ignore'` returns the existing job with `added: false`, and `'reject'` throws `DuplicateJobError`. Either way your transaction stays usable.
+- A job another open transaction is adding under the same id makes your add wait until that transaction ends, then apply the duplicate rule.
+
+Use a fixed `id`, as the example does. If your code retries the whole transaction, the same order then makes the same job id, and the duplicate rule keeps it from running twice.
+
+## Timing
+
+- `delay` counts from the add statement, not from the start of your transaction. A delayed job whose time passed before you committed runs at once.
+- The job is claimable only after commit. Its change events and wake-ups go out at commit too, and none go out after a rollback.
+- A transactional add emits no local `added` or `duplicate` event on this queue, does not count in `sureq_jobs_added_total`, and does not wake this pod's workers by itself. Other pods, and this one, see the job through [cluster events](17-cluster-events.md) or the next poll after the commit.
+
+## What is refused
+
+| Call | Result |
+|---|---|
+| A store that does not declare `externalTransaction` (`MemoryStore`) | `CapabilityError` with `capability: 'externalTransaction'`. Nothing is sent to the store. |
+| A `transaction` that is not an object with a `query` function | `InvalidOptionError`. |
+| `onDuplicate` as a function, on the add or as the queue's default | `InvalidOptionError` at `onDuplicate`. A merge runs on the store's own connections, outside your transaction, so it cannot be part of it. |
+| A handle on a different database, or one that does not see the SureQ schema | `InvalidTransactionError` with `reason: 'foreign-transaction'`. |
+| A handle not inside a transaction, such as a `Pool` | `InvalidTransactionError` with `reason: 'no-transaction'`. Each query on a pool is its own transaction, so nothing would hold the job. |
+| An `addBulk` item that carries its own `transaction` | `InvalidOptionError` at `items[i].opts.transaction`, and the whole call is refused. Give `transaction` once, in the second argument. |
+| A transaction your own error already aborted | `StoreError`. Roll back and start again. |
+
+`addBulk` takes the option for the whole call: `queue.addBulk(items, { transaction: client })`. With `atomic: true`, one refused input still refuses the whole call.
+
+Every error from a transactional add has `outcomeUnknown: false`. If the connection is lost, Postgres aborts your transaction, so the job can never commit.
+
+## One add at a time per handle
+
+Adds on one client run one after another. Each runs inside a savepoint (`SAVEPOINT sureq_add`) that is released when the add works and rolled back when it fails, so a failed add leaves your transaction usable.
+
+Do not send your own queries on the client while an add is in flight. They can land inside the savepoint, and if the add fails they are undone with it. Always `await` the add before the next statement.
+
+## Timeouts and isolation
+
+- Your `statement_timeout` and `lock_timeout` apply to the add. SureQ's `storeCallTimeout` does not cut it off. A timeout rolls the savepoint back, leaves your transaction usable, and surfaces as `StoreUnavailableError`. A deadlock (`40P01`) or serialization failure (`40001`) does the same.
+- A transactional add is not held or resent while the store is unreachable, and it never marks the store disconnected. It either runs on your connection or fails.
+- `SERIALIZABLE` and `REPEATABLE READ` work. Under them the first add to a queue that has never been used may fail once with a retryable `StoreUnavailableError`; run the transaction again. A serialization failure at `COMMIT` rolls the job back with the rest of the transaction.
+
+## Permissions and the queue's first add
+
+The role that runs the transaction needs the same grants on the SureQ schema as the role that runs the store. A missing grant is a `StoreError` (`42501`).
+
+The first transactional add to a new queue creates the queue's metadata row. SureQ does that on the store's own pool, in its own statement, so other adds to that queue do not wait for your transaction. It waits at most one second for a free pool client. If none is free, it creates the row inside your transaction, and other adds to that queue then wait until your transaction ends. An empty queue row stays after a rollback. This is why the pool in the example is larger than one.
+
+## The handle check
+
+The first time you pass a given client, SureQ checks that it can see the store's `jobs` table and that its `current_database()` is the store's. A client on another database fails with `InvalidTransactionError`. The check cannot tell two servers apart: a database with the same name on a different server passes, and the add then fails or writes where no worker looks. Take the client from the same pool, or the same connection string, as the store.
+
+## Keep transactions short
+
+A job added in a long transaction gets its change order when it is inserted, not when you commit. Workers and `NOTIFY` do not care, but the polling fallback of cluster events can miss a job that commits after its lookback window. See [Known limits](../05-operations/04-known-limits.md).

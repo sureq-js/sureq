@@ -76,6 +76,7 @@ For those, and the full detail of every row, see the [reference pages](https://g
 | `onDuplicate` | `DuplicateRule<D>` | the queue's `onDuplicate` (`'ignore'`) | What to do when the id is taken. |
 | `uniqueWhile` | `'pending' \| 'retained'` | the queue's `uniqueWhile` (`'pending'`) | How long the job holds its id. |
 | `singletonKey` | `string \| null` | none | At most one waiting or delayed job per key. |
+| `transaction` | `SqlExecutor` | none | Add the job inside this database transaction (a `pg` client that ran `BEGIN`; not a pool). Durable at commit, gone on rollback. The store must declare `externalTransaction`. `addBulk` takes it as a call option, not on items. No merge function as `onDuplicate`. |
 | `delay` | `Duration` | `0` | Wait this long before the job can run. Set `delay` or `runAt`, not both. |
 | `runAt` | `Date \| number` | none | Run at this time. A past time runs now. |
 | `priority` | `number` | `0` | Higher runs first. A whole number. |

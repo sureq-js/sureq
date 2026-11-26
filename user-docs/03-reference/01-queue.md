@@ -310,9 +310,10 @@ const { job, added, duplicate } = await queue.add({ to: 'ada@example.com' }, { d
 const outcomes = await queue.addBulk([{ data: { to: 'ada@example.com' } }, { data: { to: 'alan@example.com' }, opts: { priority: 5 } }], { atomic: true })
 ```
 
-- `add` options are listed in [Job options](02-job-options.md).
+- `add` options are listed in [Job options](02-job-options.md). With `transaction`, the add runs in your database transaction: see [Adding jobs inside your own transaction](../02-guides/19-transactional-enqueue.md).
 - `AddResult` is `{ job, added, duplicate? }`. `added` is `false` when the id was taken; `duplicate` is then `{ action, existingState, by }`.
 - `addBulk` takes `{ data, opts? }` items. Each `BulkOutcome` is `{ ok: true, job, added, duplicate? }` or `{ ok: false, error }`, in input order.
+- `BulkOptions.transaction`: add every job inside this database transaction, as `add` does with `transaction`. An item that carries `transaction` in its own `opts` refuses the whole call with `InvalidOptionError` at `items[i].opts.transaction`. Needs a store that declares `externalTransaction`. See [Adding jobs inside your own transaction](../02-guides/19-transactional-enqueue.md).
 - `BulkOptions.atomic` (default `false`): with `true`, one refused input refuses the whole call with `BulkAddError` (its `index` names the input) and nothing is stored. Only a write whose outcome is unknown, or a merge into an already stored job that fails after the write, can leave inputs stored; read the ids in `jobIds` back with `getJob` to see which. A store without `transactions` throws `CapabilityError`.
 
 ### Running jobs

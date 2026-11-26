@@ -56,7 +56,7 @@ Most methods take a `Scope`, `{ namespace: string; queue: string }`: one queue i
 
 | Method | Returns | Does |
 |---|---|---|
-| `add(scope, jobs, opts?)` | `AddOutcome[]` | Inserts jobs in input order under the duplicate rules. `opts.atomic`: one refused input writes nothing. |
+| `add(scope, jobs, opts?)` | `AddOutcome[]` | Inserts jobs in input order under the duplicate rules. `opts.atomic`: one refused input writes nothing. `opts.transaction`: insert inside the caller's transaction (`externalTransaction` only). |
 | `claim(scope, req)` | `ClaimResult` | Atomically leases up to `limit` waiting jobs to one worker, best first. |
 | `renew(scope, req)` | `RenewResult` | Extends a lease, if the caller's token still holds it. |
 | `complete(scope, req)` | `CompleteResult` | Finishes an active job with its result. Fenced by token. |
@@ -126,6 +126,7 @@ The step-by-step rules for each method, and the database operations that meet th
 | Flag | Meaning when `true` | Core uses it |
 |---|---|---|
 | `transactions` | An `add` with `atomic: true` is all or nothing. Without it, `atomic` must throw `CapabilityError`. | `addBulk` with `atomic: true` |
+| `externalTransaction` | `add(scope, jobs, { transaction })` inserts inside the caller's own database transaction, on the `SqlExecutor` handle core passes through. Needs `transactions` too. Without it, a `transaction` on `add` must be refused with `StoreRequestError`; core refuses it first with `CapabilityError`. | `add` and `addBulk` with `transaction` |
 | `skipLocked` | Many claimers do not block each other. | Without it, workers claim fewer jobs per call and spread their polls more. |
 | `notify` | The store has `subscribe`, and a wake arrives within about two seconds of an add. | Workers wake at once instead of waiting for the next poll. |
 | `durable` | An acknowledged write survives a restart. | `health().store.durable`; without it, the first `process()` logs a warning. |
@@ -139,7 +140,20 @@ The step-by-step rules for each method, and the database operations that meet th
 | `limits.maxIdBytes` | `255` | Longest job id the store takes, in UTF-8 bytes. At least 36. |
 | `limits.maxClaimLimit` | `1000` | Most jobs one `claim` may return. At least 1. |
 
-The other flags, `ttl`, `claimConstraints`, `boundedAdd`, `flows`, `logs`, `archive`, `audit`, `metricsHistory`, `externalTransaction`, `migrations`, `singleNode`, `patch`, `deadlines` and `queueRecords`, are reserved. This release does not use them; leave them `false`.
+The other flags, `ttl`, `claimConstraints`, `boundedAdd`, `flows`, `logs`, `archive`, `audit`, `metricsHistory`, `migrations`, `singleNode`, `patch`, `deadlines` and `queueRecords`, are reserved. This release does not use them; leave them `false`.
+
+### externalTransaction
+
+A store that declares `externalTransaction` takes `add(scope, jobs, { transaction })`, where `transaction` is a `SqlExecutor`: `{ query(text, values?): Promise<{ rows: unknown[]; rowCount: number | null }> }`. Core has already checked the handle's shape and the flag. The store must:
+
+- insert the jobs, and write their event records, through the handle, so the caller's commit or rollback decides them. Publish wake-ups and notifications in the same transaction, so they go out only at commit;
+- never begin, commit or roll back the caller's transaction, and never change its settings. Savepoints around its own work are the only transaction control it may send;
+- leave the caller's transaction usable after a failed add: undo only its own work, then raise the error;
+- refuse a handle that is outside a transaction or on another database with `InvalidTransactionError` (`'no-transaction'`, `'foreign-transaction'`), before it writes;
+- give every error `outcomeUnknown: false`, because a lost connection aborts the caller's transaction;
+- run adds on one handle one at a time.
+
+[Writing your own store](02-writing-your-own.md#capabilities) and the [conformance kit](03-conformance-kit.md) cover the rest.
 
 ### defineCapabilities
 
