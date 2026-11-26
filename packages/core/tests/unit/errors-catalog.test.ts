@@ -31,6 +31,7 @@ import {
   StoreContractVersionError,
   StoreNotReadyError,
   CapabilityError,
+  InvalidTransactionError,
   LeaseLostError,
   JobTimeoutError,
   JobCancelledError,
@@ -61,7 +62,7 @@ const EXPECTED_CODES = [
   'RESULT_TOO_LARGE', 'INVALID_JOB_STATE', 'QUEUE_CLOSED', 'WORKER_CLOSED', 'UNRECOVERABLE', 'BACKOFF_STRATEGY_ERROR',
   'RETRY_IF_ERROR', 'STORE_ERROR', 'STORE_UNAVAILABLE', 'LISTENER_ERROR', 'STORE_FORMAT_UNSUPPORTED',
   'DUPLICATE_HANDLER', 'BULK_ADD_FAILED', 'INTERNAL_ERROR',
-  'STORE_BAD_REQUEST', 'STORE_CONTRACT_VERSION', 'UNSUPPORTED_CAPABILITY', 'STORE_NOT_READY', 'LEASE_LOST', 'JOB_TIMEOUT',
+  'STORE_BAD_REQUEST', 'STORE_CONTRACT_VERSION', 'UNSUPPORTED_CAPABILITY', 'INVALID_TRANSACTION', 'STORE_NOT_READY', 'LEASE_LOST', 'JOB_TIMEOUT',
   'JOB_CANCELLED', 'JOB_FAILED', 'FINISHED_TIMEOUT', 'SHUTDOWN', 'JOB_STALLED', 'POISON_PILL', 'DUPLICATE_JOB', 'MERGE_CONFLICT', 'INVALID_MERGE_RESULT',
   'JOB_NOT_FOUND', 'JOB_REJECTED', 'FILTER_ERROR', 'ALREADY_SETTLED', 'BATCH_RESULT_MISMATCH', 'SCHEDULE_NOT_FOUND',
   'SCHEDULE_CONFLICT', 'QUEUE_OBLITERATING', 'QUEUE_NOT_IDLE', 'UNSUPPORTED_RUNTIME',
@@ -92,8 +93,8 @@ describe('errors (catalogue)', () => {
     expect(Object.keys(errorCatalogue).sort()).toEqual([...EXPECTED_CODES].sort());
   });
 
-  it('errors: the catalogue lists 47 codes and an unsupported runtime is not retryable', () => {
-    expect(Object.keys(errorCatalogue)).toHaveLength(47);
+  it('errors: the catalogue lists 48 codes and an unsupported runtime is not retryable', () => {
+    expect(Object.keys(errorCatalogue)).toHaveLength(48);
     const e = new UnsupportedRuntimeError();
     expect(e.code).toBe('UNSUPPORTED_RUNTIME');
     expect(e.message).toBe('SureQ requires Node.js; this runtime is not supported');
@@ -229,6 +230,7 @@ function sampleArgs(cls: typeof SureQError): unknown[] {
     [StoreContractVersionError, [{ core: [1, 1], store: 2 }]],
     [StoreNotReadyError, ['m', { timeoutMs: 5 }]],
     [CapabilityError, ['transactions']],
+    [InvalidTransactionError, [{ reason: 'no-transaction' }]],
     [LeaseLostError, [{ jobId: 'SECRET-12345', token: 1, reason: 'expired' }]],
     [JobTimeoutError, [{ jobId: 'SECRET-12345', attempt: 1, timeoutMs: 1, graceMs: 1, abandoned: false }]],
     [JobCancelledError, [{ jobId: 'SECRET-12345' }]],

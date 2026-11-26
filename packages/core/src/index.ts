@@ -24,6 +24,7 @@ export {
   StoreContractVersionError,
   StoreNotReadyError,
   CapabilityError,
+  InvalidTransactionError,
   LeaseLostError,
   JobTimeoutError,
   JobCancelledError,
@@ -88,6 +89,7 @@ export type {
 } from './store/contract.js';
 export { defineCapabilities } from './store/capabilities.js';
 export type { StoreCapabilities, CapabilitiesInput } from './store/capabilities.js';
+export type { SqlExecutor } from './store/sql-executor.js';
 export { MemoryStore } from './store/memory/memory-store.js';
 export { isUnrecoverable } from './retry/unrecoverable.js';
 export type { AddResult, BulkOutcome, DuplicateInfo, HandlerMap, JobCancelResult, NameData, NameMap, NameResult, QueueClient } from './queue/queue.js';

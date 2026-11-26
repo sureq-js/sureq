@@ -773,6 +773,16 @@ export class InvalidOptionError extends SureQError {
 }
 
 // @public
+export class InvalidTransactionError extends SureQError {
+    constructor(opts: {
+        reason: 'foreign-transaction' | 'no-transaction';
+        message?: string;
+    });
+    readonly code = "INVALID_TRANSACTION";
+    readonly reason: 'foreign-transaction' | 'no-transaction';
+}
+
+// @public
 export function isStoreError(e: unknown): e is StoreError;
 
 // @public
@@ -2187,6 +2197,14 @@ export interface ShutdownOptions {
     shutdownTimeout?: Duration | undefined;
 }
 
+// @beta
+export interface SqlExecutor {
+    query(text: string, values?: unknown[]): Promise<{
+        rows: unknown[];
+        rowCount: number | null;
+    }>;
+}
+
 // @public
 export class StalledJobError extends SureQError {
     constructor(message?: string);
@@ -2205,6 +2223,7 @@ export interface StatsResult {
 export interface Store {
     add(scope: Scope, jobs: NewJob[], opts?: {
         atomic?: boolean;
+        transaction?: SqlExecutor;
     }): Promise<AddOutcome[]>;
     cancel(scope: Scope, req: CancelRequest): Promise<CancelResult>;
     readonly capabilities: StoreCapabilities;

@@ -39,7 +39,7 @@ export {
   InvalidOptionError, SerializationError, DeserializationError, PayloadTooLargeError, ResultTooLargeError, InvalidJobStateError, QueueClosedError,
   WorkerClosedError, UnrecoverableError, BackoffStrategyError, RetryIfError, StoreError, StoreUnavailableError, isStoreError, ListenerError,
   StoreFormatError, DuplicateHandlerError, BulkAddError, InternalError, StoreRequestError, StoreContractVersionError, StoreNotReadyError,
-  CapabilityError, LeaseLostError, JobTimeoutError, JobCancelledError, JobFailedError, FinishedTimeoutError, ShutdownError, StalledJobError, PoisonPillError, DuplicateJobError,
+  CapabilityError, InvalidTransactionError, LeaseLostError, JobTimeoutError, JobCancelledError, JobFailedError, FinishedTimeoutError, ShutdownError, StalledJobError, PoisonPillError, DuplicateJobError,
   MergeConflictError, InvalidMergeResultError, JobNotFoundError, JobRejectedError, FilterError, AlreadySettledError, BatchResultMismatchError,
   ScheduleNotFoundError, ScheduleConflictError, QueueObliteratingError, QueueNotIdleError,
   UnsupportedRuntimeError, StoreVersionError, MigrationChecksumError, MigrationLockTimeoutError,
@@ -73,6 +73,7 @@ export type { ScheduleTiming } from './scheduler/timing.js';
 export type { Schedule, ScheduleDefinition, ScheduleTemplate, UpsertResult } from './scheduler/schedules.js';
 export type { FormatSupport } from './format/support.js';
 export type { StoreCapabilities } from './store/capabilities.js';
+export type { SqlExecutor } from './store/sql-executor.js';
 export type {
   Store, Scope, StoreTime, Payload, JobRecord, NewJob, AddOutcome, JobCounts, DeadLetterReason, DeadLetterInfo, CleanableState,
   RedriveOutcome, StatsResult, ScheduleRecord, OverlapPolicy, WorkerStatus, NamespaceScope, StoreMeta, StoredProgress, AttemptOutcome,

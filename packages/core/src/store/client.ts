@@ -1,10 +1,11 @@
 import type { SureQError } from '../errors/base.js';
-import { InvalidOptionError, StoreContractVersionError, StoreFormatError, type StoreUnavailableError } from '../errors/catalog.js';
+import { InvalidOptionError, StoreContractVersionError, StoreError, StoreFormatError, type StoreUnavailableError } from '../errors/catalog.js';
 import { wrapStoreError } from '../errors/store.js';
 import type { Unsubscribe } from '../events/types.js';
 import { FORMAT_SUPPORT, SUREQ_VERSION, metaError, type FormatSupport } from '../format/support.js';
 import { readCapabilities, type ReadCapabilities, type StoreCapabilities } from './capabilities.js';
-import { SUPPORTED_CONTRACT_VERSIONS, type ChangedSinceRequest, type ChangedSinceResult, type JobRecord, MAX_LIST_IDS, type Scope, type Store, type StoreEventHandlers } from './contract.js';
+import type { SqlExecutor } from './sql-executor.js';
+import { SUPPORTED_CONTRACT_VERSIONS, type AddOutcome, type ChangedSinceRequest, type ChangedSinceResult, type JobRecord, MAX_LIST_IDS, type NewJob, type Scope, type Store, type StoreEventHandlers } from './contract.js';
 import { uuidv7 } from '../util/uuidv7.js';
 import { MAX_TIMER_MS, platform, type Timer } from '../platform/index.js';
 
@@ -278,6 +279,33 @@ export class StoreClient {
     };
     await Promise.all(Array.from({ length: Math.min(GET_CONCURRENCY, unique.length) }, lane));
     return out;
+  }
+
+  /**
+   * `add` on the caller's own transaction. It waits for the open and the format check like `call`, but has no deadline
+   * (the caller's transaction bounds it) and never starts an outage: a failure is about that transaction, not the
+   * store. Every error has `outcomeUnknown: false`, as a failed call leaves the caller's transaction unable to commit the job.
+   */
+  async addInTransaction(scope: Scope, jobs: NewJob[], opts: { atomic?: boolean; transaction: SqlExecutor }): Promise<AddOutcome[]> {
+    try {
+      if (!(this.#opened && this.#formatsPassed.has(scope.namespace))) {
+        await this.open();
+        await this.checkFormat(scope.namespace);
+      }
+      return await this.store.add(scope, jobs, opts);
+    } catch (e) {
+      const err = wrapStoreError('add', e);
+      if (err instanceof StoreError && err.outcomeUnknown) {
+        const { cause, details, operation, retryable, jobId, jobIds } = err as StoreError & { cause?: unknown; details?: Record<string, unknown> };
+        const Ctor = err.constructor as new (message: string, o: ConstructorParameters<typeof StoreError>[1]) => StoreError;
+        throw new Ctor(err.message, {
+          operation, retryable, outcomeUnknown: false, cause,
+          ...(jobId !== undefined && { jobId }), ...(jobIds !== undefined && { jobIds }),
+          ...(details !== undefined && { details: Object.fromEntries(Object.entries(details).filter(([k]) => k !== 'outcomeUnknown')) }),
+        });
+      }
+      throw err;
+    }
   }
 
   #send(op: string, args: unknown[]): Promise<unknown> {

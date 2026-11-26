@@ -401,6 +401,21 @@ export class CapabilityError extends SureQError {
   }
 }
 
+/** The handle given as `transaction` cannot carry the add. */
+export class InvalidTransactionError extends SureQError {
+  /** Always `'INVALID_TRANSACTION'`. */
+  override readonly code = 'INVALID_TRANSACTION';
+  /** `'foreign-transaction'`: the handle is not on the store's database; `'no-transaction'`: it is not inside a transaction. */
+  readonly reason: 'foreign-transaction' | 'no-transaction';
+  constructor(opts: { reason: 'foreign-transaction' | 'no-transaction'; message?: string }) {
+    super(
+      opts.message ?? (opts.reason === 'foreign-transaction' ? "The transaction handle is not on the store's database" : 'The transaction handle is not inside a transaction'),
+      { details: { reason: opts.reason } },
+    );
+    this.reason = opts.reason;
+  }
+}
+
 /** The job's lease is gone, so this worker may no longer write to it. */
 export class LeaseLostError extends SureQError {
   /** Always `'LEASE_LOST'`. */
@@ -721,6 +736,7 @@ const CATALOGUE: Array<[SureQErrorClass, string]> = [
   [StoreContractVersionError, 'STORE_CONTRACT_VERSION'],
   [StoreNotReadyError, 'STORE_NOT_READY'],
   [CapabilityError, 'UNSUPPORTED_CAPABILITY'],
+  [InvalidTransactionError, 'INVALID_TRANSACTION'],
   [LeaseLostError, 'LEASE_LOST'],
   [JobTimeoutError, 'JOB_TIMEOUT'],
   [JobCancelledError, 'JOB_CANCELLED'],

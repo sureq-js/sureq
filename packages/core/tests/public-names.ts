@@ -7,7 +7,7 @@ export const PUBLIC_NAMES: string[] = [
   'UnrecoverableError', 'BackoffStrategyError', 'RetryIfError', 'StoreError', 'StoreUnavailableError', 'isStoreError',
   'ListenerError', 'StoreFormatError', 'DuplicateHandlerError', 'BulkAddError', 'InternalError',
   // errors (store contract and worker safety)
-  'StoreRequestError', 'StoreContractVersionError', 'StoreNotReadyError', 'CapabilityError', 'LeaseLostError', 'JobTimeoutError', 'JobCancelledError', 'JobFailedError', 'FinishedTimeoutError', 'ShutdownError', 'StalledJobError', 'PoisonPillError', 'DuplicateJobError', 'MergeConflictError', 'InvalidMergeResultError', 'JobNotFoundError',
+  'StoreRequestError', 'StoreContractVersionError', 'StoreNotReadyError', 'CapabilityError', 'InvalidTransactionError', 'LeaseLostError', 'JobTimeoutError', 'JobCancelledError', 'JobFailedError', 'FinishedTimeoutError', 'ShutdownError', 'StalledJobError', 'PoisonPillError', 'DuplicateJobError', 'MergeConflictError', 'InvalidMergeResultError', 'JobNotFoundError',
   // errors (filter, batch, schedule and admin)
   'JobRejectedError', 'FilterError', 'AlreadySettledError', 'BatchResultMismatchError', 'ScheduleNotFoundError',
   'ScheduleConflictError', 'QueueObliteratingError', 'QueueNotIdleError',

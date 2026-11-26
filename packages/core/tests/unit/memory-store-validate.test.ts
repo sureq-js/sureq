@@ -56,6 +56,7 @@ const invalid: Array<[string, string, () => void]> = [
   ['add name a number', 'add', add({ name: 1 })],
   ['add singletonKey empty', 'add', add({ singletonKey: '' })],
   ['add atomic not a boolean', 'add', add({}, { atomic: 'y' })],
+  ['add with a transaction handle', 'add', add({}, { transaction: {} })],
   ['add opts not an object', 'add', add({}, 'y')],
   ['list state bogus', 'list', list({ state: 'bogus' })],
   ['list offset -1', 'list', list({ offset: -1 })],

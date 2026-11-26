@@ -1,6 +1,7 @@
 // store contract
 import type { JsonValue } from '../serialize/error.js';
 import type { StoreCapabilities } from './capabilities.js';
+import type { SqlExecutor } from './sql-executor.js';
 
 /**
  * The contract version this core speaks. Typed `number` so a later version is not a type change.
@@ -98,9 +99,12 @@ export interface Store {
   now(): Promise<StoreTime>;
   /**
   * Insert jobs in input order under the duplicate rules. With `atomic: true`, one refused input writes nothing (needs `transactions`).
+  * With `transaction` (only sent to a store that declares `externalTransaction`): run every write on that handle inside a
+  * savepoint, never commit or roll back the caller's transaction, publish event records and wake-ups inside it, and report
+  * every failure with `outcomeUnknown: false`.
   * @beta
   */
-  add(scope: Scope, jobs: NewJob[], opts?: { atomic?: boolean }): Promise<AddOutcome[]>;
+  add(scope: Scope, jobs: NewJob[], opts?: { atomic?: boolean; transaction?: SqlExecutor }): Promise<AddOutcome[]>;
   /**
   * Atomically lease up to `limit` due jobs to one worker, best first.
   * @beta
