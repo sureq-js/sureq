@@ -295,6 +295,20 @@ describe('job.finished() across pods', () => {
     expect(p).toMatchObject({ settled: true, value: 'recovered' });
   });
 
+  it('finished: this object\'s own remove(id) re-reads at once and rejects JobNotFoundError', async () => {
+    useFakeTime();
+    const store = new MemoryStore();
+    const q = pod(store);
+    const { job } = await q.add(1);
+    const p = track(job.finished());
+    await vi.advanceTimersByTimeAsync(50);
+    expect(p.settled).toBe(false);
+    expect(await q.remove(job.id)).toBe(true);
+    // Well before the next poll (10 s with live events).
+    await vi.advanceTimersByTimeAsync(50);
+    expect(p.error).toBeInstanceOf(JobNotFoundError);
+  });
+
   it('jobevents: job.on receives progress, active, completed, failed from another pod', async () => {
     useFakeTime();
     const store = new MemoryStore();

@@ -66,6 +66,11 @@ interface Entry {
 /** For a failed record without a stored error, which the contract does not allow; better than hanging. */
 const NO_ERROR: SerializedError = { v: 1, name: 'Error', message: 'the job failed without a stored error' };
 const TIMEOUT_RULE = `an integer from 1 to ${MAX_TIMER_MS}`;
+const SIGNAL_RULE = 'an AbortSignal';
+
+/** Has what the waiter uses of an `AbortSignal`. */
+const isSignal = (s: unknown): s is AbortSignal => typeof s === 'object' && s !== null && 'aborted' in s
+  && typeof (s as AbortSignal).addEventListener === 'function' && typeof (s as AbortSignal).removeEventListener === 'function';
 
 const failure = (error: unknown): Outcome => ({ ok: false, error });
 
@@ -106,6 +111,9 @@ export class FinishedWaiters {
       const code = typeof timeoutMs === 'number' && !Number.isNaN(timeoutMs) ? 'out_of_range' : 'invalid_type';
       return Promise.reject(new InvalidOptionError('finished', [{ path: 'timeoutMs', code, message: `expected ${TIMEOUT_RULE}`, expected: TIMEOUT_RULE }]));
     }
+    if (signal !== undefined && !isSignal(signal)) {
+      return Promise.reject(new InvalidOptionError('finished', [{ path: 'signal', code: 'invalid_type', message: `expected ${SIGNAL_RULE}`, expected: SIGNAL_RULE }]));
+    }
     if (signal?.aborted) return Promise.reject(signal.reason);
     return new Promise((resolve, reject) => {
       let timer: Timer | undefined;
@@ -143,6 +151,11 @@ export class FinishedWaiters {
       for (const w of [...waiters]) w.settle(o);
     }
     this.#want([e.id]);
+  }
+
+  /** Something this object did may have ended job `id` (a remove): re-read it at once. */
+  recheck(id: string): void {
+    this.#want([id]);
   }
 
   /** The store is back: re-read every waiting id. */
@@ -196,6 +209,8 @@ export class FinishedWaiters {
     this.#poll?.cancel();
     this.#poll = undefined;
     this.#pending.clear();
+    // Nobody waits through the outage any more: the next waiter that meets one reports it.
+    this.#failing = false;
     if (this.#unsubscribe) {
       this.#unsubscribe();
       this.#unsubscribe = undefined;
@@ -244,7 +259,8 @@ export class FinishedWaiters {
     } catch (e) {
       // The waiters stay; the next trigger reads again.
       if (!this.#failing) this.#deps.reportStore(e instanceof SureQError ? e : wrapStoreError('list', e), 'list');
-      this.#failing = true;
+      // A streak lasts only while someone waits (see #letGo).
+      this.#failing = this.#entries.size > 0;
     } finally {
       this.#reading = false;
     }

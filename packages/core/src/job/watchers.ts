@@ -3,7 +3,11 @@ import type { ClusterHub } from '../events/cluster-hub.js';
 import type { ClusterEvent } from '../events/cluster-types.js';
 import type { ErrorEvent, Unsubscribe } from '../events/types.js';
 import type { Logger } from '../logger/logger.js';
+import { platform } from '../platform/index.js';
+import type { StoreClient } from '../store/client.js';
+import type { Scope } from '../store/contract.js';
 import type { JobProgress } from './progress.js';
+import { isTerminal } from './states.js';
 
 /** The events `job.on` delivers. */
 export type JobEventName = 'active' | 'progress' | 'completed' | 'failed';
@@ -25,6 +29,9 @@ export interface JobEvent {
 /** What the watchers need from their queue object. `hub` is `null` when the queue does not subscribe. */
 export interface WatcherDeps {
   hub: ClusterHub | null;
+  /** Reads the watched jobs, so handlers of a job that already ended are dropped. */
+  client: StoreClient;
+  scope: Scope;
   /** The queue's `error` event (handler failures). */
   reportError(e: ErrorEvent): void;
   queue: string;
@@ -37,6 +44,8 @@ interface Registration {
   event: JobEventName;
   fn: Handler;
   once: boolean;
+  /** How many checks were sent before it registered: only a later check drops it. */
+  after: number;
 }
 
 const NAMES: readonly string[] = ['active', 'progress', 'completed', 'failed'];
@@ -46,7 +55,9 @@ const ENDS: readonly string[] = ['completed', 'failed', 'cancelled'];
 
 /**
  * The `job.on` handlers of one queue object. While any handler exists it holds one hub retain and one hub
- * subscription; when none does it holds nothing. A job's handlers are dropped once its last event was delivered.
+ * subscription; when none does it holds nothing. A job's handlers are dropped once its terminal event is delivered,
+ * or when a check finds its record ended or gone: on registration (coalesced per turn) and on every `resync`. Without
+ * a hub nothing is delivered or checked; handlers stay until removed or closed.
  */
 export class JobWatchers {
   readonly #deps: WatcherDeps;
@@ -55,6 +66,12 @@ export class JobWatchers {
   #unsubscribe: Unsubscribe | undefined;
   #warned = false;
   #closed = false;
+  /** Ids to check at the next flush. */
+  readonly #pending = new Set<string>();
+  #flushScheduled = false;
+  #checking = false;
+  /** Checks sent so far. */
+  #sent = 0;
 
   constructor(deps: WatcherDeps) {
     this.#deps = deps;
@@ -65,12 +82,13 @@ export class JobWatchers {
     if (!NAMES.includes(event)) {
       throw new InvalidOptionError('job.on', [{ path: 'event', code: 'invalid_value', message: `expected ${EXPECTED}`, expected: EXPECTED }]);
     }
-    const reg: Registration = { event, fn, once };
+    const reg: Registration = { event, fn, once, after: this.#sent };
     if (this.#closed) return () => {};
     const list = this.#byId.get(id) ?? [];
     list.push(reg);
     this.#byId.set(id, list);
     if (++this.#count === 1) this.#hold();
+    this.#check([id]);
     return () => this.#remove(id, reg);
   }
 
@@ -84,6 +102,7 @@ export class JobWatchers {
   close(): void {
     this.#closed = true;
     this.#byId.clear();
+    this.#pending.clear();
     this.#count = 0;
     this.#letGo();
   }
@@ -127,7 +146,12 @@ export class JobWatchers {
   }
 
   #onEvent(e: ClusterEvent): void {
-    if (e.event === 'resync' || e.jobId === undefined) return;
+    if (e.event === 'resync') {
+      // A job may have ended in the gap: its terminal event will not come.
+      this.#check(this.#byId.keys());
+      return;
+    }
+    if (e.jobId === undefined) return;
     const list = this.#byId.get(e.jobId);
     if (!list) return;
     const hits = list.filter((r) => r.event === e.event);
@@ -141,6 +165,49 @@ export class JobWatchers {
       jobId: e.jobId, event: e.event as JobEventName, at: e.at, attempt: e.attempt ?? 0, ...(e.progress !== undefined && { progress: e.progress }),
     };
     for (const r of hits) this.#run(r, event);
+  }
+
+  /** Add the watched ones of `ids` to the next check, flushed on a later turn once no check is in flight. */
+  #check(ids: Iterable<string>): void {
+    if (this.#closed || !this.#deps.hub) return;
+    for (const id of ids) if (this.#byId.has(id)) this.#pending.add(id);
+    if (this.#pending.size === 0 || this.#flushScheduled || this.#checking) return;
+    this.#flushScheduled = true;
+    platform.defer(() => {
+      this.#flushScheduled = false;
+      void this.#read();
+    });
+  }
+
+  async #read(): Promise<void> {
+    const ids = [...this.#pending];
+    this.#pending.clear();
+    if (ids.length === 0 || this.#closed) return;
+    this.#checking = true;
+    const checkNo = ++this.#sent;
+    try {
+      const recs = await this.#deps.client.listByIds(this.#deps.scope, ids);
+      const live = new Set(recs.filter((r) => !isTerminal(r.state)).map((r) => r.id));
+      for (const id of ids) if (!live.has(id)) this.#dropEnded(id, checkNo);
+    } catch {
+      // Nothing changes: the handlers stay and the next registration or resync checks again. The client reports
+      // the outage itself (`storeDisconnected`).
+    } finally {
+      this.#checking = false;
+    }
+    this.#check([]);
+  }
+
+  /** Drop the handlers of `id` registered before check `checkNo` was sent; the job ended, nothing is delivered. */
+  #dropEnded(id: string, checkNo: number): void {
+    const list = this.#byId.get(id);
+    if (!list) return;
+    const keep = list.filter((r) => r.after >= checkNo);
+    const n = list.length - keep.length;
+    if (n === 0) return;
+    if (keep.length === 0) this.#byId.delete(id);
+    else this.#byId.set(id, keep);
+    this.#dropped(n);
   }
 
   #run(reg: Registration, event: JobEvent): void {

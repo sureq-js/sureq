@@ -9,7 +9,7 @@ import { defineCapabilities } from '../../src/store/capabilities.js';
 import type { Store, StoreEvent, StoreEventHandlers } from '../../src/store/contract.js';
 import { MemoryStore } from '../../src/store/memory/memory-store.js';
 import { useFakeTime } from '../helpers/fake-time.js';
-import { SCOPE, added, claimJobs, newJob } from '../helpers/store.js';
+import { SCOPE, added, claimJobs, newJob, openStore } from '../helpers/store.js';
 import { spyStore } from '../helpers/spy-store.js';
 
 const open: JobWatchers[] = [];
@@ -30,30 +30,50 @@ const rec = (o: Partial<StoreEvent> = {}): StoreEvent => ({
 const logs: Array<{ msg: string; ctx: unknown }> = [];
 const logger = { debug() {}, info() {}, error() {}, warn: (msg: string, ctx?: unknown) => void logs.push({ msg, ctx }) };
 
-/** Watchers over a hub whose store events the test pushes by hand. */
-async function driven() {
+/**
+ * Watchers over a hub whose store events the test pushes by hand. Jobs `j1` and `j2` are stored and waiting, so the
+ * check on registration keeps their handlers.
+ */
+async function driven(o: { over?: (mem: MemoryStore) => Parameters<typeof spyStore>[1] } = {}) {
   logs.length = 0;
   const handlers: StoreEventHandlers[] = [];
-  const { store } = spyStore(new MemoryStore(), {
+  const mem = await openStore();
+  await mem.add(SCOPE, [newJob({ id: 'j1' }), newJob({ id: 'j2' })]);
+  const { store, calls } = spyStore(mem, {
     subscribeEvents: async (_scope, h) => {
       handlers.push(h);
       return async () => {};
     },
+    ...o.over?.(mem),
   });
   const client = new StoreClient(store);
   const hub = hubFor(client, SCOPE);
   const retain = vi.spyOn(hub, 'retain');
   const release = vi.spyOn(hub, 'release');
   const errors: ErrorEvent[] = [];
-  const w = new JobWatchers({ hub, reportError: (e) => void errors.push(e), queue: SCOPE.queue, logger });
+  const w = new JobWatchers({ hub, client, scope: SCOPE, reportError: (e) => void errors.push(e), queue: SCOPE.queue, logger });
   open.push(w);
-  const push = async (...records: StoreEvent[]) => {
+  const status = async (gap: boolean) => {
     await vi.waitFor(() => expect(handlers).toHaveLength(1));
-    handlers[0]!.onStatus({ connected: true, gap: false });
+    handlers[0]!.onStatus({ connected: true, gap });
+    await settle();
+  };
+  const push = async (...records: StoreEvent[]) => {
+    await status(false);
     records.forEach((r) => handlers[0]!.onEvent(r));
     await settle();
   };
-  return { w, hub, retain, release, errors, push };
+  const reads = () => calls.filter((c) => c.op === 'list').length;
+  return { w, mem, hub, retain, release, errors, push, status, reads };
+}
+
+const tokens = new WeakMap<MemoryStore, Map<string, number>>();
+/** Complete `id` in `mem` without any event reaching the watchers (claiming every waiting job, keeping their tokens). */
+async function completeQuietly(mem: MemoryStore, id: string) {
+  let held = tokens.get(mem);
+  if (!held) tokens.set(mem, (held = new Map()));
+  for (const j of await claimJobs(mem, SCOPE, { limit: 10 })) held.set(j.id, j.token);
+  await mem.complete(SCOPE, { id, token: held.get(id)!, result: '1' });
 }
 
 const collect = (w: JobWatchers, id: string, event: Parameters<JobWatchers['on']>[1]) => {
@@ -151,7 +171,7 @@ describe('job watchers', () => {
 
   it('jobevents: without a hub on warns once and holds nothing', () => {
     logs.length = 0;
-    const w = new JobWatchers({ hub: null, reportError: () => {}, queue: 'q', logger });
+    const w = new JobWatchers({ hub: null, client: new StoreClient(new MemoryStore()), scope: SCOPE, reportError: () => {}, queue: 'q', logger });
     w.on('j1', 'active', () => {}, false);
     w.on('j2', 'active', () => {}, false);
     expect(logs).toHaveLength(1);
@@ -166,7 +186,7 @@ describe('job watchers', () => {
     await client.checkFormat(SCOPE.namespace);
     const hub = hubFor(client, SCOPE);
     hub.configure(250);
-    const w = new JobWatchers({ hub, reportError: () => {}, queue: SCOPE.queue, logger });
+    const w = new JobWatchers({ hub, client, scope: SCOPE, reportError: () => {}, queue: SCOPE.queue, logger });
     open.push(w);
     const ok = added(await mem.add(SCOPE, [newJob({ id: 'ok', maxAttempts: 1 })]))[0]!;
     const bad = added(await mem.add(SCOPE, [newJob({ id: 'bad', maxAttempts: 1 })]))[0]!;
@@ -188,5 +208,84 @@ describe('job watchers', () => {
     expect(got).toContain('ok:completed');
     expect(got).toContain('bad:failed');
     expect(got.some((g) => g.endsWith(':progress'))).toBe(false);
+  });
+
+  it('jobevents: handlers on a job that already ended are dropped and the hub released', async () => {
+    const { w, mem, release, push } = await driven();
+    await completeQuietly(mem, 'j1');
+    const done = collect(w, 'j1', 'completed');
+    const gone = collect(w, 'missing', 'active');
+    await settle();
+    expect(release).toHaveBeenCalledTimes(1);
+    await push(rec(), claim(2, { jobId: 'missing' }));
+    expect(done).toHaveLength(0);
+    expect(gone).toHaveLength(0);
+  });
+
+  it('jobevents: registrations of one turn are checked with one read', async () => {
+    const { w, reads } = await driven();
+    collect(w, 'j1', 'active');
+    collect(w, 'j1', 'completed');
+    collect(w, 'j2', 'failed');
+    await settle();
+    expect(reads()).toBe(1);
+  });
+
+  it('jobevents: registration on a running job keeps its handlers', async () => {
+    const { w, mem, release, push } = await driven();
+    await claimJobs(mem, SCOPE, { limit: 10 });
+    const done = collect(w, 'j1', 'completed');
+    await settle();
+    expect(release).not.toHaveBeenCalled();
+    await push(rec({ rev: 4 }));
+    expect(done).toHaveLength(1);
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it('jobevents: a resync after a missed completion drops the handlers', async () => {
+    const { w, mem, release, status } = await driven();
+    const done = collect(w, 'j1', 'completed');
+    const other = collect(w, 'j2', 'active');
+    await status(false);
+    expect(release).not.toHaveBeenCalled();
+    await completeQuietly(mem, 'j1');
+    await status(true);
+    // j1 ended in the gap: its handlers go; j2 still waits, so the hub stays held.
+    expect(release).not.toHaveBeenCalled();
+    expect(done).toHaveLength(0);
+    expect(other).toHaveLength(0);
+    await completeQuietly(mem, 'j2');
+    await status(true);
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it('jobevents: a failed check keeps the handlers and a later resync retries', async () => {
+    let failing = true;
+    const { w, mem, release, status, reads } = await driven({
+      over: (mem) => ({
+        list: async (...a) => {
+          if (failing) throw new Error('down');
+          return mem.list(...a);
+        },
+      }),
+    });
+    await completeQuietly(mem, 'j1');
+    collect(w, 'j1', 'completed');
+    await settle();
+    expect(reads()).toBe(1);
+    expect(release).not.toHaveBeenCalled();
+    failing = false;
+    await status(true);
+    expect(reads()).toBe(2);
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it('jobevents: without a hub handlers are never checked', async () => {
+    const { store, calls } = spyStore(new MemoryStore());
+    const w = new JobWatchers({ hub: null, client: new StoreClient(store), scope: SCOPE, reportError: () => {}, queue: 'q', logger });
+    open.push(w);
+    w.on('missing', 'active', () => {}, false);
+    await settle();
+    expect(calls.filter((c) => c.op === 'list' || c.op === 'get')).toHaveLength(0);
   });
 });

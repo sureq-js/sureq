@@ -11,10 +11,11 @@ import { beforeAll, describe, expect, it } from 'vitest';
  * to 37 800 when the client's event subscription passthrough and the CLUSTER_EVENTS_UNAVAILABLE health warning took it to 37 514; raised
  * to 37 900 when reading jobs by id (`listByIds`) took it to 37 893; raised to 38 100 when JobFailedError and
  * FinishedTimeoutError joined the producer entry, at 38 037; raised to 42 700 when `job.finished()` and `job.on` on a
- * producer brought in the cluster hub, its change-feed poller and the waiter and watcher registries, at 42 663.
+ * producer brought in the cluster hub, its change-feed poller and the waiter and watcher registries, at 42 663;
+ * raised to 43 000 when the watchers' check of ended jobs and the waiters' signal validation took it to 42 973.
  * Little headroom is left: re-measure before the next raise.
  */
-export const PRODUCER_BUDGET_BYTES = 42_700;
+export const PRODUCER_BUDGET_BYTES = 43_000;
 
 const packageRoot = fileURLToPath(new URL('../..', import.meta.url));
 /** Worker-side modules the producer entry must never pull in. The cluster hub is in: a producer's finished() and job.on use it. */

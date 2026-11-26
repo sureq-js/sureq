@@ -378,7 +378,7 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
       closedError: () => this.#closedError(),
       settling: (id) => this.#cancelling.has(id) || this.hooks.holds(id),
     });
-    this.#watchers = new JobWatchers({ hub, reportError: (e) => this.events.reportError(e), queue: name, logger });
+    this.#watchers = new JobWatchers({ hub, client, scope, reportError: (e) => this.events.reportError(e), queue: name, logger });
     // This object's own terminal events: an early re-read, and the outcome of a job the store deleted with the write.
     // Their job is built from the stored result text, so its `result` is what a store read decodes.
     this.events.on('completed', ({ job, removed }) => {
@@ -1088,6 +1088,8 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
       if (res.reason === 'active') throw new InvalidJobStateError({ jobId: id, state: 'active' });
       return false;
     }
+    // Waiters on it learn at once that it is gone, not at the next poll.
+    this.#waiters.recheck(id);
     // Only a waiting or delayed job kept the queue from being empty; removing a finished one changes nothing.
     if (res.previousState === 'waiting' || res.previousState === 'delayed') {
       // Removing the last queued job empties the queue too.

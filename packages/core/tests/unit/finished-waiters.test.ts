@@ -341,6 +341,23 @@ describe('finished waiters', () => {
     expect(lists()).toHaveLength(0);
     expect(w.size).toBe(0);
   });
+
+  it('finished: a signal that is not an AbortSignal rejects InvalidOptionError at signal and holds nothing', async () => {
+    const { w, retain, lists } = await setup();
+    const noRemove = { aborted: false, addEventListener: () => {} };
+    for (const signal of [{}, true, 'abort', null, noRemove] as unknown as AbortSignal[]) {
+      let p!: Promise<unknown>;
+      expect(() => (p = w.wait('a', 1, { signal, timeoutMs: 1000 }))).not.toThrow();
+      const e = await p.catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(InvalidOptionError);
+      expect((e as InvalidOptionError).issues.map((i) => i.path)).toEqual(['signal']);
+    }
+    await turns();
+    expect(retain).not.toHaveBeenCalled();
+    expect(lists()).toHaveLength(0);
+    expect(w.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });
 
 /** A setup whose first `list` reads the store, then holds its answer until `answer()`. */
@@ -535,6 +552,33 @@ describe('finished waiters: review focus', () => {
     expect(waiting).toMatchObject({ settled: true, value: 'back' });
     // A later failure streak is reported again.
     ctl.down = true;
+    const again = track(w.wait('a', job.seq));
+    await turns();
+    expect(reports).toHaveLength(2);
+    expect(again.settled).toBe(false);
+  });
+
+  it('finished: a failure streak that ends with no waiter left is reported again by the next waiter', async () => {
+    let ctl!: ReturnType<typeof outageStore>['ctl'];
+    const { mem, w, reports } = await setup({
+      hub: false,
+      wrap: (m) => {
+        const o = outageStore(m);
+        ctl = o.ctl;
+        return o.store;
+      },
+    });
+    const job = await addJob(mem, 'a');
+    ctl.down = true;
+    const ac = new AbortController();
+    const first = track(w.wait('a', job.seq, { signal: ac.signal }));
+    await turns();
+    expect(reports).toHaveLength(1);
+    ac.abort();
+    await turns();
+    expect(first.settled).toBe(true);
+    expect(w.size).toBe(0);
+    // Still down, but nobody waited through it: a new waiter meeting the outage reports it.
     const again = track(w.wait('a', job.seq));
     await turns();
     expect(reports).toHaveLength(2);
