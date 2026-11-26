@@ -332,6 +332,10 @@ const COLLATERAL: Record<string, { reason: string; titles: readonly string[] | '
     reason: 'it only hides changedSince, which no other group calls',
     titles: [],
   },
+  listIdsReturnsMissing: {
+    reason: 'it only changes list by ids, which no other group calls',
+    titles: [],
+  },
   lostWrites: {
     reason: 'every seventh write is dropped, so any test that makes seven or more writes on the group store can fail',
     titles: 'any',

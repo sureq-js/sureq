@@ -11,6 +11,7 @@ import { finalNotRepeatable } from './final-not-repeatable.js';
 import { holdIgnored } from './hold-ignored.js';
 import { ignoredFencingToken } from './ignored-fencing-token.js';
 import type { BrokenStore } from './inject.js';
+import { listIdsReturnsMissing } from './list-ids-returns-missing.js';
 import { lostWrites } from './lost-writes.js';
 import { noLeaseExpiry } from './no-lease-expiry.js';
 import { nonAtomicAdd } from './non-atomic-add.js';
@@ -43,5 +44,5 @@ export const BROKEN: readonly BrokenStore[] = [
   perJobTokenReset, failIgnoresMaxAttempts, cancelCompleteRace, releaseTouchesCrash, fenceBumpsRev, pauseIgnored, unfencedRelease,
   finalNotRepeatable, claimNotRecoverable, updateIgnoresRev, fifoBroken, fakeAtomicAdd,
   nonAtomicAdd, replaceOverwritesAll, nonAtomicSingleton, reusesSeq, statsNotAtomic, scheduleIgnoresRev, closeSkipsHistory, unconditionalRedrive,
-  nonAtomicFire, holdIgnored, unfencedProgress, obliterateWithoutMarker, dropsEvents, unorderedChanges, changeFeedWithoutMethod,
+  nonAtomicFire, holdIgnored, unfencedProgress, obliterateWithoutMarker, dropsEvents, unorderedChanges, changeFeedWithoutMethod, listIdsReturnsMissing,
 ];

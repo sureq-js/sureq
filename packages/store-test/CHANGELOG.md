@@ -12,7 +12,8 @@ All notable changes to `@sureq/store-test`, the conformance suite for SureQ stor
 - The `events` group, run only for a store that declares `capabilities.events`: a record reaches a subscriber on another store object after the write, with the `op`, `from`, `to`, `reason`, `rev`, `attempt`, `workerId` and `podId` the store contract lists for each write; nothing for a refused write, a store opened with `publish: false`, or a `setProgress` with `publish: false`; and only the subscriber's own queue.
 - The `changefeed` group, run only for a store that declares `capabilities.changeFeed`: `changedSince` in change order, a cursor that resumes after what it covered, `lookbackMs`, paging that ends with `more: false`, and a malformed cursor refused with `StoreRequestError`.
 - Every `changefeed` test first checks that the store has a `changedSince` method, so a store that declares `changeFeed` without one fails with a clear message.
-- Both groups are gated: for a store without the flag their tests are skipped as not applicable, and the run can still be conformant.
+- The `listids` group, run only for a store that declares `capabilities.listIds`: `list({ ids })` returns the current jobs of the given ids in every state, leaves unknown ids out, takes 1000 ids, and refuses 1001 ids, a repeated id or no id with `StoreRequestError`. `capabilities:listIds` can be named in `skip`.
+- The `events`, `changefeed` and `listids` groups are gated: for a store without the flag their tests are skipped as not applicable, and the run can still be conformant.
 
 **Fixed**
 - `dlq: list filters by reason, age and name in dead-letter order` failed now and then on stores whose concurrent adds can commit out of order, such as SQL stores. It added its five jobs at once and then labelled them by `seq`, so the labels could stop matching the names and priorities. It now adds them one at a time.

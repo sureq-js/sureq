@@ -6,7 +6,7 @@ import {
   type CleanRequest, type CleanResult, type CompleteRequest, type DeadLetterReason, type CompleteResult, type DeleteScheduleRequest, type DeleteScheduleResult,
   type EnsureNamespaceMetaRequest, type EnsureNamespaceMetaResult, type FailRequest, type FailResult, type FireScheduleBatchRequest, type FireScheduleRequest,
   type FireScheduleResult, type GetAttemptsRequest, type GetAttemptsResult, type HeartbeatWorkerRequest, type JobCounts, type JobRecord,
-  type JobState, type ListDueSchedulesResult, type RetentionDirective, type ListRequest, type ListSchedulesRequest, type ListSchedulesResult,
+  type JobState, type ListDueSchedulesResult, type RetentionDirective, type ListByIdsRequest, type ListRequest, type ListSchedulesRequest, type ListSchedulesResult,
   type ListWorkersResult, type NamespaceScope, type NewJob, type ObliterateRequest, type ObliterateResult, type PutScheduleRequest,
   type PutScheduleResult, type RedriveOutcome, type RedriveRequest, type RegisterWorkerRequest, type RegisterWorkerResult,
   type ReleaseRequest, type ReleaseResult, type RemoveResult, type RenewRequest, type RenewResult, type ScheduleRecord, type Scope,
@@ -24,7 +24,7 @@ import { DelayedHeap, OrderedIndex } from './ordered-index.js';
 import { canMove } from './transitions.js';
 import {
   bad, checkAdd, checkCancel, checkChangedSince, checkClaim, checkClean, checkComplete, checkDeleteSchedule, checkEnsureMeta, checkFail, checkFire, checkGetAttempts, checkId,
-  checkIdRequest, checkList, checkListDue, checkListSchedules, checkNamespace, checkObliterate, checkPaused, checkPodId, checkPutSchedule, checkRedrive, checkRelease, checkRenew,
+  checkIdRequest, checkList, checkListByIds, checkListDue, checkListSchedules, checkNamespace, checkObliterate, checkPaused, checkPodId, checkPutSchedule, checkRedrive, checkRelease, checkRenew,
   checkScheduleKey, checkScope, checkSetProgress, checkStats, checkSweep, checkUpdate, checkRegisterWorker, checkHeartbeatWorker, checkWorkerId,
   checkListWorkers, checkPurgeWorkers, isBatchFire,
 } from './validate.js';
@@ -91,6 +91,9 @@ const checkSafe = (op: StoreOp, at: number, what: string): void => {
 };
 const isTerminal = (state: JobState): boolean => state === 'completed' || state === 'failed' || state === 'cancelled';
 
+/** A list request that carries `ids`, whatever else it holds (the validator then refuses the rest). */
+const isByIds = (req: unknown): req is ListByIdsRequest => typeof req === 'object' && req !== null && 'ids' in req;
+
 type DeadLetterFilter = NonNullable<ListRequest['deadLetter']>;
 type DeadLetterExt = { reason?: DeadLetterReason; keepMs?: number } | false | undefined;
 /** Refuse a `keepMs` whose `retainUntil` would leave the safe integer range, before any write. */
@@ -139,7 +142,7 @@ export class MemoryStore implements Store {
   /** The contract version this store implements: `STORE_CONTRACT_VERSION`. */
   readonly contractVersion = STORE_CONTRACT_VERSION;
   /** Transactions, skip-locked claims and notify; not durable and not shared between processes. */
-  readonly capabilities = defineCapabilities({ transactions: true, skipLocked: true, notify: true, events: true, changeFeed: true, ttl: false, durable: false, shared: false });
+  readonly capabilities = defineCapabilities({ transactions: true, skipLocked: true, notify: true, events: true, changeFeed: true, listIds: true, ttl: false, durable: false, shared: false });
   readonly #bus = new MemoryEventBus();
   readonly #changes = new MemoryChangeLog();
   readonly #clock: () => number;
@@ -220,7 +223,7 @@ export class MemoryStore implements Store {
    * One state's records, paged, by `orderBy` (default `seq`); ties by `seq` in the same direction.
    * @beta
    */
-  async list(scope: Scope, req: ListRequest): Promise<JobRecord[]> {
+  async list(scope: Scope, req: ListRequest | ListByIdsRequest): Promise<JobRecord[]> {
     return this.#run('list', () => this.#list(scope, req));
   }
 
@@ -871,7 +874,8 @@ export class MemoryStore implements Store {
     return rec ? out(rec) : null;
   }
 
-  #list(scope: Scope, req: ListRequest): JobRecord[] {
+  #list(scope: Scope, req: ListRequest | ListByIdsRequest): JobRecord[] {
+    if (isByIds(req)) return this.#listByIds(scope, req);
     checkList(req);
     const { now, data } = this.#begin('list', scope);
     const key = req.orderBy ?? 'seq';
@@ -884,6 +888,17 @@ export class MemoryStore implements Store {
       .sort((a, b) => dir * (value(a) - value(b) || a.seq - b.seq))
       .slice(req.offset, req.offset + req.limit)
       .map(out);
+  }
+
+  #listByIds(scope: Scope, req: ListByIdsRequest): JobRecord[] {
+    checkListByIds(req);
+    const { data } = this.#begin('list', scope);
+    const found: JobRecord[] = [];
+    for (const id of req.ids) {
+      const rec = data.records.get(id);
+      if (rec) found.push(out(rec));
+    }
+    return found;
   }
 
   #counts(scope: Scope): JobCounts {

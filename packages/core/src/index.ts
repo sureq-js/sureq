@@ -69,11 +69,11 @@ export { Queue } from './queue/queue.js';
 export { Producer } from './producer.js';
 export type { ProducerEvent } from './producer.js';
 export type { QueueBase } from './queue/base.js';
-export { STORE_CONTRACT_VERSION, SUPPORTED_CONTRACT_VERSIONS, EXT_MAX_BYTES } from './store/contract.js';
+export { STORE_CONTRACT_VERSION, SUPPORTED_CONTRACT_VERSIONS, EXT_MAX_BYTES, MAX_LIST_IDS } from './store/contract.js';
 export type {
   Store, Scope, StoreTime, Payload, JobRecord, NewJob, AddOutcome, ClaimRequest, ClaimResult, ClaimBlocked, FencedRejection,
   RenewRequest, RenewResult, CompleteResult, FailRequest, FailResult, ReleaseRequest, ReleaseResult, SweepRequest, SweptJob,
-  SweepResult, CancelResult, RemoveResult, UpdateRequest, UpdateResult, ListRequest, JobCounts,
+  SweepResult, CancelResult, RemoveResult, UpdateRequest, UpdateResult, ListRequest, ListByIdsRequest, JobCounts,
   NamespaceScope, HistoryOption, ReleaseReason, ClaimHistoryOption, RetentionDirective, DeadLetterReason, DeadLetterInfo, CleanableState,
   WorkerStatus, OverlapPolicy, StoredProgress, CompleteRequest, CancelRequest, StatsResult, AttemptOutcome, StoredAttempt,
   GetAttemptsRequest, GetAttemptsResult, CleanRequest, CleanResult, ObliterateRequest, ObliterateResult, RedriveRequest,

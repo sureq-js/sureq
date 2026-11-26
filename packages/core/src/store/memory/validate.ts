@@ -2,11 +2,11 @@ import { StoreRequestError } from '../../errors/catalog.js';
 import type { StoreCapabilities } from '../capabilities.js';
 import type {
   CancelRequest, ChangedSinceRequest, ClaimRequest, CleanRequest, CompleteRequest, DeleteScheduleRequest, EnsureNamespaceMetaRequest, FailRequest, FireScheduleBatchRequest, FireScheduleRequest, GetAttemptsRequest,
-  HeartbeatWorkerRequest, ListRequest, ListSchedulesRequest, NamespaceScope, NewJob, ObliterateRequest, Payload, PutScheduleRequest, RedriveRequest,
+  HeartbeatWorkerRequest, ListByIdsRequest, ListRequest, ListSchedulesRequest, NamespaceScope, NewJob, ObliterateRequest, Payload, PutScheduleRequest, RedriveRequest,
   RegisterWorkerRequest, ReleaseRequest, RenewRequest, Scope, SetProgressRequest, SweepRequest, UpdateRequest,
 } from '../contract.js';
 import type { StoreOp } from './hooks.js';
-import { EXT_MAX_BYTES } from '../contract.js';
+import { EXT_MAX_BYTES, MAX_LIST_IDS } from '../contract.js';
 import { INT32_MAX, INT32_MIN } from '../../util/int32.js';
 import { STATES } from './transitions.js';
 
@@ -197,6 +197,16 @@ export function checkList(req: unknown): asserts req is ListRequest {
   });
   if (req['orderBy'] === 'deadLetterAt' && req['deadLetter'] === undefined) bad('list', 'orderBy deadLetterAt needs the deadLetter filter');
   optionalString('list', 'name', req['name']);
+}
+
+/** `{ ids }` alone: 1 to `MAX_LIST_IDS` distinct non-empty strings. */
+export function checkListByIds(req: unknown): asserts req is ListByIdsRequest {
+  fields('list', 'request', req, ['ids']);
+  const ids = req['ids'];
+  if (!Array.isArray(ids)) bad('list', 'ids must be an array');
+  if (ids.length < 1 || ids.length > MAX_LIST_IDS) bad('list', `ids must have 1 to ${MAX_LIST_IDS} entries`);
+  for (const id of ids) checkId('list', id);
+  if (new Set(ids).size !== ids.length) bad('list', 'ids must not repeat an id');
 }
 
 /** `{ reason?, olderThanMs? }`: dead letters of one reason, at least `olderThanMs` old. */

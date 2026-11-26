@@ -67,7 +67,7 @@ Most methods take a `Scope`, `{ namespace: string; queue: string }`: one queue i
 | `remove(scope, { id })` | `RemoveResult` | Deletes a job that is not active. |
 | `update(scope, req)` | `UpdateResult` | Edits a waiting or delayed job, guarded by its revision. |
 | `get(scope, id)` | `JobRecord \| null` | One job. |
-| `list(scope, req)` | `JobRecord[]` | One page of jobs in one state. |
+| `list(scope, req)` | `JobRecord[]` | One page of jobs in one state. With `{ ids }` and the `listIds` capability: the current records of those ids that exist, in any state and in no promised order. |
 | `counts(scope)` | `JobCounts` | Jobs per state, plus `blocked`. |
 | `stats(scope, {})` | `StatsResult` | Counts, the oldest waiting job's due time and the dead-letter count, in one read. |
 | `setProgress(scope, req)` | `SetProgressResult` | Writes an active job's progress. Fenced by token. |
@@ -132,6 +132,7 @@ The step-by-step rules for each method, and the database operations that meet th
 | `shared` | Several store objects, even in several processes, can use one backend. | Checked by the conformance kit. |
 | `events` | The store has `subscribeEvents` and publishes a record for each write. | `queue.cluster` gets events by push. |
 | `changeFeed` | The store has `changedSince`. Core ignores the flag when the method is missing. | `queue.cluster` polls it when the store cannot push events, or while its push channel is down. |
+| `listIds` | `list(scope, { ids })` reads the current records of up to 1000 distinct ids. A store without it is never sent `ids`. | Core reads many jobs by id with one call instead of one `get` each. |
 
 | Limit | Default | Meaning |
 |---|---|---|

@@ -4,7 +4,7 @@ import { wrapStoreError } from '../errors/store.js';
 import type { Unsubscribe } from '../events/types.js';
 import { FORMAT_SUPPORT, SUREQ_VERSION, metaError, type FormatSupport } from '../format/support.js';
 import { readCapabilities, type ReadCapabilities, type StoreCapabilities } from './capabilities.js';
-import { SUPPORTED_CONTRACT_VERSIONS, type ChangedSinceRequest, type ChangedSinceResult, type Scope, type Store, type StoreEventHandlers } from './contract.js';
+import { SUPPORTED_CONTRACT_VERSIONS, type ChangedSinceRequest, type ChangedSinceResult, type JobRecord, MAX_LIST_IDS, type Scope, type Store, type StoreEventHandlers } from './contract.js';
 import { uuidv7 } from '../util/uuidv7.js';
 import { MAX_TIMER_MS, platform, type Timer } from '../platform/index.js';
 
@@ -23,6 +23,8 @@ export const RECONNECT_DEFAULTS: ReconnectPolicy = Object.freeze({ initialDelayM
 
 /** A healthy store answers `now()` well within a second; longer waits grow with the backoff. */
 const PROBE_TIMEOUT_MIN_MS = 1000;
+/** The most `get` calls `listByIds` keeps in flight on a store without `listIds`. */
+const GET_CONCURRENCY = 16;
 /** The default for `storeCallTimeout`. */
 const CALL_TIMEOUT_MS = 30_000;
 
@@ -251,6 +253,31 @@ export class StoreClient {
       return Promise.reject(wrapStoreError('changedSince', new TypeError('the store has no change feed')));
     }
     return this.#send('changedSince', [scope, req]) as Promise<ChangedSinceResult>;
+  }
+
+  /**
+   * The current records of the ids that exist, in no promised order. Repeats are read once. One `list` call per
+   * `MAX_LIST_IDS` ids when the store declares `listIds`, else one `get` per id, `GET_CONCURRENCY` at a time; both go
+   * through the client's send path, so outage handling and the call deadline apply.
+   */
+  async listByIds(scope: Scope, ids: readonly string[]): Promise<JobRecord[]> {
+    const unique = [...new Set(ids)];
+    const out: JobRecord[] = [];
+    if (this.capabilities.listIds) {
+      for (let i = 0; i < unique.length; i += MAX_LIST_IDS) {
+        out.push(...(await (this.#send('list', [scope, { ids: unique.slice(i, i + MAX_LIST_IDS) }]) as Promise<JobRecord[]>)));
+      }
+      return out;
+    }
+    let next = 0;
+    const lane = async (): Promise<void> => {
+      while (next < unique.length) {
+        const rec = await (this.#send('get', [scope, unique[next++]!]) as Promise<JobRecord | null>);
+        if (rec) out.push(rec);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(GET_CONCURRENCY, unique.length) }, lane));
+    return out;
   }
 
   #send(op: string, args: unknown[]): Promise<unknown> {

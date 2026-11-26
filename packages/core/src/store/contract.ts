@@ -152,10 +152,11 @@ export interface Store {
   */
   get(scope: Scope, id: string): Promise<JobRecord | null>;
   /**
-  * One page of jobs in one state.
+  * One page of jobs in one state, or, with `ids` (only for a store that declares `listIds`), the current records of
+  * those ids that exist, in any state and in no promised order.
   * @beta
   */
-  list(scope: Scope, req: ListRequest): Promise<JobRecord[]>;
+  list(scope: Scope, req: ListRequest | ListByIdsRequest): Promise<JobRecord[]>;
   /**
   * Jobs per state, plus `blocked`.
   * @beta
@@ -1298,6 +1299,25 @@ export interface UpdateRequest {
  * @beta
  */
 export type UpdateResult = { ok: true; job: JobRecord } | { ok: false; reason: 'conflict' | 'not-found' | 'not-editable' };
+
+/**
+ * The most ids one `list({ ids })` call takes.
+ * @beta
+ */
+export const MAX_LIST_IDS = 1000;
+
+/**
+ * Read jobs by id: 1 to `MAX_LIST_IDS` distinct ids, and no other field. A store that does not declare `listIds`
+ * refuses it.
+ * @beta
+ */
+export interface ListByIdsRequest {
+  /**
+  * The ids to read; those without a job are left out of the answer.
+  * @beta
+  */
+  ids: string[];
+}
 
 /**
  * Page through jobs in one state.

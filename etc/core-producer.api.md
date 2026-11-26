@@ -917,6 +917,11 @@ export class LeaseLostError extends SureQError {
 }
 
 // @beta
+export interface ListByIdsRequest {
+    ids: string[];
+}
+
+// @beta
 export interface ListDueSchedulesResult {
     due: ScheduleRecord[];
     nextDueAt: StoreTime | null;
@@ -1916,7 +1921,7 @@ export interface Store {
         ok: boolean;
     }>;
     isPaused(scope: Scope): Promise<boolean>;
-    list(scope: Scope, req: ListRequest): Promise<JobRecord[]>;
+    list(scope: Scope, req: ListRequest | ListByIdsRequest): Promise<JobRecord[]>;
     listDueSchedules(scope: Scope, req: {
         limit: number;
     }): Promise<ListDueSchedulesResult>;

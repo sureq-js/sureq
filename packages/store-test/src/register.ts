@@ -10,7 +10,7 @@ export type ResolvedOptions = Required<Omit<ConformanceOptions, 'runner' | 'core
   'core' | 'report'
 >;
 
-export const GATED_SKIPS = ['transactions', 'skipLocked', 'notify', 'durable', 'shared', 'events', 'changeFeed'].map((f) => `capabilities:${f}`);
+export const GATED_SKIPS = ['transactions', 'skipLocked', 'notify', 'durable', 'shared', 'events', 'changeFeed', 'listIds'].map((f) => `capabilities:${f}`);
 const DEFAULT_TIMEOUT_MS = 120_000;
 
 /**

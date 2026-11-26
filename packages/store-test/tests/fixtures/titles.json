@@ -267,5 +267,9 @@
   "events: a subscriber hears only its own queue",
   "changefeed: changes come in change order with a resumable cursor",
   "changefeed: lookback returns changes again and paging ends with more false",
-  "changefeed: a malformed cursor is refused"
+  "changefeed: a malformed cursor is refused",
+  "listids: returns the jobs of the given ids in every state",
+  "listids: unknown ids are left out",
+  "listids: 1000 ids in one call",
+  "listids: 1001 ids or a repeated id is refused"
 ]

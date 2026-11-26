@@ -1040,6 +1040,11 @@ export interface LeaseOptions {
 }
 
 // @beta
+export interface ListByIdsRequest {
+    ids: string[];
+}
+
+// @beta
 export interface ListDueSchedulesResult {
     due: ScheduleRecord[];
     nextDueAt: StoreTime | null;
@@ -1106,6 +1111,9 @@ export interface Logger {
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
 // @beta
+export const MAX_LIST_IDS = 1000;
+
+// @beta
 export class MemoryStore implements Store {
     constructor(opts?: {
         clock?: () => number;
@@ -1140,7 +1148,7 @@ export class MemoryStore implements Store {
         ok: boolean;
     }>;
     isPaused(scope: Scope): Promise<boolean>;
-    list(scope: Scope, req: ListRequest): Promise<JobRecord[]>;
+    list(scope: Scope, req: ListRequest | ListByIdsRequest): Promise<JobRecord[]>;
     listDueSchedules(scope: Scope, req: {
         limit: number;
     }): Promise<ListDueSchedulesResult>;
@@ -2176,7 +2184,7 @@ export interface Store {
         ok: boolean;
     }>;
     isPaused(scope: Scope): Promise<boolean>;
-    list(scope: Scope, req: ListRequest): Promise<JobRecord[]>;
+    list(scope: Scope, req: ListRequest | ListByIdsRequest): Promise<JobRecord[]>;
     listDueSchedules(scope: Scope, req: {
         limit: number;
     }): Promise<ListDueSchedulesResult>;

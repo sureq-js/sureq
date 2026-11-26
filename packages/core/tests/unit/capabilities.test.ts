@@ -114,8 +114,8 @@ describe('capabilities', () => {
     expect(client.capabilities).toBe(client.capabilities);
     expect(Object.isFrozen(client.capabilities)).toBe(true);
     expect(client.capabilities.limits).toEqual(c.limits);
-    expect(new StoreClient(new MemoryStore()).capabilities.listIds).toBe(false);
-    expect(new MemoryStore().capabilities.listIds).toBe(false);
+    expect(new StoreClient(new MemoryStore()).capabilities.listIds).toBe(true);
+    expect(new MemoryStore().capabilities.listIds).toBe(true);
   });
 
   it('capabilities: events is a later flag read as false when missing', () => {
