@@ -11,7 +11,7 @@ import type {
   ScheduleRecord, Scope, SetProgressRequest, SqlExecutor, StoreEventHandlers, SetProgressResult, StatsResult, Store, StoreCapabilities, StoreMeta, StoreOpenOptions, StoreTime,
   SweepRequest, SweepResult, UpdateRequest, UpdateResult,
 } from '@sureq/core';
-import { schemaCompat } from './compat.js';
+import { schemaCompat, type SchemaCompat } from './compat.js';
 import { checkServerVersion, closeDeadlineMs, createPool, endPool } from './connection.js';
 import { mapPgError } from './errors.js';
 import type { EventConfig } from './events.js';
@@ -64,7 +64,7 @@ export class PostgresStore implements Store {
   /** What this store can do. */
   readonly capabilities: StoreCapabilities;
   /** The schema versions this build works with. */
-  readonly schemaCompat = schemaCompat;
+  readonly schemaCompat: SchemaCompat = schemaCompat;
   readonly #opts: ResolvedOptions;
   #pool: Pool | undefined;
   /** Queues whose `queues` row this object has made sure of; `add` inserts it once per queue. */

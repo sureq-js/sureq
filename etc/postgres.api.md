@@ -152,10 +152,7 @@ export class PostgresStore implements Store {
         id: string;
     }): Promise<RemoveResult>;
     renew(scope: Scope, req: RenewRequest): Promise<RenewResult>;
-    readonly schemaCompat: {
-        readonly required: 1;
-        readonly supportedMax: 1;
-    };
+    readonly schemaCompat: SchemaCompat;
     setPaused(scope: Scope, paused: boolean): Promise<{
         changed: boolean;
     }>;
@@ -193,10 +190,14 @@ export interface PostgresStoreWarning {
 }
 
 // @public
-export const schemaCompat: {
-    readonly required: 1;
-    readonly supportedMax: 1;
-};
+export interface SchemaCompat {
+    readonly required: number;
+    readonly supportedMax: number;
+    readonly writes: number;
+}
+
+// @public
+export const schemaCompat: SchemaCompat;
 
 // @public
 export const status: (opts: StatusOptions) => Promise<MigrationStatus>;

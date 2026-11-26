@@ -2,6 +2,7 @@ import { migrate as runMigrate, status as runStatus, verify as runVerify } from 
 import type { MigrateOptions, MigrationReport, MigrationStatus, StatusOptions, VerifyOptions } from './migrations/runner.js';
 
 export { schemaCompat } from './compat.js';
+export type { SchemaCompat } from './compat.js';
 export type { MigrateOptions, MigrationReport, MigrationStatus, StatusOptions, VerifyOptions };
 
 /** Applies the pending migrations under a lock, or returns the SQL with `dryRun`. */
