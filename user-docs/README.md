@@ -2,7 +2,7 @@
 
 SureQ is a job queue for Node.js, written in TypeScript.
 You add jobs to a queue, and workers run them with retries, delays, priorities and schedules.
-Jobs live in a store: an in-memory store is built in, and other stores plug in through the store contract.
+Jobs live in a store: an in-memory store is built in, `@sureq/postgres` keeps them in Postgres, and other stores plug in through the store contract.
 
 ## Start here
 
@@ -17,7 +17,7 @@ Jobs live in a store: an in-memory store is built in, and other stores plug in t
 | [Getting started](01-getting-started/01-install.md) | Install, a first working queue, and the words the rest of the docs use. |
 | [Guides](02-guides/01-adding-jobs.md) | Short, task-based pages, each with one runnable example. |
 | [Reference](03-reference/01-queue.md) | Every option, default, method, event and error. |
-| [Stores](04-stores/01-store-contract.md) | The store contract, writing your own store, and the conformance kit. |
+| [Stores](04-stores/01-store-contract.md) | The store contract, writing your own store, the conformance kit, and the Postgres store with its migrations and permissions. |
 | [Operations](05-operations/01-upgrade-notes.md) | Upgrade notes, troubleshooting, FAQ and known limits. |
 
 ## Common tasks
@@ -29,4 +29,7 @@ Jobs live in a store: an in-memory store is built in, and other stores plug in t
 - Hear what other pods do: [Cluster events](02-guides/17-cluster-events.md)
 - Wait for a job's result: [Waiting for results](02-guides/18-waiting-for-results.md)
 - Add a job in the same transaction as your own rows: [Adding jobs inside your own transaction](02-guides/19-transactional-enqueue.md)
+- Keep jobs in Postgres: [Postgres](04-stores/04-postgres.md)
+- Migrate the Postgres schema and grant the app's role: [Postgres migrations and permissions](04-stores/05-postgres-migrations-and-permissions.md)
+- Upgrade to a new release: [Upgrade notes](05-operations/01-upgrade-notes.md)
 - Get ready for production: [Going to production](02-guides/16-going-to-production.md)

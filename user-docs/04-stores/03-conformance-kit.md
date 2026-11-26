@@ -2,7 +2,7 @@
 
 `@sureq/store-test` is the test suite for SureQ stores. It checks a store against the [store contract](01-store-contract.md): claims, leases, fencing tokens, sweeping, release, cancel, pause, the store clock, the duplicate rules, schedules, the worker registry and more. A store that passes it is safe to put under a SureQ queue.
 
-> **Experimental until 1.1.** The suite grows with the store contract. State the suite version you passed in your adapter's README.
+> The store contract is frozen at `contractVersion` 1, and the suite grows only with what the contract adds behind a flag. Its `reserved` group, which every store must pass, checks the [reserved fields](01-store-contract.md#reserved-fields) and that unknown fields are refused. State the suite version you passed in your adapter's README.
 
 ```text
 npm install --save-dev @sureq/store-test @sureq/core

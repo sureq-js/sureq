@@ -88,7 +88,17 @@ The full list is in [Rules every store follows](https://github.com/sureq-js/sure
 
 `STORE_CONTRACT_VERSION` is 1 in this release. A store sets its `contractVersion` to it.
 Core accepts the versions in `SUPPORTED_CONTRACT_VERSIONS`. A queue checks the version before the first `open`, and a store outside that range is refused with `StoreContractVersionError` and never opened.
-The contract is experimental until 1.1, so read the core changelog before you upgrade. See [Contract version](https://github.com/sureq-js/sureq/blob/main/user-docs/04-stores/01-store-contract.md#contract-version).
+The contract is frozen at `contractVersion` 1. Within this major version it only gains what a store can leave out: a method or field behind a new capability flag (core reads a missing flag as `false`), or a reserved field the store already keeps. No required method or flag is added, and the version changes only in a major release. See [A frozen contract](https://github.com/sureq-js/sureq/blob/main/user-docs/04-stores/01-store-contract.md#a-frozen-contract).
+
+### Reserved fields and unknown fields
+
+The freeze added required behaviour without raising the version, so a store written before it loads but is not conformant until it:
+
+- keeps the reserved fields unchanged: `tags`, `context`, `codec`, `meta`, `ext` and `missedTicks` on `NewJob` and `JobRecord` (default `null`), `snoozeCount` on `JobRecord` (default `0`, incremented only by a `'snooze'` release), and `missed`, `tolerance`, `catchUp`, `startAt`, `endAt`, `limit`, `endedReason` and `ext` on schedules. They survive claim, retry, release, sweep and redrive. `ext` is JSON of at most `EXT_MAX_BYTES` (16 KiB); bigger or malformed is `StoreRequestError`;
+- rejects every unknown request field and `NewJob` field with `StoreRequestError` before changing anything, never ignoring it;
+- takes the release reasons `shutdown`, `pause`, `gate`, `rate-limit`, `snooze` and `data-version` (any other is `StoreRequestError`), `dataVersion` in `update`'s patch, `pausedMs` on the closers, `firstJob` on `putSchedule`, and `fireSchedule` with `jobs`, `bypassOverlap` and `nextRunAt: null` plus `endedReason`.
+
+The conformance kit's `reserved` group checks all of it for every store. See [Reserved fields](https://github.com/sureq-js/sureq/blob/main/user-docs/04-stores/01-store-contract.md#reserved-fields) and [UPGRADING.md](https://github.com/sureq-js/sureq/blob/main/UPGRADING.md#the-store-contract).
 
 ## Build one
 

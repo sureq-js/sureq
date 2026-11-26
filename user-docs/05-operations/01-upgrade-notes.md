@@ -1,7 +1,27 @@
 # Upgrade notes
 
-1.0 is the first public release of SureQ. No earlier version was published, so there is nothing to migrate.
-This page is for teams that ran a 0.x build from source, and for rolling deploys from now on.
+This page covers rolling deploys, the upgrade from 1.0 to 1.1, and the changes since 0.x for teams that ran a build from source.
+The checklist for every release, with its schema versions and manual steps, is [UPGRADING.md](https://github.com/sureq-js/sureq/blob/main/UPGRADING.md).
+
+## 1.0 to 1.1
+
+| Question | Answer |
+|---|---|
+| Schema versions added | Postgres `0001`, the initial schema of the new `@sureq/postgres` package. |
+| Migration before rollout | Yes for `@sureq/postgres`; none for `MemoryStore`. |
+| Oldest release for a rolling upgrade | 1.0.x. |
+| Manual steps | None for queues on `MemoryStore`. A custom store must add the reserved fields and reject unknown fields; see [A store written before the freeze](../04-stores/01-store-contract.md#a-store-written-before-the-freeze). |
+
+For every release, do it in this order:
+
+1. Read the release's section in [UPGRADING.md](https://github.com/sureq-js/sureq/blob/main/UPGRADING.md).
+2. Run the migrations once, from a deploy job, for example `npx sureq-postgres migrate`. It is safe while old pods run.
+3. Roll the pods. Old and new pods of adjacent releases can share the store meanwhile.
+4. That is all: there is no finalise step.
+
+Rolling pods first and migrating afterwards is the wrong order: the new pods refuse the old schema with `StoreFormatError` until the migration runs. See [When a pod refuses the schema](../04-stores/05-postgres-migrations-and-permissions.md#when-a-pod-refuses-the-schema).
+
+To start on Postgres, see [Postgres](../04-stores/04-postgres.md). The store contract is now frozen at `contractVersion` 1, which does not change, so a 1.0 store adapter still loads on 1.1.
 
 ## Mixed-version pods
 
@@ -31,10 +51,11 @@ If you built 0.x from source, these are the changes you may notice in 1.0:
 - **Test-only members are gone from the types.** `queue.internals`, `MemoryStore`'s `dump()`, `unsafeMutate()` and `faults` option, and the `random` option are no longer in the published types. Test through the public API instead. See [Testing your jobs](../02-guides/15-testing-your-jobs.md).
 - **The store format and store contract did not change, but the contract version is now 1.** Both 0.3 and 1.0 write store format 1, and the contract itself is the same. 0.3 numbered it 2; 1.0, the first published release, numbers it 1. A store adapter built for 0.3 must set `contractVersion` to `STORE_CONTRACT_VERSION` (1), or 1.0 refuses it at start-up with `StoreContractVersionError`.
 
-The full list is in the CHANGELOG
+The full list is in the CHANGELOG.
 
 ## Before each upgrade
 
 - Read the CHANGELOG entry for the new version.
-- The store contract is experimental until 1.1, so it may change in a minor release before then. Upgrade SureQ and your store adapter together. A mismatch fails at start-up with `StoreContractVersionError`. See [Contract version](../04-stores/01-store-contract.md#contract-version).
+- Run your store's migrations before you roll the pods, never after.
+- The store contract is frozen at `contractVersion` 1, so a store adapter keeps working across minor releases. A contract version mismatch, which only a major release brings, fails at start-up with `StoreContractVersionError`. See [Contract version](../04-stores/01-store-contract.md#contract-version).
 - Deploy one minor version at a time, so every pair of pods is adjacent.

@@ -45,7 +45,7 @@ server.listen(8080)
 
 **Cause.** The store adapter was built for a different store contract version than this SureQ release accepts.
 
-**Fix.** Install the adapter version made for your SureQ version. The store contract is experimental until 1.1, so upgrade both together. See [Contract version](../04-stores/01-store-contract.md#contract-version).
+**Fix.** Install the adapter version made for your SureQ version. Within a major version the contract version does not change, so one side is from another major version, or from a build made before the first release. See [Contract version](../04-stores/01-store-contract.md#contract-version).
 
 ### Start-up fails with `STORE_FORMAT_UNSUPPORTED`
 

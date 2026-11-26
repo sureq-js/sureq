@@ -3,7 +3,13 @@
 The official Postgres store for SureQ: durable jobs that many pods can share, claimed with `FOR UPDATE SKIP LOCKED`,
 leased with fencing tokens and timed by the database clock. It passes the full SureQ store conformance suite.
 
-**Status:** not published yet. The full documentation comes with the first release.
+**Status:** not published yet.
+
+The full documentation is in the SureQ docs:
+[getting started on Postgres](https://github.com/sureq-js/sureq/blob/main/user-docs/04-stores/04-postgres.md),
+[migrations and permissions](https://github.com/sureq-js/sureq/blob/main/user-docs/04-stores/05-postgres-migrations-and-permissions.md)
+(the migration commands and the runtime role's `GRANT` script), and
+[UPGRADING.md](https://github.com/sureq-js/sureq/blob/main/UPGRADING.md) for each release.
 
 ```sh
 npm install @sureq/core @sureq/postgres pg
@@ -34,8 +40,10 @@ console.log('schema at version', report.current)
 ```
 
 `migrate` takes a lock, so pods that start together apply each migration once. `--schema` (`schema` in code) picks
-another schema than `sureq`. The role that migrates must be able to create the schema (or, when it exists, create in
-it); the role the app runs as only reads and writes the tables and uses the sequences.
+another schema than `sureq`. The role that migrates needs `CREATE` on the database (each run starts with
+`CREATE SCHEMA IF NOT EXISTS`, which Postgres checks even when the schema exists); the role the app runs as only reads
+and writes the tables and uses the sequences. The exact `GRANT` script for it is in
+[migrations and permissions](https://github.com/sureq-js/sureq/blob/main/user-docs/04-stores/05-postgres-migrations-and-permissions.md#grants-for-the-runtime-role).
 
 After it creates tables, `migrate` runs `ANALYZE` on them, so the planner uses the indexes from the first job on. If
 you apply the SQL from `print` with your own tool, run `ANALYZE` on the new tables afterwards: until autovacuum gets

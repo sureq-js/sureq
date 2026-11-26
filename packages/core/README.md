@@ -8,7 +8,7 @@
 [![Known Vulnerabilities](https://snyk.io/test/npm/@sureq/core/badge.svg)](https://snyk.io/test/npm/@sureq/core)
 [![docs](https://img.shields.io/badge/docs-sureq--js.github.io-blue.svg)](https://sureq-js.github.io/sureq/)
 
-**Status:** 1.0. The public API follows semver. The store contract is **experimental until 1.1** and may change in a minor release before then.
+**Status:** 1.0. The public API follows semver. The store contract is frozen at `contractVersion` 1: within 1.x it only gains what an existing store can leave out.
 
 Jobs you can be sure of.
 
@@ -283,8 +283,10 @@ See [Schedules](https://github.com/sureq-js/sureq/blob/main/user-docs/02-guides/
 
 - **Semver from 1.0.** The public API (the exports of `@sureq/core`, `@sureq/core/producer` and
   `@sureq/store-test`, and the format of stored jobs) changes incompatibly only in a major release.
-- **The store contract is experimental.** The interface a store adapter implements may change in a minor release
-  until it is declared stable; every such change is listed in the CHANGELOG.
+- **The store contract is frozen at `contractVersion` 1.** Within 1.x the interface a store adapter implements only
+  gains methods and fields behind optional capability flags, or reserved fields stores already keep; no required
+  method or flag is added, and `contractVersion` changes only in a major release. Every change is listed in the
+  CHANGELOG. See [UPGRADING.md](https://github.com/sureq-js/sureq/blob/main/UPGRADING.md) before each upgrade.
 - **Deprecation before removal.** A deprecated API keeps working for at least one minor release before it is removed
   in a major release, and the deprecation is listed in the CHANGELOG.
 

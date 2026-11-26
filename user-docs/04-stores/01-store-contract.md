@@ -2,7 +2,7 @@
 
 A store is where jobs live. SureQ talks to every store through one interface, `Store`, exported by `@sureq/core`. The built-in [MemoryStore](../03-reference/10-memory-store.md) implements it, and so does any store adapter for a database.
 
-> **Experimental until 1.1.** The store contract may still change in a minor release before 1.1, where it is declared stable. Every change is listed in the CHANGELOG. A change may raise `STORE_CONTRACT_VERSION`. The rest of the public API follows semver from 1.0.
+> **Frozen at `contractVersion` 1.** Within this major version the contract only gains what an existing store can leave out, and `STORE_CONTRACT_VERSION` stays `1`. See [A frozen contract](#a-frozen-contract).
 
 You only need this page to write or check a store. To use one, pass it as the queue's `store` option.
 
@@ -27,6 +27,27 @@ import { STORE_CONTRACT_VERSION, SUPPORTED_CONTRACT_VERSIONS } from '@sureq/core
 
 console.log(STORE_CONTRACT_VERSION, SUPPORTED_CONTRACT_VERSIONS) // 1 [ 1, 1 ]
 ```
+
+### A frozen contract
+
+The contract is frozen at `contractVersion` 1. A store written against it keeps working with every later core of this major version, because a change to the contract follows these rules:
+
+- **Only what a store can leave out is added.** A new method or request field is gated by a new capability flag (core reads a flag missing from a store's capabilities as `false`), emulated by core from existing methods, or carried in a [reserved field](#reserved-fields) that stores already keep.
+- **No new required method or required flag** before the next major version.
+- **`contractVersion` changes only in a major version.** Removing a method, changing what one means, or making an optional field required needs a new major core and a new contract version.
+- **Stores reject unknown fields.** A request or `NewJob` field a store does not know is refused with `StoreRequestError`, never ignored, so a field core relies on cannot be dropped silently.
+
+Each change to the contract is listed in the [core changelog](https://github.com/sureq-js/sureq/blob/main/packages/core/CHANGELOG.md), with its conformance test in `@sureq/store-test`.
+
+### A store written before the freeze
+
+The freeze kept `contractVersion` at 1 but added required behaviour, so a store written for the first release of the contract loads on a newer core and still has three things to add before it is conformant:
+
+1. **Keep the reserved fields:** see [Reserved fields](#reserved-fields).
+2. **Reject unknown fields** with `StoreRequestError`, in every request and in `NewJob`, before anything changes.
+3. **Take the new request shapes:** the release reasons, `dataVersion` in `update`'s patch, `pausedMs` on the closers, `firstJob` on `putSchedule`, and the batch form of `fireSchedule`.
+
+The conformance kit's `reserved` group checks all three and runs for every store; the groups of the newer optional flags (`events`, `changefeed`, `listids`, `txenqueue`) run only for a store that declares the flag. [UPGRADING.md](https://github.com/sureq-js/sureq/blob/main/UPGRADING.md#the-store-contract) lists the change by release.
 
 ## The Store interface
 
@@ -105,6 +126,20 @@ Most methods take a `Scope`, `{ namespace: string; queue: string }`: one queue i
 | `purgeWorkers(ns, { staleIntervals, limit })` | `{ removed: number }` | Deletes up to `limit` records not heard from for `staleIntervals` of their own heartbeat interval. |
 | `ensureNamespaceMeta(ns, req)` | `EnsureNamespaceMetaResult` | Creates the namespace's format record or raises its version, refusing a version this pod cannot read. |
 | `getNamespaceMeta(ns)` | `StoreMeta \| null` | The namespace's format record. |
+
+## Reserved fields
+
+Some fields are reserved for later features. A store keeps them without reading them: it stores each one as it is given, returns it unchanged, and defaults it when it is not given.
+
+| Where | Fields | Default |
+|---|---|---|
+| `NewJob` and `JobRecord` | `tags` (`string[]`), `context`, `codec` (`string[]`), `meta`, `ext`, `missedTicks` | `null` |
+| `JobRecord` | `snoozeCount`: incremented only by a `release` with reason `'snooze'` | `0` |
+| Schedule records | `missed`, `tolerance`, `catchUp`, `startAt`, `endAt`, `limit`, `endedReason`, `ext` | `null` |
+
+- The fields survive claim, a retrying fail, release, sweep and redrive. A `replace` writes only the reserved fields the caller set.
+- `ext` is a JSON object of at most `EXT_MAX_BYTES` (16 KiB) once serialized. A bigger or malformed value is a `StoreRequestError`, and so is a malformed value of any other reserved field.
+- `release` takes the reasons `'shutdown'`, `'pause'`, `'gate'`, `'rate-limit'`, `'snooze'` and `'data-version'`, and records the reason on the attempt. Any other reason is a `StoreRequestError`.
 
 ## Rules every store follows
 

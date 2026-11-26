@@ -5,7 +5,7 @@ Each item says what to check and links to the page with the details.
 
 ## Checklist
 
-- **A durable, shared store.** The built-in `MemoryStore` loses every job when the process exits and cannot be shared between processes. This release ships no durable store, so production needs a store adapter for your database that implements the store contract and passes the conformance kit. See [Store contract](../04-stores/01-store-contract.md) and [Writing your own store](../04-stores/02-writing-your-own.md).
+- **A durable, shared store.** The built-in `MemoryStore` loses every job when the process exits and cannot be shared between processes. Use [the Postgres store](../04-stores/04-postgres.md), with its migrations run and the app on a [runtime role](../04-stores/05-postgres-migrations-and-permissions.md#two-roles), or a store adapter for your database that implements the store contract and passes the conformance kit. See [Store contract](../04-stores/01-store-contract.md) and [Writing your own store](../04-stores/02-writing-your-own.md).
 - **No `acknowledgeVolatileStore` in production.** It only silences the warning that the store is not durable. If you see that warning in production, the queue is on the wrong store. See [Worker options: running](../03-reference/04-worker-options.md#running).
 - **One namespace per app and environment.** Set `namespace` on every queue and producer, the same on the worker and producer pods. See [Queue options: store and identity](../03-reference/01-queue.md#store-and-identity).
 - **Shutdown that fits your orchestrator.** Set `signals: ['SIGTERM']` or call `close()` yourself, and make `shutdownTimeout` plus `shutdownAbortGrace`, plus about a second, fit inside the pod's grace period. See [Graceful shutdown](13-graceful-shutdown.md).
@@ -17,7 +17,7 @@ Each item says what to check and links to the page with the details.
 - **Payload limits.** Keep job data small: store large data elsewhere and put its id in the job. Set `maxPayloadBytes` and `maxResultBytes` to what you expect, so a bad caller fails fast. See [Queue options: adding jobs](../03-reference/01-queue.md#adding-jobs) and [Queue options: results and errors](../03-reference/01-queue.md#results-and-errors).
 - **Handlers safe to run twice.** SureQ runs each job at least once, so a job can run again after a crash or a lost lease. Pass `job.idempotencyKey` to outside APIs. See [Core concepts: at least once](../01-getting-started/03-concepts.md#at-least-once).
 - **Retention and dead letters.** Check how long finished jobs and dead letters are kept, and decide who redrives dead letters. See [Queue options: retention](../03-reference/01-queue.md#retention) and [Dead letters and redrive](09-dead-letters-and-redrive.md).
-- **The store contract is experimental until 1.1,** so a minor release may change it. Pin SureQ and your store adapter together, and read the CHANGELOG before you upgrade. A mismatch fails at start-up with `StoreContractVersionError`. See [Contract version](../04-stores/01-store-contract.md#contract-version).
+- **Upgrade in order.** The store contract is frozen at `contractVersion` 1, so an adapter keeps working across minor releases; a contract version mismatch fails at start-up with `StoreContractVersionError`. Read the CHANGELOG and the [upgrade notes](../05-operations/01-upgrade-notes.md) before you upgrade, and run your store's migrations before you roll pods. See [Contract version](../04-stores/01-store-contract.md#contract-version).
 
 ## Common questions
 

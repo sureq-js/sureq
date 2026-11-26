@@ -50,7 +50,7 @@ Each line follows [Going to production](https://github.com/sureq-js/sureq/blob/m
 - Keep job data small and set `maxPayloadBytes` and `maxResultBytes`, because a bad caller then fails fast. See [Going to production](https://github.com/sureq-js/sureq/blob/main/user-docs/02-guides/16-going-to-production.md#checklist).
 - Make handlers safe to run twice and pass `job.idempotencyKey` to outside APIs, because a job can run again after a crash or a lost lease. See [Going to production](https://github.com/sureq-js/sureq/blob/main/user-docs/02-guides/16-going-to-production.md#checklist).
 - Check how long finished jobs and dead letters are kept, and decide who redrives dead letters, because nobody else will. See [Going to production](https://github.com/sureq-js/sureq/blob/main/user-docs/02-guides/16-going-to-production.md#checklist).
-- Pin SureQ and your store adapter together and read the CHANGELOG before you upgrade, because the store contract is experimental until 1.1. See [Going to production](https://github.com/sureq-js/sureq/blob/main/user-docs/02-guides/16-going-to-production.md#checklist).
+- Read the CHANGELOG and run your store's migrations before you roll pods when you upgrade, never after: new pods refuse an older schema. See [Going to production](https://github.com/sureq-js/sureq/blob/main/user-docs/02-guides/16-going-to-production.md#checklist).
 
 ## Mistakes to avoid
 

@@ -2,7 +2,7 @@
 
 This page walks you through writing a store adapter: a `Store` over your own database, so that pods in several processes share one set of jobs. You do not need to know SureQ's code. You need the [store contract](01-store-contract.md), the [store template](#the-template) and the [conformance kit](03-conformance-kit.md).
 
-> **Experimental until 1.1.** The store contract may change in a minor release before 1.1. Your adapter states the `contractVersion` it implements, and core refuses a store whose version it does not support.
+> **The contract is frozen at `contractVersion` 1.** Within this major version it only gains what your store can leave out, so an adapter that passes the suite keeps working with later cores. Your adapter states the `contractVersion` it implements, and core refuses a store whose version it does not support.
 
 ## Before you start
 
@@ -246,7 +246,19 @@ export declare function createMyStore(opts: { url: string }): Store
 
 ## When the contract changes
 
-Read the [core changelog](https://github.com/sureq-js/sureq/blob/main/packages/core/CHANGELOG.md) before you upgrade. Every change to the store contract is listed there. A change may raise `STORE_CONTRACT_VERSION`. Core lists the versions it accepts in `SUPPORTED_CONTRACT_VERSIONS`, and a store outside them is refused with `StoreContractVersionError` when a queue opens it. Update your adapter, re-run the suite (it grows with the contract), and publish a new version that names the new contract version.
+The contract is frozen at `contractVersion` 1 (see [A frozen contract](01-store-contract.md#a-frozen-contract)). Within this major version a change only adds what your store can leave out: a method or field behind a new capability flag, which core reads as `false` when your capabilities lack it, or a [reserved field](01-store-contract.md#reserved-fields) you already keep. No required method or flag is added, and `STORE_CONTRACT_VERSION` changes only in a major version. Core lists the versions it accepts in `SUPPORTED_CONTRACT_VERSIONS`, and a store outside them is refused with `StoreContractVersionError` when a queue opens it.
+
+Read the [core changelog](https://github.com/sureq-js/sureq/blob/main/packages/core/CHANGELOG.md) before you upgrade: every change to the store contract is listed there. To take up a new optional flag, implement it, declare it, and pass its gated group.
+
+### An adapter written before the freeze
+
+The freeze added required behaviour without raising `contractVersion`. An adapter written for the first release of the contract still loads, but it is conformant only once it:
+
+- keeps the reserved fields: `tags`, `context`, `codec`, `meta`, `ext` and `missedTicks` on jobs (default `null`), `snoozeCount` on job records (default `0`), and `missed`, `tolerance`, `catchUp`, `startAt`, `endAt`, `limit`, `endedReason` and `ext` on schedules, each stored and returned unchanged, through claim, retry, release, sweep and redrive;
+- rejects every unknown request field and `NewJob` field with `StoreRequestError`, before it changes anything;
+- takes the new request shapes: the release reasons (only `'snooze'` increments `snoozeCount`), `dataVersion` in `update`'s patch, `pausedMs` on the closers, `firstJob` on `putSchedule`, and `fireSchedule` with `jobs`, `bypassOverlap` and `nextRunAt: null`.
+
+The suite's `reserved` group checks all of it and runs for every store, so upgrade `@sureq/store-test`, run it, fix what fails, and publish a new version with the new report. [UPGRADING.md](https://github.com/sureq-js/sureq/blob/main/UPGRADING.md#the-store-contract) lists the change by release.
 
 ## Getting help
 
