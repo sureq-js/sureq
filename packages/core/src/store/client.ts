@@ -1,5 +1,5 @@
 import type { SureQError } from '../errors/base.js';
-import { InvalidOptionError, StoreContractVersionError, StoreError, StoreFormatError, type StoreUnavailableError } from '../errors/catalog.js';
+import { InvalidOptionError, StoreContractVersionError, StoreError, StoreFormatError, StoreUnavailableError } from '../errors/catalog.js';
 import { wrapStoreError } from '../errors/store.js';
 import type { Unsubscribe } from '../events/types.js';
 import { FORMAT_SUPPORT, SUREQ_VERSION, metaError, type FormatSupport } from '../format/support.js';
@@ -28,6 +28,19 @@ const PROBE_TIMEOUT_MIN_MS = 1000;
 const GET_CONCURRENCY = 16;
 /** The default for `storeCallTimeout`. */
 const CALL_TIMEOUT_MS = 30_000;
+
+/** The same store error with `outcomeUnknown: false`, keeping its class family, cause, retryable, operation, job ids and other details. */
+function knownOutcome(err: SureQError): SureQError {
+  if (!(err instanceof StoreError) || !err.outcomeUnknown) return err;
+  const { outcomeUnknown: _drop, operation: _op, retryable: _r, jobId: _j, jobIds: _js, ...details } = (err.details ?? {}) as Record<string, unknown>;
+  const opts = {
+    operation: err.operation, retryable: err.retryable, outcomeUnknown: false, cause: err.cause, details,
+    ...(err.jobId !== undefined && { jobId: err.jobId }), ...(err.jobIds !== undefined && { jobIds: err.jobIds }),
+  };
+  const fixed = err instanceof StoreUnavailableError ? new StoreUnavailableError(err.message, opts) : new StoreError(err.message, opts);
+  if (err.stack !== undefined) fixed.stack = err.stack;
+  return fixed;
+}
 
 /** A connection error: the store could not be reached (any foreign error is wrapped as one). */
 export function isUnavailable(e: unknown): e is StoreUnavailableError {
@@ -285,27 +298,21 @@ export class StoreClient {
    * `add` on the caller's own transaction. It waits for the open and the format check like `call`, but has no deadline
    * (the caller's transaction bounds it) and never starts an outage: a failure is about that transaction, not the
    * store. Every error has `outcomeUnknown: false`, as a failed call leaves the caller's transaction unable to commit the job.
+   * A failure of `open()` or the format check itself is a store failure and is handled as for any call.
    */
   async addInTransaction(scope: Scope, jobs: NewJob[], opts: { atomic?: boolean; transaction: SqlExecutor }): Promise<AddOutcome[]> {
     try {
-      if (!(this.#opened && this.#formatsPassed.has(scope.namespace))) {
-        await this.open();
-        await this.checkFormat(scope.namespace);
-      }
+      await this.#ready(scope.namespace);
       return await this.store.add(scope, jobs, opts);
     } catch (e) {
-      const err = wrapStoreError('add', e);
-      if (err instanceof StoreError && err.outcomeUnknown) {
-        const { cause, details, operation, retryable, jobId, jobIds } = err as StoreError & { cause?: unknown; details?: Record<string, unknown> };
-        const Ctor = err.constructor as new (message: string, o: ConstructorParameters<typeof StoreError>[1]) => StoreError;
-        throw new Ctor(err.message, {
-          operation, retryable, outcomeUnknown: false, cause,
-          ...(jobId !== undefined && { jobId }), ...(jobIds !== undefined && { jobIds }),
-          ...(details !== undefined && { details: Object.fromEntries(Object.entries(details).filter(([k]) => k !== 'outcomeUnknown')) }),
-        });
-      }
-      throw err;
+      throw knownOutcome(wrapStoreError('add', e));
     }
+  }
+
+  /** `undefined` when the store is opened and the namespace format-checked; else a promise of both. */
+  #ready(namespace: string | undefined): Promise<unknown> | undefined {
+    if (this.#opened && (namespace === undefined || this.#formatsPassed.has(namespace))) return undefined;
+    return this.open().then((): unknown => namespace !== undefined && this.checkFormat(namespace));
   }
 
   #send(op: string, args: unknown[]): Promise<unknown> {
@@ -320,7 +327,8 @@ export class StoreClient {
         reject(this.#failed(wrapStoreError(op, new RangeError(`no answer within ${ms} ms`), jobIdOf(args))));
       }, ms);
       let sent: Promise<unknown>;
-      if (this.#opened && (namespace === undefined || this.#formatsPassed.has(namespace))) {
+      const wait = this.#ready(namespace);
+      if (!wait) {
         // Opened and format-checked already: send at once, without waiting on the settled open and check.
         try {
           sent = Promise.resolve(store[op]!.apply(this.store, args));
@@ -328,10 +336,8 @@ export class StoreClient {
           sent = Promise.reject(e);
         }
       } else {
-        sent = this.open()
-          .then((): unknown => namespace !== undefined && this.checkFormat(namespace))
-          // the caller already got the timeout: sending now would make a change nobody waits for
-          .then(() => (expired ? undefined : store[op]!.apply(this.store, args)));
+        // the caller already got the timeout: sending now would make a change nobody waits for
+        sent = wait.then(() => (expired ? undefined : store[op]!.apply(this.store, args)));
       }
       // A late answer or failure, after the deadline, is dropped.
       sent.then(

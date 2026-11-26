@@ -85,4 +85,30 @@ describe('StoreClient.addInTransaction', () => {
     expect(store.opened).toBe(1);
     expect(c.formatOf(SCOPE.namespace)).not.toBeNull();
   });
+
+  it('transaction add: an unavailable error with an unknown outcome is rebuilt with a known one', async () => {
+    const store = new TxStore();
+    const cause = new Error('c');
+    store.failWith = new StoreUnavailableError('x', { operation: 'add', retryable: true, outcomeUnknown: true, cause, details: { extra: 1 } });
+    const c = clientFor(store);
+    const e = (await c.addInTransaction(SCOPE, [job('a')], { transaction: handle }).catch((x: unknown) => x)) as StoreUnavailableError;
+    expect(e).toBeInstanceOf(StoreUnavailableError);
+    expect(e.outcomeUnknown).toBe(false);
+    expect(e.cause).toBe(cause);
+    expect(e.retryable).toBe(true);
+    expect(e.message).toBe('x');
+    expect(e.details).toMatchObject({ extra: 1, operation: 'add', outcomeUnknown: false });
+  });
+
+  it('transaction add: a plain store error with an unknown outcome is rebuilt with a known one', async () => {
+    const store = new TxStore();
+    const cause = new Error('c');
+    store.failWith = new StoreError('y', { operation: 'add', retryable: false, outcomeUnknown: true, cause, jobIds: ['a'] });
+    const c = clientFor(store);
+    const e = (await c.addInTransaction(SCOPE, [job('a')], { transaction: handle }).catch((x: unknown) => x)) as StoreError;
+    expect(e).toBeInstanceOf(StoreError);
+    expect(e).not.toBeInstanceOf(StoreUnavailableError);
+    expect(e).toMatchObject({ outcomeUnknown: false, retryable: false, cause, jobIds: ['a'] });
+    expect(e.details?.['outcomeUnknown']).toBe(false);
+  });
 });
