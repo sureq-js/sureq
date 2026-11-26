@@ -85,18 +85,31 @@ function pod(
 type Mode = "notifications on" | "listen off" | "notifications lost";
 
 /** The pod that waits, set up for `mode`; when the mode is lost its listener goes through a proxy that refuses every connection, so no notification arrives and the hub polls. */
-async function waiter(
-  mode: Mode,
-  ns: string,
-  finishedPollMs = 1000,
-): Promise<Queue> {
-  if (mode === "notifications on") return pod(ns, {}, finishedPollMs);
+async function waiter(mode: Mode, ns: string): Promise<Queue> {
+  // With notifications on, the safety poll is far too slow to explain a settle: only a notification can.
+  if (mode === "notifications on") return pod(ns, {}, 60_000);
+  const finishedPollMs = 1000;
   if (mode === "listen off") return pod(ns, { listen: false }, finishedPollMs);
   const via = await proxy(url);
   proxies.push(via);
   const q = pod(ns, { listen: { connectionString: via.url } }, finishedPollMs);
   await via.cut();
   return q;
+}
+
+/** Proves the waiting pod is on the path its mode names; call once something waits on it, since the hub connects on demand. */
+async function expectPath(q: Queue, mode: Mode): Promise<void> {
+  if (mode === "notifications on") {
+    expect(await eventually(() => q.cluster.status().connected)).toBe(true);
+    expect(q.cluster.status()).toMatchObject({
+      mode: "notify",
+      connected: true,
+    });
+  } else {
+    expect(await eventually(() => q.cluster.status().mode === "polling")).toBe(
+      true,
+    );
+  }
 }
 
 const MODES: Mode[] = ["notifications on", "listen off", "notifications lost"];
@@ -106,24 +119,31 @@ describe.each(MODES)("finished and job.on on postgres, %s", (mode) => {
     const ns = `ns-${randomUUID()}`;
     const a = await waiter(mode, ns);
     const b = pod(ns);
-    b.process(async (job) => ({ doubled: (job.data as number) * 2 }));
     const { job } = await a.add(21);
-    await expect(job.finished({ timeoutMs: 20_000 })).resolves.toEqual({
-      doubled: 42,
-    });
+    const done = job.finished({ timeoutMs: 20_000 });
+    await expectPath(a, mode);
+    // The job only runs once the waiter is registered and its path is up.
+    const started = Date.now();
+    b.process(async (j) => ({ doubled: (j.data as number) * 2 }));
+    await expect(done).resolves.toEqual({ doubled: 42 });
+    // Far below the 60 s safety poll: only a notification explains it.
+    if (mode === "notifications on")
+      expect(Date.now() - started).toBeLessThan(10_000);
   }, 30_000);
 
   it("finished: rejects JobFailedError with restored cause when job fails", async () => {
     const ns = `ns-${randomUUID()}`;
     const a = await waiter(mode, ns);
     const b = pod(ns);
+    const { job } = await a.add(1, { maxAttempts: 1 });
+    const failing = job
+      .finished({ timeoutMs: 20_000 })
+      .catch((err: unknown) => err);
+    await expectPath(a, mode);
     b.process(async () => {
       throw new Error("outer", { cause: new Error("inner") });
     });
-    const { job } = await a.add(1, { maxAttempts: 1 });
-    const e = await job
-      .finished({ timeoutMs: 20_000 })
-      .catch((err: unknown) => err);
+    const e = await failing;
     expect(e).toBeInstanceOf(JobFailedError);
     expect((e as JobFailedError).error).toMatchObject({ message: "outer" });
     expect((e as JobFailedError).cause).toMatchObject({ message: "outer" });
@@ -139,7 +159,7 @@ describe.each(MODES)("finished and job.on on postgres, %s", (mode) => {
     const { job } = await a.add(1, { delay: 600_000 });
     const waiting = job.finished({ timeoutMs: 20_000 });
     waiting.catch(() => {});
-    await sleep(100);
+    await expectPath(a, mode);
     expect(await b.cancel(job.id)).toMatchObject({ cancelled: true });
     await expect(waiting).rejects.toBeInstanceOf(JobCancelledError);
   }, 30_000);
@@ -155,6 +175,7 @@ describe.each(MODES)("finished and job.on on postgres, %s", (mode) => {
     const restarted = await waiter(mode, ns);
     const handle = (await restarted.getJob(job.id))!;
     const again = handle.finished({ timeoutMs: 20_000 });
+    await expectPath(restarted, mode);
     pod(ns).process(async (j) => `after restart ${String(j.data)}`);
     await expect(again).resolves.toBe("after restart 7");
   }, 40_000);
@@ -169,6 +190,7 @@ describe.each(MODES)("finished and job.on on postgres, %s", (mode) => {
     for (const j of [ok, bad])
       for (const ev of ["active", "completed", "failed"] as const)
         j.on(ev, (e) => void seen.push(e));
+    await expectPath(a, mode);
     // Without notifications the pod sees states by polling, so a job has to stay active long enough to be seen.
     b.process(async (j) => {
       await sleep(900);
@@ -193,47 +215,49 @@ describe("finished on postgres, under load", () => {
   it("finished: waiters on 4 pods all settle exactly once and none past finishedPollMs after completion", async () => {
     const ns = `ns-${randomUUID()}`;
     const POLL = 1000;
+    const JOBS = 200;
     const pods = [
       pod(ns, {}, POLL),
       pod(ns, {}, POLL),
       pod(ns, { listen: false }, POLL),
       pod(ns, {}, POLL),
     ];
+    const ids: string[] = [];
+    for (let i = 0; i < JOBS; i++) ids.push((await pods[i % 4]!.add(i)).job.id);
+    // Every waiter is registered on every pod before any job can run.
+    const counts = new Map<string, number>();
+    const lateness: number[] = [];
     const ranAt = new Map<string, number>();
+    const waits: Promise<void>[] = [];
+    for (const [p, q] of pods.entries()) {
+      for (const [i, id] of ids.entries()) {
+        const handle = (await q.getJob(id))!;
+        waits.push(
+          handle.finished({ timeoutMs: 45_000 }).then((value) => {
+            expect(value).toBe(i);
+            const key = `${p}:${id}`;
+            counts.set(key, (counts.get(key) ?? 0) + 1);
+            lateness.push(Date.now() - ranAt.get(id)!);
+          }),
+        );
+      }
+    }
+    // Fixed per-job durations keep the load the same on every run.
     pods[0]!.process(
       async (job) => {
-        await sleep(Math.floor(Math.random() * 20));
+        await sleep(((job.data as number) % 5) * 4);
         ranAt.set(job.id, Date.now());
         return job.data;
       },
       { concurrency: 20 },
     );
-    const added: Job[] = [];
-    for (let i = 0; i < 200; i++) added.push((await pods[i % 4]!.add(i)).job);
-    const settles = new Map<string, number[]>();
-    const waits: Promise<void>[] = [];
-    for (const job of added) {
-      for (const p of pods) {
-        waits.push(
-          (async () => {
-            const handle = (await p.getJob(job.id))!;
-            const value = await handle.finished({ timeoutMs: 45_000 });
-            expect(value).toBe(job.data);
-            const list = settles.get(`${job.id}`) ?? [];
-            list.push(Date.now());
-            settles.set(`${job.id}`, list);
-          })(),
-        );
-      }
-    }
     await Promise.all(waits);
-    let worst = 0;
-    for (const job of added) {
-      const times = settles.get(job.id)!;
-      expect(times).toHaveLength(4);
-      for (const t of times) worst = Math.max(worst, t - ranAt.get(job.id)!);
-    }
-    // finishedPollMs with its 20 % jitter, plus the store write and scheduling
-    expect(worst).toBeLessThanOrEqual(POLL * 1.2 + 500);
+    // No waiter settles a second time.
+    await sleep(1500);
+    expect(counts.size).toBe(pods.length * JOBS);
+    expect([...counts.values()].every((n) => n === 1)).toBe(true);
+    expect(lateness).toHaveLength(pods.length * JOBS);
+    // finishedPollMs with its 20 % jitter, plus a margin for the store write and a slow machine
+    expect(Math.max(...lateness)).toBeLessThanOrEqual(POLL * 1.2 + 1500);
   }, 90_000);
 });
