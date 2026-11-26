@@ -327,7 +327,7 @@ export async function placeOrder(customerId: number, total: number): Promise<num
     await client.query('COMMIT')
     return orderId
   } catch (error) {
-    await client.query('ROLLBACK')
+    await client.query('ROLLBACK').catch(() => {})
     throw error
   } finally {
     client.release()
@@ -335,7 +335,7 @@ export async function placeOrder(customerId: number, total: number): Promise<num
 }
 ```
 
-Pass the client that ran `BEGIN`, never the pool: a pool runs each query as its own transaction and the add throws `InvalidTransactionError`. `added: true` means inserted in your transaction, durable only at commit; `job.finished()` before the commit rejects `JobNotFoundError`. Await each add before your next query on that client, and give the pool a spare client. A merge function as `onDuplicate` is refused with `transaction`, and `addBulk` takes `transaction` in its second argument, not on items.
+Pass the client that ran `BEGIN`, never the pool: a pool runs each query as its own transaction and the add throws `InvalidTransactionError`. `added: true` means inserted in your transaction, durable only at commit; `job.finished()` before the commit rejects `JobNotFoundError`. Await each add before your next query on that client, pass the same handle object to every add on it (not a new wrapper per call), and give the pool a spare client. A merge function as `onDuplicate` is refused with `transaction`, and `addBulk` takes `transaction` in its second argument, not on items.
 
 ### A health endpoint
 

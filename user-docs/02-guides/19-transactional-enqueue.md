@@ -29,7 +29,7 @@ async function placeOrder(customerId: number, total: number): Promise<number> {
     await client.query('COMMIT')
     return orderId
   } catch (error) {
-    await client.query('ROLLBACK')
+    await client.query('ROLLBACK').catch(() => {})
     throw error
   } finally {
     client.release()
@@ -83,9 +83,11 @@ Adds on one client run one after another. Each runs inside a savepoint (`SAVEPOI
 
 Do not send your own queries on the client while an add is in flight. They can land inside the savepoint, and if the add fails they are undone with it. Always `await` the add before the next statement.
 
+SureQ knows a connection by the handle object you pass, not by the connection behind it. Pass the same object for every add on one connection: the `pg` client itself, or one wrapper you create once per transaction. A new wrapper on every call, such as `{ query: (text, values) => trx.raw(text, values) }` written inline for Knex or Kysely, looks like a new connection each time. The adds are then not run one at a time, so two adds awaited together can undo each other's work, and the handle is checked again on every add.
+
 ## Timeouts and isolation
 
-- Your `statement_timeout` and `lock_timeout` apply to the add. SureQ's `storeCallTimeout` does not cut it off. A timeout rolls the savepoint back, leaves your transaction usable, and surfaces as `StoreUnavailableError`. A deadlock (`40P01`) or serialization failure (`40001`) does the same.
+- Your `statement_timeout` and `lock_timeout` apply to the add. SureQ's `storeCallTimeout` does not cut it off. A timeout rolls the savepoint back, leaves your transaction usable, and surfaces as `StoreUnavailableError`. A deadlock (`40P01`) or serialization failure (`40001`) also surfaces as `StoreUnavailableError`, but your transaction cannot go on after it: roll back and run the whole transaction again.
 - A transactional add is not held or resent while the store is unreachable, and it never marks the store disconnected. It either runs on your connection or fails.
 - `SERIALIZABLE` and `REPEATABLE READ` work. Under them the first add to a queue that has never been used may fail once with a retryable `StoreUnavailableError`; run the transaction again. A serialization failure at `COMMIT` rolls the job back with the rest of the transaction.
 
@@ -93,7 +95,7 @@ Do not send your own queries on the client while an add is in flight. They can l
 
 The role that runs the transaction needs the same grants on the SureQ schema as the role that runs the store. A missing grant is a `StoreError` (`42501`).
 
-The first transactional add to a new queue creates the queue's metadata row. SureQ does that on the store's own pool, in its own statement, so other adds to that queue do not wait for your transaction. It waits at most one second for a free pool client. If none is free, it creates the row inside your transaction, and other adds to that queue then wait until your transaction ends. An empty queue row stays after a rollback. This is why the pool in the example is larger than one.
+The first transactional add to a new queue creates the queue's metadata row. SureQ does that on the store's own pool, in its own statement, so other adds to that queue do not wait for your transaction. It waits at most one second for a free pool client, and at most one second for a lock on the row. If neither comes in time, it creates the row inside your transaction, and other adds to that queue then wait until your transaction ends. An empty queue row stays after a rollback. This is why the pool in the example is larger than one.
 
 ## The handle check
 
@@ -102,3 +104,8 @@ The first time you pass a given client, SureQ checks that it can see the store's
 ## Keep transactions short
 
 A job added in a long transaction gets its change order when it is inserted, not when you commit. Workers and `NOTIFY` do not care, but the polling fallback of cluster events can miss a job that commits after its lookback window. See [Known limits](../05-operations/04-known-limits.md).
+
+The locks an add takes last until your transaction ends:
+
+- A job row the add meets stays locked until you commit or roll back: a job with the same id, or an active job holding the same `singletonKey`. A worker's renew, complete or fail on that job waits for your transaction, and a long transaction can cost a running job its lease.
+- `queue.obliterate()` waits for every open transaction that added to the queue. Pausing and resuming the queue do not wait.
