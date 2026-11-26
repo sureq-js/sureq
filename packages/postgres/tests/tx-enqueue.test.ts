@@ -107,6 +107,7 @@ describe('add on a caller transaction', () => {
       const err = await queue.add({ n: 1 }, { transaction: pool }).catch((e: unknown) => e);
       expect(err).toBeInstanceOf(InvalidTransactionError);
       expect((err as InvalidTransactionError).reason).toBe('no-transaction');
+      // InvalidTransactionError is no StoreError and carries no outcomeUnknown: it must not claim an unknown outcome
       expect((err as { outcomeUnknown?: unknown }).outcomeUnknown).not.toBe(true);
       expect((await store.counts(s)).waiting).toBe(0);
     } finally {
@@ -204,5 +205,49 @@ describe('add on a caller transaction', () => {
     await tx1.end('ROLLBACK');
     await tx2.end('COMMIT');
     expect(await visible(s, other.id)).toBe(true);
+  });
+
+  it("txenqueue: a first add on a pool's only client goes ahead on the caller's transaction", async () => {
+    const small = new pg.Pool({ connectionString: url, max: 1 });
+    small.on('error', () => {});
+    const own = new PostgresStore({ pool: small, schema, listen: false });
+    await own.open();
+    const s = scope();
+    const held = await small.connect();
+    try {
+      await held.query('BEGIN');
+      const x = job();
+      const started = Date.now();
+      const [out] = await own.add(s, [x], { transaction: held });
+      expect(out?.status).toBe('added');
+      expect(Date.now() - started).toBeLessThan(5000);
+      await held.query('COMMIT');
+    } finally {
+      held.release();
+    }
+    try {
+      expect((await own.counts(s)).waiting).toBe(1);
+    } finally {
+      await own.close();
+      await small.end();
+    }
+  });
+
+  it('txenqueue: an add after an obliterate does not hold the queue row', async () => {
+    const s = scope();
+    const first = await begin();
+    await addOn(s, [job()], first.c);
+    await first.end('COMMIT');
+    for (;;) if ((await store.obliterate(s, { force: true, limit: 100 })).done) break;
+    const tx = await begin();
+    try {
+      await addOn(s, [job()], tx.c);
+      const plain = store.add(s, [job()]);
+      const late = sleep(2000).then(() => 'waited' as const);
+      expect(await Promise.race([plain.then(() => 'done' as const), late])).toBe('done');
+    } finally {
+      await tx.end('COMMIT');
+    }
+    expect((await store.counts(s)).waiting).toBe(2);
   });
 });

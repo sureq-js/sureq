@@ -77,8 +77,8 @@ export class PostgresStore implements Store {
   #listener: Listener | undefined;
   /** Set while the store publishes event records: from the latest `open`, off by default. */
   #events: EventConfig | undefined;
-  /** The database the store works on, read by the first add on a caller's transaction. */
-  #database: Promise<string> | undefined;
+  /** The database the store works on, read by `open`: a caller's transaction handle must be on it. */
+  #database = '';
   /** Caller transaction handles found to be on this store's database and schema. */
   readonly #checked = new WeakSet<object>();
 
@@ -124,14 +124,16 @@ export class PostgresStore implements Store {
     const opts = this.#opts;
     const owned = opts.pool === undefined;
     const pool = opts.pool ?? createPool(opts as ResolvedOptions & { connectionString: string });
+    let database: string;
     try {
-      let row: { version: number; sync: string } | undefined;
+      let row: { version: number; sync: string; db: string } | undefined;
       try {
         const result = await query(
           pool,
-          `SELECT current_setting('server_version_num')::int AS version, current_setting('synchronous_commit') AS sync`,
+          `SELECT current_setting('server_version_num')::int AS version, current_setting('synchronous_commit') AS sync,
+             current_database() AS db`,
         );
-        row = result.rows[0] as { version: number; sync: string } | undefined;
+        row = result.rows[0] as { version: number; sync: string; db: string } | undefined;
       } catch (error) {
         throw mapPgError(error, 'open', false);
       }
@@ -143,11 +145,13 @@ export class PostgresStore implements Store {
           message: 'synchronous_commit is off: a write the store acknowledged can be lost if the server crashes',
         });
       }
+      database = String(row?.db);
       await verify({ pool, schema: opts.schema });
     } catch (error) {
       if (owned) await pool.end().catch(() => {});
       throw error;
     }
+    this.#database = database;
     this.#pool = pool;
     this.#wake = new WakeCoalescer(pool, opts.wakeCoalesceMs);
     pools.set(this, pool);
@@ -221,21 +225,9 @@ export class PostgresStore implements Store {
     const maxIdBytes = this.capabilities.limits.maxIdBytes;
     const ctx = {
       pool, schema, clock, finalsTtlMs, maxIdBytes, ensured: this.#ensured, wake: this.#wake!, events: this.#events,
-      database: () => this.#databaseName(pool), checked: this.#checked,
+      database: this.#database, checked: this.#checked,
     };
     return add(ctx, scope, jobs, opts);
-  }
-
-  /** The store's database name, read once; a failed read is tried again by the next call. */
-  #databaseName(pool: Pool): Promise<string> {
-    this.#database ??= query(pool, 'SELECT current_database() AS db').then(
-      (result) => String(result.rows[0]?.['db']),
-      (error: unknown) => {
-        this.#database = undefined;
-        throw error;
-      },
-    );
-    return this.#database;
   }
   /**
    * Claims up to `limit` effective waiting jobs (due delayed ones included) by priority then `seq`, in one statement

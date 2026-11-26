@@ -27,8 +27,8 @@ export interface AddContext {
   wake: WakeCoalescer;
   /** Set when the store publishes event records. */
   events?: EventConfig | undefined;
-  /** The store's database name, read once. */
-  database: () => Promise<string>;
+  /** The store's database name, read by `open`. */
+  database: string;
   /** Caller transaction handles already found to be on the store's database and schema. */
   checked: WeakSet<object>;
 }
@@ -40,6 +40,9 @@ export const MAX_TRIES = 5;
 
 /** Thrown inside the slow path when a concurrent add won a race; the whole add is tried again. */
 class Retry extends Error {}
+
+/** Thrown by `readAndPlan` told not to insert a missing queue row: the read found none. */
+export class MissingQueueRow extends Error {}
 
 /**
  * Inserts jobs under the duplicate rules (`onDuplicate`, `uniqueWhile`, `singletonKey`), one outcome per input in
@@ -337,7 +340,8 @@ export async function insertScheduled(
 /**
  * Reads every row of the scope with one of the inputs' ids or holding one of their keys, with store time and the
  * obliterate marker, and plans the add over them. `lock`: inside the transaction, the rows `FOR UPDATE` and the queue
- * row `FOR SHARE` (an obliterate waits for this add, a later add sees its marker); a missing queue row is inserted.
+ * row `FOR SHARE` (an obliterate waits for this add, a later add sees its marker); a missing queue row is inserted,
+ * or with `insertQueue: false` reported by throwing `MissingQueueRow`.
  */
 export async function readAndPlan(
   ctx: TxContext,
@@ -346,6 +350,7 @@ export async function readAndPlan(
   jobs: readonly NewJob[],
   atomic: boolean,
   lock: boolean,
+  insertQueue = true,
 ): Promise<Planned> {
   const { schema } = ctx;
   const ids = jobs.map((j) => j.id);
@@ -368,6 +373,7 @@ export async function readAndPlan(
   };
   let rows = await read();
   if (lock && rows[0]!['queue_obliterating'] === null) {
+    if (!insertQueue) throw new MissingQueueRow();
     const ensure: unknown[] = [scope.namespace, scope.queue];
     await db.query(
       `WITH ${clockCte(ensure, ctx.clock)} INSERT INTO ${ts(schema, 'queues')} (namespace, queue, updated_at)

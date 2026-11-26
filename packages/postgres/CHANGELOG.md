@@ -37,4 +37,5 @@ First release of the Postgres store.
   handle outside a transaction is `InvalidTransactionError` `no-transaction`, an already aborted transaction a
   `StoreError`. A failure rolls the savepoint back and leaves your transaction usable; a timeout of yours or a
   serialization failure or deadlock is a `StoreUnavailableError` and is not retried inside your transaction. A
-  missing queue row is created on the store's own pool, so other adds to the queue never wait on your transaction.
+  missing queue row is created on the store's own pool, so other adds to the queue do not wait on your transaction;
+  when the pool has no client free within a second (your handle may be its last), it is created on your handle.
