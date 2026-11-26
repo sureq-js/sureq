@@ -19,15 +19,24 @@ const RELEASE = 'RELEASE SAVEPOINT sureq_add';
 const ROLLBACK_TO = 'ROLLBACK TO SAVEPOINT sureq_add';
 /**
  * How long a transactional add waits for a client of the store's pool to insert a missing queue row. The caller's
- * handle may be the pool's last client, so the wait is bounded and the row is then inserted on the handle instead.
+ * handle may be the pool's last client, so the wait is bounded and the row is then inserted on the handle instead. The
+ * insert's own wait on a lock is bounded the same.
  */
 export const QUEUE_ROW_ACQUIRE_MS = 1000;
+const LOCK_TIMEOUT = '55P03';
 
 /**
  * The last add queued on each handle. Two adds on one connection would interleave their savepoint statements, and the
  * release or rollback of one would take the other's work with it, so the adds on a handle run one at a time.
  */
 const chains = new WeakMap<object, Promise<unknown>>();
+
+/**
+ * The queue rows each handle inserted itself, by schema and scope. The caller's transaction already sees such a row,
+ * and the store's pool would wait on it until that transaction ends, which it cannot while it awaits this add, so a
+ * later add on the handle does not insert it on the pool again.
+ */
+const insertedOn = new WeakMap<object, Set<string>>();
 
 /**
  * Adds jobs on the caller's transaction `handle`, under the savepoint `sureq_add`, after the adds already queued on it.
@@ -53,7 +62,7 @@ async function addOnHandle(ctx: AddContext, handle: SqlExecutor, scope: Scope, j
     await handle.query(SAVEPOINT);
     saved = true;
     if (!ctx.checked.has(handle)) await checkHandle(ctx, handle);
-    const planned = await planAndWrite(ctx, handle, scope, jobs, atomic);
+    const { planned, onHandle } = await planAndWrite(ctx, handle, scope, jobs, atomic);
     const outcomes = answer(planned, jobs);
     if (planned.plan.rejectedAt !== undefined) {
       // an atomic add with a rejection keeps nothing; its writes were made only to number the answer
@@ -66,6 +75,11 @@ async function addOnHandle(ctx: AddContext, handle: SqlExecutor, scope: Scope, j
       if (makesClaimable(planned.plan)) await wakeIn(handle, channelName(scope.namespace, scope.queue));
     }
     await handle.query(RELEASE);
+    if (onHandle && planned.plan.rejectedAt === undefined) {
+      const keys = insertedOn.get(handle) ?? new Set<string>();
+      keys.add(rowKey(ctx, scope));
+      insertedOn.set(handle, keys);
+    }
     return outcomes;
   } catch (error) {
     if (saved) {
@@ -92,13 +106,21 @@ async function checkHandle(ctx: AddContext, handle: SqlExecutor): Promise<void> 
  * The queue row is made sure of on the store's pool first (`ensureQueueRow`), so the caller's transaction never holds
  * a new queue row that every other add to the queue would wait on. When the read finds no row all the same (an
  * obliterate deleted it since the queue was marked), the savepoint is rolled back and the row ensured again. Only when
- * the pool gave no client in time, or the row is still missing, is it inserted on the handle.
+ * the pool gave no client in time, its insert waited too long on a lock, or the row is still missing, is it inserted
+ * on the handle. A row the handle inserted is not ensured on the pool again: the pool would wait on it. The queue row
+ * is read `FOR KEY SHARE`, as a claim reads it, since the lock lasts as long as the caller's transaction.
  *
  * A holder a concurrent transaction committed after the read makes the write fail on a unique index: the savepoint is
  * rolled back (and kept) and the add planned again over what is now committed. A serialization failure or deadlock is
  * never retried here: it is the caller's transaction to try again. Every try counts against MAX_TRIES.
  */
-async function planAndWrite(ctx: AddContext, handle: SqlExecutor, scope: Scope, jobs: readonly NewJob[], atomic: boolean): Promise<Planned> {
+async function planAndWrite(
+  ctx: AddContext,
+  handle: SqlExecutor,
+  scope: Scope,
+  jobs: readonly NewJob[],
+  atomic: boolean,
+): Promise<{ planned: Planned; onHandle: boolean }> {
   const key = `${scope.namespace}\u0000${scope.queue}`;
   let pooled = false;
   let insertOnHandle = false;
@@ -107,12 +129,13 @@ async function planAndWrite(ctx: AddContext, handle: SqlExecutor, scope: Scope, 
     if (await ensureQueueRow(ctx, scope)) ctx.ensured.add(key);
     else insertOnHandle = true;
   };
-  if (!ctx.ensured.has(key)) await ensure();
+  // a row this handle inserted is seen by the read; if it is gone (rolled back), the read reports it missing
+  if (!ctx.ensured.has(key) && insertedOn.get(handle)?.has(rowKey(ctx, scope)) !== true) await ensure();
   for (let attempt = 1; ; attempt++) {
     try {
-      const planned = await readAndPlan(ctx, handle, scope, jobs, atomic, true, insertOnHandle);
+      const planned = await readAndPlan(ctx, handle, scope, jobs, atomic, true, insertOnHandle, 'FOR KEY SHARE');
       if (needsWrite(planned)) await writePlan(ctx, handle, scope, planned.plan, planned.now);
-      return planned;
+      return { planned, onHandle: insertOnHandle };
     } catch (error) {
       const missing = error instanceof MissingQueueRow;
       if (!missing && !isHolderConflict(error)) throw error;
@@ -122,6 +145,7 @@ async function planAndWrite(ctx: AddContext, handle: SqlExecutor, scope: Scope, 
       });
       if (missing) {
         ctx.ensured.delete(key);
+        insertedOn.get(handle)?.delete(rowKey(ctx, scope));
         if (pooled) insertOnHandle = true;
         else await ensure();
       }
@@ -136,10 +160,15 @@ async function planAndWrite(ctx: AddContext, handle: SqlExecutor, scope: Scope, 
   }
 }
 
+function rowKey(ctx: AddContext, scope: Scope): string {
+  return `${ctx.schema}\u0000${scope.namespace}\u0000${scope.queue}`;
+}
+
 /**
- * Inserts the queue's row, when missing, in autocommit on the store's pool; true once it exists. False when no client
- * arrived within QUEUE_ROW_ACQUIRE_MS (one that arrives later is released at once): the caller then inserts the row on
- * its handle.
+ * Inserts the queue's row, when missing, in a short transaction on the store's pool; true once it exists. False when no
+ * client arrived within QUEUE_ROW_ACQUIRE_MS (one that arrives later is released at once), or when the insert waited
+ * that long on a lock (a row an open transaction inserted, perhaps the caller's own): the caller then inserts the row
+ * on its handle. The lock timeout is set on the pool's own connection, for that transaction only.
  *
  * Under READ COMMITTED each later statement on the handle sees the committed row. Under REPEATABLE READ or
  * SERIALIZABLE the caller's snapshot may predate it: the read then finds no row, and the insert on the handle may fail
@@ -149,28 +178,42 @@ async function planAndWrite(ctx: AddContext, handle: SqlExecutor, scope: Scope, 
  * here with nothing sent on the caller's transaction.
  */
 async function ensureQueueRow(ctx: AddContext, scope: Scope): Promise<boolean> {
+  let client: pg.PoolClient | undefined;
   try {
-    const client = await acquire(ctx.pool, QUEUE_ROW_ACQUIRE_MS);
-    if (client === undefined) return false;
-    let broken = false;
-    try {
-      const params: unknown[] = [scope.namespace, scope.queue];
-      await retryConflict(() =>
-        client.query(
-          `WITH ${clockCte(params, ctx.clock)} INSERT INTO ${ts(ctx.schema, 'queues')} (namespace, queue, updated_at)
-           SELECT $1, $2, t FROM c ON CONFLICT DO NOTHING`,
-          params,
-        ),
-      );
-    } catch (error) {
-      broken = true;
-      throw error;
-    } finally {
-      client.release(broken);
-    }
-    return true;
+    client = await acquire(ctx.pool, QUEUE_ROW_ACQUIRE_MS);
   } catch (error) {
     throw mapPgError(error, OP, false);
+  }
+  if (client === undefined) return false;
+  const c = client;
+  let broken = false;
+  const insert = async (): Promise<void> => {
+    try {
+      await c.query('BEGIN');
+      await c.query(`SET LOCAL lock_timeout = '${QUEUE_ROW_ACQUIRE_MS}ms'`);
+      const params: unknown[] = [scope.namespace, scope.queue];
+      await c.query(
+        `WITH ${clockCte(params, ctx.clock)} INSERT INTO ${ts(ctx.schema, 'queues')} (namespace, queue, updated_at)
+         SELECT $1, $2, t FROM c ON CONFLICT DO NOTHING`,
+        params,
+      );
+      await c.query('COMMIT');
+    } catch (error) {
+      // a rollback that fails means the connection is gone: it is not given back to the pool
+      await c.query('ROLLBACK').catch(() => {
+        broken = true;
+      });
+      throw error;
+    }
+  };
+  try {
+    await retryConflict(insert);
+    return true;
+  } catch (error) {
+    if (!broken && (error as { code?: unknown }).code === LOCK_TIMEOUT) return false;
+    throw mapPgError(error, OP, false);
+  } finally {
+    c.release(broken);
   }
 }
 

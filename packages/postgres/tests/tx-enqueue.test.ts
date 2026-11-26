@@ -4,6 +4,7 @@ import pg from 'pg';
 import { InvalidTransactionError, Queue, StoreError, StoreUnavailableError } from '@sureq/core';
 import type { AddOutcome, NewJob, Scope, SqlExecutor } from '@sureq/core';
 import { migrate } from '../src/migrations/runner.js';
+import { QUEUE_ROW_ACQUIRE_MS } from '../src/ops/add-tx.js';
 import { channelName } from '../src/sql/ident.js';
 import { PostgresStore } from '../src/index.js';
 import { dropSchema, freshSchema, pgUrl } from './helpers/pg.js';
@@ -231,6 +232,104 @@ describe('add on a caller transaction', () => {
       await own.close();
       await small.end();
     }
+  });
+
+  it('txenqueue: a later add after the queue row went in on the handle does not wait on that row', async () => {
+    const small = new pg.Pool({ connectionString: url, max: 2 });
+    small.on('error', () => {});
+    const own = new PostgresStore({ pool: small, schema, listen: false });
+    await own.open();
+    const s = scope();
+    const held = await small.connect();
+    const other = await small.connect();
+    let released = false;
+    try {
+      await held.query('BEGIN');
+      const x = job();
+      expect((await own.add(s, [x], { transaction: held }))[0]?.status).toBe('added');
+      // a client is free again: the store's pool would now wait on the row the caller's transaction inserted
+      other.release();
+      released = true;
+      const y = job();
+      const started = Date.now();
+      expect((await own.add(s, [y], { transaction: held }))[0]?.status).toBe('added');
+      expect(Date.now() - started).toBeLessThan(QUEUE_ROW_ACQUIRE_MS);
+      await held.query('COMMIT');
+    } finally {
+      if (!released) other.release();
+      held.release();
+    }
+    try {
+      expect((await own.counts(s)).waiting).toBe(2);
+    } finally {
+      await own.close();
+      await small.end();
+    }
+  });
+
+  it("txenqueue: the store's queue-row insert gives up on a row the caller's transaction holds", async () => {
+    const small = new pg.Pool({ connectionString: url, max: 2 });
+    small.on('error', () => {});
+    const own = new PostgresStore({ pool: small, schema, listen: false });
+    await own.open();
+    const s = scope();
+    const held = await small.connect();
+    const other = await small.connect();
+    let released = false;
+    try {
+      await held.query('BEGIN');
+      // two handle objects on one connection: the second knows nothing of what the first inserted
+      const first: SqlExecutor = { query: (t, v) => held.query(t, v) };
+      const second: SqlExecutor = { query: (t, v) => held.query(t, v) };
+      expect((await own.add(s, [job()], { transaction: first }))[0]?.status).toBe('added');
+      other.release();
+      released = true;
+      const started = Date.now();
+      expect((await own.add(s, [job()], { transaction: second }))[0]?.status).toBe('added');
+      expect(Date.now() - started).toBeLessThan(5000);
+      await held.query('COMMIT');
+    } finally {
+      if (!released) other.release();
+      held.release();
+    }
+    try {
+      expect((await own.counts(s)).waiting).toBe(2);
+      // the client that gave up went back to the pool usable
+      await expect(small.query('SELECT 1')).resolves.toBeTruthy();
+    } finally {
+      await own.close();
+      await small.end();
+    }
+  });
+
+  it('txenqueue: an open transaction that added to a queue does not hold up its pause or resume', async () => {
+    const s = scope();
+    const queue = new Queue(s.queue, { store, namespace: s.namespace, logger: false });
+    const tx = await begin();
+    try {
+      await queue.add({ n: 1 }, { transaction: tx.c });
+      const late = sleep(2000).then(() => 'waited' as const);
+      expect(await Promise.race([queue.pause().then(() => 'done' as const), late])).toBe('done');
+      expect(await Promise.race([queue.resume().then(() => 'done' as const), late])).toBe('done');
+    } finally {
+      await tx.end('COMMIT');
+      await queue.close();
+    }
+    expect((await store.counts(s)).waiting).toBe(1);
+  });
+
+  it('txenqueue: an obliterate waits for an open transaction that added to the queue', async () => {
+    const s = scope();
+    const tx = await begin();
+    await addOn(s, [job()], tx.c);
+    let settled = false;
+    const wiping = store.obliterate(s, { force: true, limit: 100 }).finally(() => (settled = true));
+    await sleep(300);
+    expect(settled).toBe(false);
+    await tx.end('COMMIT');
+    await wiping;
+    for (;;) if ((await store.obliterate(s, { force: true, limit: 100 })).done) break;
+    expect((await store.counts(s)).waiting).toBe(0);
   });
 
   it('txenqueue: an add after an obliterate does not hold the queue row', async () => {

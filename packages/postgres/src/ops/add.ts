@@ -341,7 +341,9 @@ export async function insertScheduled(
  * Reads every row of the scope with one of the inputs' ids or holding one of their keys, with store time and the
  * obliterate marker, and plans the add over them. `lock`: inside the transaction, the rows `FOR UPDATE` and the queue
  * row `FOR SHARE` (an obliterate waits for this add, a later add sees its marker); a missing queue row is inserted,
- * or with `insertQueue: false` reported by throwing `MissingQueueRow`.
+ * or with `insertQueue: false` reported by throwing `MissingQueueRow`. `queueLock: 'FOR KEY SHARE'`, for an add whose
+ * locks last as long as the caller's transaction: an obliterate (`FOR UPDATE`) still waits for it, a pause or resume
+ * does not.
  */
 export async function readAndPlan(
   ctx: TxContext,
@@ -351,6 +353,7 @@ export async function readAndPlan(
   atomic: boolean,
   lock: boolean,
   insertQueue = true,
+  queueLock: 'FOR SHARE' | 'FOR KEY SHARE' = 'FOR SHARE',
 ): Promise<Planned> {
   const { schema } = ctx;
   const ids = jobs.map((j) => j.id);
@@ -360,7 +363,7 @@ export async function readAndPlan(
     const clock = clockCte(params, ctx.clock);
     const result = await db.query(
       `WITH ${clock},
-         q AS (SELECT obliterating FROM ${ts(schema, 'queues')} WHERE namespace = $1 AND queue = $2${lock ? ' FOR SHARE' : ''}),
+         q AS (SELECT obliterating FROM ${ts(schema, 'queues')} WHERE namespace = $1 AND queue = $2${lock ? ` ${queueLock}` : ''}),
          j AS (SELECT ${jobColumnsAt('(SELECT t FROM c)')} FROM ${ts(schema, 'jobs')}
                WHERE namespace = $1 AND queue = $2 AND NOT superseded
                  AND (id = ANY($3::text[]) OR (singleton_held AND singleton_key = ANY($4::text[])))
