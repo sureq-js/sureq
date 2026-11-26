@@ -57,6 +57,27 @@ Some tests are reported as skipped on purpose:
   user-visible change gets a line in the changelog of the package it changes. Planning documents are kept outside the
   repository.
 
+## Store contract versioning
+
+The store contract (`Store`, `StoreCapabilities`, the request and record types, and `SqlExecutor`) is frozen at
+`contractVersion` 1. Stores written against it keep working with every 1.x core, so a change to the contract follows
+these rules:
+
+- **Add only what an existing store can leave out.** A new method or request field is either gated by a new
+  capability flag (core reads a flag a store's capabilities object lacks as `false`, and degrades or throws
+  `CapabilityError` without it), emulated by core from existing methods when the store lacks a native version, or
+  carried in a reserved field that stores already store and return unchanged.
+- **No new required method or required capability flag in 1.x.** The flags a store must declare stay the ones it
+  must declare today; every flag added since is optional.
+- **`contractVersion` changes only in a major release.** Changing a method's meaning, removing a method, making an
+  optional field required or tightening a rule is breaking: it needs a major core version and a new
+  `contractVersion`, and core may accept the old and new versions side by side for a deprecation period.
+- **Stores reject unknown fields.** A request or `NewJob` field a store does not know is refused with
+  `StoreRequestError`, never ignored, so a store cannot silently drop a field core relies on. The conformance suite
+  checks it.
+
+A contract change comes with a conformance test in `@sureq/store-test`, gated by its flag when it is optional.
+
 ## Releases
 
 Each package under `packages/` is versioned and published on its own. A change to `@sureq/core` does not republish

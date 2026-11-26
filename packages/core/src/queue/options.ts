@@ -42,7 +42,7 @@ export interface QueueOptions<D = unknown> extends TimeoutOptions, ShutdownOptio
   uniqueWhile?: 'pending' | 'retained';
   /**
    * Any object implementing the store contract, shareable between queues. Default: a private MemoryStore owned by this queue.
-   * @beta The store contract is experimental until 1.1: a custom store may change in a minor release.
+   * @public
    */
   store?: Store;
   /** Isolates apps or environments sharing one store. Default `'default'`. */
@@ -679,7 +679,7 @@ export interface AddOptions<D = unknown> extends TimeoutOptions {
    * Run the insert inside this open transaction on the store's database; the job exists only once it commits. Needs the
    * store's `externalTransaction`. Not with a merge function as `onDuplicate`, and not on an `addBulk` input (give it
    * in the call's options). No local `added` or `duplicate` event is emitted for it, and the outage gate never holds it.
-   * @beta The handle's type belongs to the store contract, which is experimental.
+   * @public
    */
   transaction?: SqlExecutor | undefined;
 }
@@ -740,7 +740,7 @@ export interface BulkOptions {
   /**
    * Run the insert inside this open transaction on the store's database; the job exists only once it commits. Needs the
    * store's `externalTransaction`. For the whole call: no input may carry its own.
-   * @beta The handle's type belongs to the store contract, which is experimental.
+   * @public
    */
   transaction?: SqlExecutor | undefined;
 }
@@ -1152,7 +1152,7 @@ export type ProducerOptions<D = unknown> = Pick<
   /** Cluster events: `publish` (default true), `pollIntervalMs` and `finishedPollMs` apply to a producer; `subscribe` and `progressThrottleMs` do not. */
   events?: Pick<EventsOptions, 'publish' | 'pollIntervalMs' | 'finishedPollMs'>;
   /**
-   * @beta The store contract is experimental until 1.1.
+   * @public
    */
   store: Store;
   /** @internal Test seam for reconnect jitter; default Math.random. */

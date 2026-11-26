@@ -59,7 +59,8 @@ describe('report', () => {
     expect(bad.report.skippedGroups).toContain('claim');
     expect(bad.report.conformant).toBe(false);
     const ok = await run({ skip: ['capabilities:notify'] }, [green, lease]);
-    expect(ok.report.skippedGroups).toEqual(['capabilities:notify']);
+    // the memory store is not durable, so the harness's gated durable check is listed too
+    expect(ok.report.skippedGroups).toEqual(['capabilities:notify', 'capabilities:durable']);
     expect(ok.report.modes).toEqual({ clock: 'real', lease: 'real', rest: 'fake' });
     expect(ok.report.conformant).toBe(true);
   });
@@ -78,9 +79,10 @@ describe('report', () => {
     expect(eventTitles).toHaveLength(11);
     expect(eventTitles.filter((t) => gated.out.results[t] !== 'skip'), 'every events and changefeed test is skipped').toEqual([]);
     expect(gated.report.failed).toBe(0);
+    expect(gated.report.skippedGroups).toEqual(expect.arrayContaining(['capabilities:events', 'capabilities:changeFeed']));
     expect(gated.report.conformant).toBe(true);
     const named = await run({ createStore, skip: ['capabilities:events', 'capabilities:changeFeed'] }, groups);
-    expect(named.report.skippedGroups).toEqual(['capabilities:events', 'capabilities:changeFeed']);
+    expect(named.report.skippedGroups).toEqual(['capabilities:events', 'capabilities:changeFeed', 'capabilities:durable']);
     expect(named.report.conformant).toBe(true);
   });
 

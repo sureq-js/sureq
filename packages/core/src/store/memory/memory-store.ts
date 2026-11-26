@@ -136,7 +136,7 @@ const UNSAFE_KEYS = ['state', 'lease', 'token', 'rev', 'crashCount', 'maxAttempt
 /**
  * The built-in in-memory store. Every operation is one synchronous critical section inside an
  * async method.
- * @beta It implements the store contract, which is experimental until 1.1.
+ * @public
  */
 export class MemoryStore implements Store {
   /** The contract version this store implements: `STORE_CONTRACT_VERSION`. */
@@ -169,7 +169,7 @@ export class MemoryStore implements Store {
    * Start serving calls. Nothing to connect to; calls before `open` throw `StoreRequestError`.
    * `publish` (default `false`) turns event publishing on; `podId` (default `'memory'`, at most 200 UTF-8 bytes) is
    * stamped on every event.
-   * @beta
+   * @public
    */
   async open(opts?: StoreOpenOptions): Promise<void> {
     return this.#run('open', () => {
@@ -181,7 +181,7 @@ export class MemoryStore implements Store {
 
   /**
    * Stops serving calls and drops every subscription; the data stays (the store object is the database).
-   * @beta
+   * @public
    */
   async close(): Promise<void> {
     return this.#run('close', () => {
@@ -193,7 +193,7 @@ export class MemoryStore implements Store {
 
   /**
    * Store time in integer ms; never goes backwards.
-   * @beta
+   * @public
    */
   async now(): Promise<number> {
     return this.#run('now', () => {
@@ -205,7 +205,7 @@ export class MemoryStore implements Store {
   /**
    * Insert jobs in input order under the duplicate rules (`onDuplicate`, `uniqueWhile`). A finished record
    * whose id is reused moves to `id#<seq>`, where nothing reads it. `atomic`: a rejected input writes nothing.
-   * @beta
+   * @public
    */
   async add(scope: Scope, jobs: NewJob[], opts?: { atomic?: boolean }): Promise<AddOutcome[]> {
     return this.#run('add', () => this.#add(scope, jobs, opts));
@@ -213,7 +213,7 @@ export class MemoryStore implements Store {
 
   /**
    * One job by id, or null.
-   * @beta
+   * @public
    */
   async get(scope: Scope, id: string): Promise<JobRecord | null> {
     return this.#run('get', () => this.#get(scope, id));
@@ -221,7 +221,7 @@ export class MemoryStore implements Store {
 
   /**
    * One state's records, paged, by `orderBy` (default `seq`); ties by `seq` in the same direction.
-   * @beta
+   * @public
    */
   async list(scope: Scope, req: ListRequest | ListByIdsRequest): Promise<JobRecord[]> {
     return this.#run('list', () => this.#list(scope, req));
@@ -229,7 +229,7 @@ export class MemoryStore implements Store {
 
   /**
    * Jobs per state (due delayed jobs count as waiting); `blocked` is every waiting job while paused.
-   * @beta
+   * @public
    */
   async counts(scope: Scope): Promise<JobCounts> {
     return this.#run('counts', () => this.#counts(scope));
@@ -240,7 +240,7 @@ export class MemoryStore implements Store {
    * oldest (fifo) or newest (lifo) `seq`. A record with an unreadable format is skipped and left as it was.
    * A repeat with the same `workerId` and `claimId` returns that claim's still-live jobs (`recovered: true`)
    * and claims nothing new; a paused queue claims nothing and reports `blocked` when waiting jobs are held back.
-   * @beta
+   * @public
    */
   async claim(scope: Scope, req: ClaimRequest): Promise<ClaimResult> {
     return this.#run('claim', () => this.#claim(scope, req));
@@ -248,7 +248,7 @@ export class MemoryStore implements Store {
 
   /**
    * Extend a live lease to `now + leaseMs` (it may shrink); owner, token and attempt stay.
-   * @beta
+   * @public
    */
   async renew(scope: Scope, req: RenewRequest): Promise<RenewResult> {
     return this.#run('renew', () => this.#renew(scope, req));
@@ -256,7 +256,7 @@ export class MemoryStore implements Store {
 
   /**
    * Finish an active job. A repeat with the same token returns `repeated: true` and changes nothing.
-   * @beta
+   * @public
    */
   async complete(scope: Scope, req: CompleteRequest): Promise<CompleteResult> {
     return this.#run('complete', () => this.#complete(scope, req));
@@ -264,7 +264,7 @@ export class MemoryStore implements Store {
 
   /**
    * Fail an attempt: to `delayed` when `retryInMs` is given and attempts remain, else to `failed`.
-   * @beta
+   * @public
    */
   async fail(scope: Scope, req: FailRequest): Promise<FailResult> {
     return this.#run('fail', () => this.#fail(scope, req));
@@ -272,7 +272,7 @@ export class MemoryStore implements Store {
 
   /**
    * Give a claimed job back: `waiting` now, or `delayed` by `delayMs`; the token is kept.
-   * @beta
+   * @public
    */
   async release(scope: Scope, req: ReleaseRequest): Promise<ReleaseResult> {
     return this.#run('release', () => this.#release(scope, req));
@@ -281,7 +281,7 @@ export class MemoryStore implements Store {
   /**
    * Recover up to `limit` active jobs whose lease expired, oldest expiry first: each crash counts once;
    * the job is requeued, or failed with `poisonError` at `maxCrashes` (else `failError` when attempts are used up).
-   * @beta
+   * @public
    */
   async sweep(scope: Scope, req: SweepRequest): Promise<SweepResult> {
     return this.#run('sweep', () => this.#sweep(scope, req));
@@ -289,7 +289,7 @@ export class MemoryStore implements Store {
 
   /**
    * Edit a waiting or delayed job whose `rev` matches; `seq` is kept.
-   * @beta
+   * @public
    */
   async update(scope: Scope, req: UpdateRequest): Promise<UpdateResult> {
     return this.#run('update', () => this.#update(scope, req));
@@ -297,7 +297,7 @@ export class MemoryStore implements Store {
 
   /**
    * Delete a job that is not active, or a superseded dead letter by its `id#seq`; a finalised job leaves a tombstone for `finalsTtl`.
-   * @beta
+   * @public
    */
   async remove(scope: Scope, req: { id: string }): Promise<RemoveResult> {
     return this.#run('remove', () => this.#remove(scope, req));
@@ -305,7 +305,7 @@ export class MemoryStore implements Store {
 
   /**
    * Move a waiting, delayed or active job to cancelled and clear its lease; without `history` it only closes an open attempt row.
-   * @beta
+   * @public
    */
   async cancel(scope: Scope, req: CancelRequest): Promise<CancelResult> {
     return this.#run('cancel', () => this.#cancel(scope, req));
@@ -313,7 +313,7 @@ export class MemoryStore implements Store {
 
   /**
    * Set the queue's pause flag (queue state: no job `rev` changes).
-   * @beta
+   * @public
    */
   async setPaused(scope: Scope, paused: boolean): Promise<{ changed: boolean }> {
     return this.#run('setPaused', () => {
@@ -329,7 +329,7 @@ export class MemoryStore implements Store {
 
   /**
    * Read the queue's pause flag.
-   * @beta
+   * @public
    */
   async isPaused(scope: Scope): Promise<boolean> {
     return this.#run('isPaused', () => this.#begin('isPaused', scope).data.paused);
@@ -337,7 +337,7 @@ export class MemoryStore implements Store {
 
   /**
    * Counts, the oldest claimable waiting `runAt` (null while paused) and the dead-letter count, in one critical section.
-   * @beta
+   * @public
    */
   async stats(scope: Scope, req: Record<string, never>): Promise<StatsResult> {
     return this.#run('stats', () => this.#stats(scope, req));
@@ -345,7 +345,7 @@ export class MemoryStore implements Store {
 
   /**
    * Create (`expectedRev: null`) or replace a schedule whose `rev` matches; the store stamps scope, `rev` and timestamps.
-   * @beta
+   * @public
    */
   async putSchedule(scope: Scope, req: PutScheduleRequest): Promise<PutScheduleResult> {
     return this.#run('putSchedule', () => {
@@ -379,7 +379,7 @@ export class MemoryStore implements Store {
 
   /**
    * One schedule by key, or null.
-   * @beta
+   * @public
    */
   async getSchedule(scope: Scope, req: { key: string }): Promise<ScheduleRecord | null> {
     return this.#run('getSchedule', () => {
@@ -390,7 +390,7 @@ export class MemoryStore implements Store {
 
   /**
    * One page of schedules in key order.
-   * @beta
+   * @public
    */
   async listSchedules(scope: Scope, req: ListSchedulesRequest): Promise<ListSchedulesResult> {
     return this.#run('listSchedules', () => {
@@ -401,7 +401,7 @@ export class MemoryStore implements Store {
 
   /**
    * Delete a schedule, only when its `rev` matches if `expectedRev` is given.
-   * @beta
+   * @public
    */
   async deleteSchedule(scope: Scope, req: DeleteScheduleRequest): Promise<DeleteScheduleResult> {
     return this.#run('deleteSchedule', () => {
@@ -412,7 +412,7 @@ export class MemoryStore implements Store {
 
   /**
    * One page of a job's attempt records (live or history key), by token; `truncated` is the job's count of records the cap dropped.
-   * @beta
+   * @public
    */
   async getAttempts(scope: Scope, req: GetAttemptsRequest): Promise<GetAttemptsResult> {
     return this.#run('getAttempts', () => {
@@ -430,7 +430,7 @@ export class MemoryStore implements Store {
   /**
    * Move failed jobs back to waiting (or delayed by `delayMs`), by ids in request order or by a dead-letter filter,
    * oldest dead letter first. Each job is one conditional write: only a failed job moves; `seq`, `token` and attempt rows stay.
-   * @beta
+   * @public
    */
   async redrive(scope: Scope, req: RedriveRequest): Promise<RedriveOutcome[]> {
     return this.#run('redrive', () => this.#redrive(scope, req));
@@ -438,7 +438,7 @@ export class MemoryStore implements Store {
 
   /**
    * Due schedules by store time, plus the earliest `nextRunAt` of any schedule that is not paused.
-   * @beta
+   * @public
    */
   async listDueSchedules(scope: Scope, req: { limit: number }): Promise<ListDueSchedulesResult> {
     return this.#run('listDueSchedules', () => {
@@ -450,7 +450,7 @@ export class MemoryStore implements Store {
 
   /**
    * One tick in one critical section: the overlap read, the job insert and the schedule write.
-   * @beta
+   * @public
    */
   async fireSchedule(scope: Scope, req: FireScheduleRequest | FireScheduleBatchRequest): Promise<FireScheduleResult> {
     return this.#run('fireSchedule', () => {
@@ -468,7 +468,7 @@ export class MemoryStore implements Store {
    * Delete up to `limit` jobs of one state by the request's mode (age, `retainExpired` or `keepLast`), each with its
    * attempt rows and the superseded records of its id (`id#seq`) that are not dead letters; `retainExpired` also matches
    * those superseded records by their own expiry, and the age mode of `failed` matches superseded dead letters.
-   * @beta
+   * @public
    */
   async clean(scope: Scope, req: CleanRequest): Promise<CleanResult> {
     return this.#run('clean', () => {
@@ -507,7 +507,7 @@ export class MemoryStore implements Store {
    * Delete the whole queue, `limit` jobs per call. The first call checks for active jobs (refused without `force`)
    * and sets the marker; the call that deletes the last job also deletes history, schedules and settings and clears it.
    * The seq and token counters are kept, so a re-added id never reuses a token.
-   * @beta
+   * @public
    */
   async obliterate(scope: Scope, req: ObliterateRequest): Promise<ObliterateResult> {
     return this.#run('obliterate', () => {
@@ -535,14 +535,14 @@ export class MemoryStore implements Store {
 
   /**
    * Write an active job's progress, fenced by its token.
-   * @beta
+   * @public
    */
   async setProgress(scope: Scope, req: SetProgressRequest): Promise<SetProgressResult> { return this.#run('setProgress', () => this.#setProgress(scope, req)); }
 
   /**
    * Create the namespace's format record at `current`, or raise a readable older one to `current`; never lowers it,
    * and writes nothing when the stored format is outside what the caller reads.
-   * @beta
+   * @public
    */
   async ensureNamespaceMeta(ns: NamespaceScope, req: EnsureNamespaceMetaRequest): Promise<EnsureNamespaceMetaResult> {
     return this.#run('ensureNamespaceMeta', () => {
@@ -564,7 +564,7 @@ export class MemoryStore implements Store {
 
   /**
    * The namespace's format record, or null when none exists.
-   * @beta
+   * @public
    */
   async getNamespaceMeta(ns: NamespaceScope): Promise<StoreMeta | null> {
     return this.#run('getNamespaceMeta', () => {
@@ -576,7 +576,7 @@ export class MemoryStore implements Store {
 
   /**
    * Create or replace a worker's record; `startedAt` and `lastHeartbeatAt` are store now.
-   * @beta
+   * @public
    */
   async registerWorker(ns: NamespaceScope, req: RegisterWorkerRequest): Promise<RegisterWorkerResult> {
     return this.#run('registerWorker', () => {
@@ -588,7 +588,7 @@ export class MemoryStore implements Store {
 
   /**
    * Refresh a worker's record at store now; `ok: false` when it is gone.
-   * @beta
+   * @public
    */
   async heartbeatWorker(ns: NamespaceScope, req: HeartbeatWorkerRequest): Promise<{ ok: boolean }> {
     return this.#run('heartbeatWorker', () => {
@@ -600,7 +600,7 @@ export class MemoryStore implements Store {
 
   /**
    * Delete a worker's registry record.
-   * @beta
+   * @public
    */
   async unregisterWorker(ns: NamespaceScope, req: { workerId: string }): Promise<void> {
     return this.#run('unregisterWorker', () => {
@@ -611,7 +611,7 @@ export class MemoryStore implements Store {
 
   /**
    * The namespace's worker records (only those serving `queue` when given) and store now.
-   * @beta
+   * @public
    */
   async listWorkers(ns: NamespaceScope, req: { queue?: string }): Promise<ListWorkersResult> {
     return this.#run('listWorkers', () => {
@@ -623,7 +623,7 @@ export class MemoryStore implements Store {
 
   /**
    * Delete up to `limit` records not heard from for `staleIntervals` of their own heartbeat interval.
-   * @beta
+   * @public
    */
   async purgeWorkers(ns: NamespaceScope, req: { staleIntervals: number; limit: number }): Promise<{ removed: number }> {
     return this.#run('purgeWorkers', () => {
@@ -636,7 +636,7 @@ export class MemoryStore implements Store {
   /**
    * A hint that claimable work may exist: `onWake` is called (coalesced, after the write) on add, a release to
    * waiting, a sweep requeue and a resume. A throwing `onWake` is ignored. Resolves to an unsubscribe function.
-   * @beta
+   * @public
    */
   async subscribe(scope: Scope, onWake: () => void): Promise<() => Promise<void>> {
     return this.#run('subscribe', () => {
@@ -651,7 +651,7 @@ export class MemoryStore implements Store {
   /**
    * One record per job transition, delivered after the write when `open` was given `publish: true`; the first status is
    * `{ connected: true, gap: false }`. A throwing handler is ignored. Resolves to an unsubscribe function.
-   * @beta
+   * @public
    */
   async subscribeEvents(scope: Scope, handlers: StoreEventHandlers): Promise<() => Promise<void>> {
     return this.#run('subscribeEvents', () => {
@@ -664,7 +664,7 @@ export class MemoryStore implements Store {
 
   /**
    * Changes of the scope's jobs in change order; see `Store.changedSince`. The log holds the last 10 000 writes per scope.
-   * @beta
+   * @public
    */
   async changedSince(scope: Scope, req: ChangedSinceRequest): Promise<ChangedSinceResult> {
     return this.#run('changedSince', () => {

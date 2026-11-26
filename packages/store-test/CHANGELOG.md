@@ -22,6 +22,7 @@ All notable changes to `@sureq/store-test`, the conformance suite for SureQ stor
 **Note:** the suite now types its handles with `SqlExecutor`, which needs the next `@sureq/core` minor release. Raise the `@sureq/core` version you test against before you update this package.
 
 **Fixed**
+- A test skipped because the store lacks the flag it needs is listed in the report's `skippedGroups` as `capabilities:<flag>` whatever group it belongs to. Before, only skips in the `capabilities` group were listed, so a store without `events`, `changeFeed` or `listIds` had those groups skipped without the report naming them.
 - `dlq: list filters by reason, age and name in dead-letter order` failed now and then on stores whose concurrent adds can commit out of order, such as SQL stores. It added its five jobs at once and then labelled them by `seq`, so the labels could stop matching the names and priorities. It now adds them one at a time.
 
 ## 1.0.2 - 2026-11-22

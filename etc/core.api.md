@@ -22,12 +22,11 @@ export interface AddOptions<D = unknown> extends TimeoutOptions {
     priority?: number | undefined;
     runAt?: Date | number | undefined;
     singletonKey?: string | null | undefined;
-    // @beta
     transaction?: SqlExecutor | undefined;
     uniqueWhile?: 'pending' | 'retained' | undefined;
 }
 
-// @beta
+// @public
 export type AddOutcome = {
     status: 'added';
     job: JobRecord;
@@ -213,7 +212,6 @@ export class BulkAddError extends SureQError {
 // @public
 export interface BulkOptions {
     atomic?: boolean | undefined;
-    // @beta
     transaction?: SqlExecutor | undefined;
 }
 
@@ -225,14 +223,14 @@ export type BulkOutcome<D = unknown, R = unknown> = ({
     error: SureQError;
 };
 
-// @beta
+// @public
 export interface CancelRequest {
     history?: HistoryOption;
     id: string;
     retention?: RetentionDirective;
 }
 
-// @beta
+// @public
 export type CancelResult = {
     ok: true;
     previousState: 'waiting' | 'delayed' | 'active';
@@ -254,14 +252,14 @@ export class CapabilityError extends SureQError {
     readonly code = "UNSUPPORTED_CAPABILITY";
 }
 
-// @beta
+// @public
 export interface ChangedSinceRequest {
     cursor: string | null;
     limit: number;
     lookbackMs: number;
 }
 
-// @beta
+// @public
 export type ChangedSinceResult = {
     expired: false;
     changes: JobChange[];
@@ -271,18 +269,18 @@ export type ChangedSinceResult = {
     expired: true;
 };
 
-// @beta
+// @public
 export interface ClaimBlocked {
     reason: 'paused';
 }
 
-// @beta
+// @public
 export type ClaimHistoryOption = false | {
     max?: number;
     host?: string | null;
 };
 
-// @beta
+// @public
 export interface ClaimRequest {
     claimId: string;
     history?: ClaimHistoryOption;
@@ -296,7 +294,7 @@ export interface ClaimRequest {
     workerId: string;
 }
 
-// @beta
+// @public
 export interface ClaimResult {
     blocked?: ClaimBlocked;
     jobs: JobRecord[];
@@ -309,7 +307,7 @@ export interface ClaimResult {
 // @public
 export type CleanableState = 'completed' | 'failed' | 'cancelled' | 'waiting' | 'delayed';
 
-// @beta
+// @public
 export interface CleanRequest {
     excludeNames?: string[];
     keepLast?: number;
@@ -320,7 +318,7 @@ export interface CleanRequest {
     state: CleanableState;
 }
 
-// @beta
+// @public
 export interface CleanResult {
     remaining: boolean;
     removed: number;
@@ -353,7 +351,7 @@ export interface ClusterStatus {
     mode: 'notify' | 'polling' | 'off';
 }
 
-// @beta
+// @public
 export interface CompleteRequest {
     history?: HistoryOption;
     id: string;
@@ -362,7 +360,7 @@ export interface CompleteRequest {
     token: number;
 }
 
-// @beta
+// @public
 export type CompleteResult = {
     ok: true;
     now: StoreTime;
@@ -393,9 +391,7 @@ export function consoleLogger(opts?: {
 
 // @public
 export interface DeadLetterInfo {
-    // @beta
     at: StoreTime;
-    // @beta
     reason: DeadLetterReason;
 }
 
@@ -408,13 +404,13 @@ export function defineCapabilities(c: CapabilitiesInput): StoreCapabilities & {
     readonly events: boolean;
 };
 
-// @beta
+// @public
 export interface DeleteScheduleRequest {
     expectedRev?: number;
     key: string;
 }
 
-// @beta
+// @public
 export type DeleteScheduleResult = {
     deleted: true;
 } | {
@@ -470,7 +466,7 @@ export type DuplicateRule<D = unknown> = 'ignore' | 'replace' | 'reject' | ((exi
 // @public
 export type Duration = number | `${number}${'ms' | 's' | 'm' | 'h' | 'd'}`;
 
-// @beta
+// @public
 export interface EnsureNamespaceMetaRequest {
     current: number;
     maxReadable: number;
@@ -478,7 +474,7 @@ export interface EnsureNamespaceMetaRequest {
     sureqVersion: string;
 }
 
-// @beta
+// @public
 export interface EnsureNamespaceMetaResult {
     created: boolean;
     formatVersion: number;
@@ -520,10 +516,10 @@ export interface EventsOptions {
     subscribe?: boolean | 'auto' | undefined;
 }
 
-// @beta
+// @public
 export const EXT_MAX_BYTES = 16384;
 
-// @beta
+// @public
 export interface FailRequest {
     deadLetter?: false | {
         reason?: Exclude<DeadLetterReason, 'crashLimit' | 'legacy'>;
@@ -537,7 +533,7 @@ export interface FailRequest {
     token: number;
 }
 
-// @beta
+// @public
 export type FailResult = {
     ok: true;
     state: 'delayed' | 'failed';
@@ -549,7 +545,7 @@ export type FailResult = {
 // @public
 export type FailureReason = 'attempts-exhausted' | 'unrecoverable' | 'not-retryable';
 
-// @beta
+// @public
 export type FencedRejection = {
     ok: false;
     reason: 'superseded' | 'expired' | 'not-active';
@@ -603,7 +599,7 @@ export class FinishedTimeoutError extends SureQError {
     readonly timeoutMs: number;
 }
 
-// @beta
+// @public
 export interface FireScheduleBatchRequest {
     bypassOverlap?: boolean;
     endedReason?: 'endAt' | 'limit';
@@ -614,7 +610,7 @@ export interface FireScheduleBatchRequest {
     nextRunAt?: StoreTime | null;
 }
 
-// @beta
+// @public
 export interface FireScheduleRequest {
     expectedRev: number;
     job: NewJob;
@@ -623,7 +619,7 @@ export interface FireScheduleRequest {
     nextRunAt?: StoreTime;
 }
 
-// @beta
+// @public
 export type FireScheduleResult = {
     outcome: 'fired';
     jobId: string;
@@ -661,14 +657,14 @@ export interface FormatSupport {
     minReadable: number;
 }
 
-// @beta
+// @public
 export interface GetAttemptsRequest {
     cursor?: string;
     id: string;
     limit?: number;
 }
 
-// @beta
+// @public
 export interface GetAttemptsResult {
     attempts: StoredAttempt[];
     nextCursor: string | null;
@@ -725,7 +721,7 @@ export interface HealthWarning {
     message: string;
 }
 
-// @beta
+// @public
 export interface HeartbeatWorkerRequest {
     activeJobs: number;
     concurrency: number;
@@ -734,7 +730,7 @@ export interface HeartbeatWorkerRequest {
     workerId: string;
 }
 
-// @beta
+// @public
 export type HistoryOption = false | {
     max?: number;
     pausedMs?: number;
@@ -866,7 +862,7 @@ export type JobCancelResult<J = Job> = {
     job: J;
 };
 
-// @beta
+// @public
 export interface JobChange {
     attempt: number;
     jobId: string;
@@ -964,7 +960,7 @@ export type JobProgress = {
     updatedAt: number;
 };
 
-// @beta
+// @public
 export interface JobRecord {
     attempt: number;
     attemptsTruncated: number;
@@ -1100,12 +1096,12 @@ export interface LeaseOptions {
     leaseDurationByName?: Record<string, Duration> | undefined;
 }
 
-// @beta
+// @public
 export interface ListByIdsRequest {
     ids: string[];
 }
 
-// @beta
+// @public
 export interface ListDueSchedulesResult {
     due: ScheduleRecord[];
     nextDueAt: StoreTime | null;
@@ -1125,7 +1121,7 @@ export class ListenerError extends SureQError {
     readonly event: string;
 }
 
-// @beta
+// @public
 export interface ListRequest {
     deadLetter?: {
         reason?: DeadLetterReason;
@@ -1139,19 +1135,19 @@ export interface ListRequest {
     state: JobState;
 }
 
-// @beta
+// @public
 export interface ListSchedulesRequest {
     cursor?: string;
     limit: number;
 }
 
-// @beta
+// @public
 export interface ListSchedulesResult {
     nextCursor: string | null;
     schedules: ScheduleRecord[];
 }
 
-// @beta
+// @public
 export interface ListWorkersResult {
     now: StoreTime;
     workers: WorkerRecord[];
@@ -1171,10 +1167,10 @@ export interface Logger {
 // @public
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
-// @beta
+// @public
 export const MAX_LIST_IDS = 1000;
 
-// @beta
+// @public
 export class MemoryStore implements Store {
     constructor(opts?: {
         clock?: () => number;
@@ -1334,10 +1330,10 @@ export type NameResult<N extends NameMap, K extends keyof N> = N[K] extends {
     result: infer X;
 } ? X : unknown;
 
-// @beta
+// @public
 export type NamespaceScope = Pick<Scope, 'namespace'>;
 
-// @beta
+// @public
 export interface NewJob {
     backoff?: Payload | null;
     codec?: string[] | null;
@@ -1365,16 +1361,16 @@ export interface NewJob {
     uniqueWhile?: 'pending' | 'retained';
 }
 
-// @beta
+// @public
 export type NewSchedule = Omit<ScheduleRecord, 'namespace' | 'queue' | 'rev' | 'createdAt' | 'updatedAt'>;
 
-// @beta
+// @public
 export interface ObliterateRequest {
     force?: boolean;
     limit: number;
 }
 
-// @beta
+// @public
 export interface ObliterateResult {
     done: boolean;
     removed: number;
@@ -1395,7 +1391,7 @@ export interface PauseEvent {
 // @public
 export type PauseScope = 'local' | 'global';
 
-// @beta
+// @public
 export type Payload = string | Uint8Array;
 
 // @public
@@ -1466,14 +1462,14 @@ export type ProducerOptions<D = unknown> = Pick<QueueOptions<D>, 'namespace' | '
 // @public
 export type ProgressObject = Record<string, unknown>;
 
-// @beta
+// @public
 export interface PutScheduleRequest {
     expectedRev: number | null;
     firstJob?: NewJob;
     schedule: NewSchedule;
 }
 
-// @beta
+// @public
 export type PutScheduleResult = {
     ok: true;
     schedule: ScheduleRecord;
@@ -1847,7 +1843,6 @@ export interface QueueOptions<D = unknown> extends TimeoutOptions, ShutdownOptio
     retention?: RetentionOptions;
     scheduler?: SchedulerOptions;
     signals?: readonly ProcessSignal[];
-    // @beta
     store?: Store;
     storeCallTimeout?: Duration;
     storeStacks?: boolean;
@@ -1884,7 +1879,7 @@ export type RedriveOutcome = {
     reason: 'not-failed' | 'not-found' | 'duplicate-id';
 };
 
-// @beta
+// @public
 export type RedriveRequest = ({
     ids: string[];
     filter?: never;
@@ -1909,7 +1904,7 @@ export interface RedriveSummary {
     skippedIds: string[];
 }
 
-// @beta
+// @public
 export interface RegisterWorkerRequest {
     concurrency: number;
     formatVersion: number;
@@ -1924,16 +1919,16 @@ export interface RegisterWorkerRequest {
     workerId: string;
 }
 
-// @beta
+// @public
 export interface RegisterWorkerResult {
     now: StoreTime;
     startedAt: StoreTime;
 }
 
-// @beta
+// @public
 export type ReleaseReason = 'shutdown' | 'pause' | 'gate' | 'rate-limit' | 'snooze' | 'data-version';
 
-// @beta
+// @public
 export interface ReleaseRequest {
     delayMs?: number;
     handlerStarted: boolean;
@@ -1944,7 +1939,7 @@ export interface ReleaseRequest {
     token: number;
 }
 
-// @beta
+// @public
 export type ReleaseResult = {
     ok: true;
     state: 'waiting' | 'delayed';
@@ -1953,7 +1948,7 @@ export type ReleaseResult = {
     repeated?: true;
 } | FencedRejection;
 
-// @beta
+// @public
 export type RemoveResult = {
     removed: true;
     previousState: JobState;
@@ -1962,7 +1957,7 @@ export type RemoveResult = {
     reason: 'not-found' | 'active';
 };
 
-// @beta
+// @public
 export interface RenewRequest {
     batchId?: string;
     id: string;
@@ -1971,7 +1966,7 @@ export interface RenewRequest {
     token: number;
 }
 
-// @beta
+// @public
 export type RenewResult = {
     ok: true;
     expiresAt: StoreTime;
@@ -1991,7 +1986,7 @@ export class ResultTooLargeError extends SureQError {
     readonly size: number;
 }
 
-// @beta
+// @public
 export interface RetentionDirective {
     discard?: boolean;
     retainMs?: number;
@@ -2074,7 +2069,7 @@ export class ScheduleNotFoundError extends SureQError {
     readonly key: string;
 }
 
-// @beta
+// @public
 export interface ScheduleRecord {
     anchorAt?: StoreTime;
     catchUp?: {
@@ -2141,7 +2136,7 @@ export type ScheduleTiming = {
     tz?: never;
 };
 
-// @beta
+// @public
 export interface Scope {
     namespace: string;
     queue: string;
@@ -2174,7 +2169,7 @@ export interface SerializeOptions {
     storeStacks: boolean;
 }
 
-// @beta
+// @public
 export interface SetProgressRequest {
     field?: 'progress' | 'batchProgress';
     id: string;
@@ -2183,7 +2178,7 @@ export interface SetProgressRequest {
     token: number;
 }
 
-// @beta
+// @public
 export type SetProgressResult = {
     ok: true;
     now: StoreTime;
@@ -2201,7 +2196,7 @@ export interface ShutdownOptions {
     shutdownTimeout?: Duration | undefined;
 }
 
-// @beta
+// @public
 export interface SqlExecutor {
     query(text: string, values?: unknown[]): Promise<{
         rows: unknown[];
@@ -2215,7 +2210,7 @@ export class StalledJobError extends SureQError {
     readonly code = "JOB_STALLED";
 }
 
-// @beta
+// @public
 export interface StatsResult {
     counts: JobCounts;
     deadLetters: number;
@@ -2223,7 +2218,7 @@ export interface StatsResult {
     oldestWaitingRunAt: StoreTime | null;
 }
 
-// @beta
+// @public
 export interface Store {
     add(scope: Scope, jobs: NewJob[], opts?: {
         atomic?: boolean;
@@ -2291,7 +2286,7 @@ export interface Store {
     update(scope: Scope, req: UpdateRequest): Promise<UpdateResult>;
 }
 
-// @beta
+// @public
 export const STORE_CONTRACT_VERSION: number;
 
 // @public
@@ -2335,7 +2330,7 @@ export class StoreContractVersionError extends StoreError {
     readonly store: number;
 }
 
-// @beta
+// @public
 export interface StoredAttempt {
     attempt: number;
     batchId: string | null;
@@ -2367,7 +2362,7 @@ export type StoredBackoff = {
     jitter: Jitter;
 };
 
-// @beta
+// @public
 export interface StoredProgress {
     updatedAt: StoreTime;
     value: Payload;
@@ -2395,7 +2390,7 @@ export interface StoreErrorOptions {
     retryable: boolean;
 }
 
-// @beta
+// @public
 export interface StoreEvent {
     at: StoreTime;
     attempt?: number;
@@ -2411,7 +2406,7 @@ export interface StoreEvent {
     workerId?: string;
 }
 
-// @beta
+// @public
 export interface StoreEventHandlers {
     onEvent(e: StoreEvent): void;
     onStatus(s: {
@@ -2420,7 +2415,7 @@ export interface StoreEventHandlers {
     }): void;
 }
 
-// @beta
+// @public
 export type StoreEventOp = 'add' | 'claim' | 'complete' | 'fail' | 'release' | 'sweep' | 'cancel' | 'remove' | 'update' | 'setProgress' | 'setPaused' | 'redrive' | 'fireSchedule';
 
 // @public
@@ -2448,7 +2443,7 @@ export class StoreFormatError extends SureQError {
     readonly sureqVersion?: string;
 }
 
-// @beta
+// @public
 export interface StoreMeta {
     createdBy: string;
     formatVersion: number;
@@ -2465,7 +2460,7 @@ export class StoreNotReadyError extends StoreError {
     readonly code = "STORE_NOT_READY";
 }
 
-// @beta
+// @public
 export interface StoreOpenOptions {
     podId?: string;
     publish?: boolean;
@@ -2481,7 +2476,7 @@ export class StoreRequestError extends StoreError {
     readonly code = "STORE_BAD_REQUEST";
 }
 
-// @beta
+// @public
 export type StoreTime = number;
 
 // @public
@@ -2502,7 +2497,7 @@ export class StoreVersionError extends StoreError {
     readonly minimum: string;
 }
 
-// @beta
+// @public
 export const SUPPORTED_CONTRACT_VERSIONS: readonly [number, number];
 
 // @public
@@ -2528,7 +2523,7 @@ export interface SureQErrorJSON {
     name: string;
 }
 
-// @beta
+// @public
 export interface SweepRequest {
     deadLetter?: false | {
         keepMs?: number;
@@ -2542,13 +2537,13 @@ export interface SweepRequest {
     retention?: RetentionDirective;
 }
 
-// @beta
+// @public
 export interface SweepResult {
     now: StoreTime;
     swept: SweptJob[];
 }
 
-// @beta
+// @public
 export interface SweptJob {
     action: 'requeued' | 'failed';
     attempt: number;
@@ -2591,7 +2586,7 @@ export class UnsupportedRuntimeError extends SureQError {
     readonly code = "UNSUPPORTED_RUNTIME";
 }
 
-// @beta
+// @public
 export interface UpdateRequest {
     expectedRev: number;
     id: string;
@@ -2604,7 +2599,7 @@ export interface UpdateRequest {
     };
 }
 
-// @beta
+// @public
 export type UpdateResult = {
     ok: true;
     job: JobRecord;
@@ -2685,7 +2680,7 @@ export interface WorkerOptions extends PollingOptions, LeaseOptions, TimeoutOpti
     workerId?: string | undefined;
 }
 
-// @beta
+// @public
 export interface WorkerRecord extends Omit<RegisterWorkerRequest, 'names'> {
     activeJobs: number;
     lastHeartbeatAt: StoreTime;
