@@ -16,9 +16,9 @@ afterEach(async () => {
 
 describe('events options', () => {
   it('events options: defaults and bounds', () => {
-    expect(resolveQueueOptions('q', {}).events).toEqual({ publish: true, subscribe: 'auto', pollIntervalMs: 2000, progressThrottleMs: 1000 });
+    expect(resolveQueueOptions('q', {}).events).toEqual({ publish: true, subscribe: 'auto', pollIntervalMs: 2000, progressThrottleMs: 1000, finishedPollMs: null });
     expect(resolveQueueOptions('q', { events: { pollIntervalMs: 250, subscribe: false, publish: false, progressThrottleMs: '2s' } }).events).toEqual({
-      publish: false, subscribe: false, pollIntervalMs: 250, progressThrottleMs: 2000,
+      publish: false, subscribe: false, pollIntervalMs: 250, progressThrottleMs: 2000, finishedPollMs: null,
     });
     expect(() => resolveQueueOptions('q', { events: { pollIntervalMs: 249 } })).toThrow(InvalidOptionError);
     expect(() => resolveQueueOptions('q', { events: { subscribe: 'yes' } })).toThrow(InvalidOptionError);

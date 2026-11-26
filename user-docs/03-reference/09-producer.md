@@ -38,7 +38,7 @@ await emails.add({ to: 'ada@example.com' })
 | `onDisconnected` | `'reject' \| 'wait'` | `'reject'` | What `add` does while the store is unreachable. |
 | `maxWait` | `Duration` | `'10s'` | Longest an `add` waits in `'wait'` mode. |
 | `maxBufferedAdds` | `number` | `1000` | Most adds waiting in `'wait'` mode. |
-| `events` | `{ publish?: boolean }` | `{ publish: true }` | Whether this store object publishes job changes to other pods. One value per store object; another value on a later queue or producer throws. |
+| `events` | `{ publish?: boolean; pollIntervalMs?: Duration; finishedPollMs?: Duration }` | `{ publish: true }` | `publish`: whether this store object publishes job changes to other pods; one value per store object, another value on a later queue or producer throws. `pollIntervalMs` and `finishedPollMs` are as on a queue (see [Queue options](01-queue.md#events)). |
 
 Each option means the same as on a queue; the [Queue options](01-queue.md#queue-options) tables give the details.
 

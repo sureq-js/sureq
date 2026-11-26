@@ -12,7 +12,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
  * to 37 900 when reading jobs by id (`listByIds`) took it to 37 893.
  * Little headroom is left: re-measure before the next raise.
  */
-export const PRODUCER_BUDGET_BYTES = 37_900;
+export const PRODUCER_BUDGET_BYTES = 38_100;
 
 const packageRoot = fileURLToPath(new URL('../..', import.meta.url));
 /** Worker-side modules the producer entry must never pull in. */

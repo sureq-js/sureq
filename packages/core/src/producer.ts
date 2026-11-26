@@ -36,7 +36,7 @@ export {
   InvalidOptionError, SerializationError, DeserializationError, PayloadTooLargeError, ResultTooLargeError, InvalidJobStateError, QueueClosedError,
   WorkerClosedError, UnrecoverableError, BackoffStrategyError, RetryIfError, StoreError, StoreUnavailableError, isStoreError, ListenerError,
   StoreFormatError, DuplicateHandlerError, BulkAddError, InternalError, StoreRequestError, StoreContractVersionError, StoreNotReadyError,
-  CapabilityError, LeaseLostError, JobTimeoutError, JobCancelledError, ShutdownError, StalledJobError, PoisonPillError, DuplicateJobError,
+  CapabilityError, LeaseLostError, JobTimeoutError, JobCancelledError, JobFailedError, FinishedTimeoutError, ShutdownError, StalledJobError, PoisonPillError, DuplicateJobError,
   MergeConflictError, InvalidMergeResultError, JobNotFoundError, JobRejectedError, FilterError, AlreadySettledError, BatchResultMismatchError,
   ScheduleNotFoundError, ScheduleConflictError, QueueObliteratingError, QueueNotIdleError,
   UnsupportedRuntimeError, StoreVersionError, MigrationChecksumError, MigrationLockTimeoutError,

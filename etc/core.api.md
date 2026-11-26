@@ -509,6 +509,7 @@ export interface EventOrigin {
 
 // @public
 export interface EventsOptions {
+    finishedPollMs?: Duration | undefined;
     pollIntervalMs?: Duration | undefined;
     progressThrottleMs?: Duration | undefined;
     publish?: boolean | undefined;
@@ -578,6 +579,19 @@ export type FilterVerdict = true | false | string | {
     code?: string;
     details?: unknown;
 };
+
+// @public
+export class FinishedTimeoutError extends SureQError {
+    constructor(opts: {
+        jobId: string;
+        timeoutMs: number;
+        state: JobState | null;
+    });
+    readonly code = "FINISHED_TIMEOUT";
+    readonly jobId: string;
+    readonly state: JobState | null;
+    readonly timeoutMs: number;
+}
 
 // @beta
 export interface FireScheduleBatchRequest {
@@ -861,6 +875,17 @@ export interface JobDefaults {
     backoff?: BackoffSpec;
     maxAttempts?: number;
     priority?: number;
+}
+
+// @public
+export class JobFailedError extends SureQError {
+    constructor(opts: {
+        jobId: string;
+        error: SerializedError;
+    });
+    readonly code = "JOB_FAILED";
+    readonly error: SerializedError;
+    readonly jobId: string;
 }
 
 // @public
@@ -1398,9 +1423,7 @@ export type ProducerEvent = 'added' | 'duplicate' | 'rejected' | 'error' | 'redr
 
 // @public
 export type ProducerOptions<D = unknown> = Pick<QueueOptions<D>, 'namespace' | 'id' | 'onDuplicate' | 'uniqueWhile' | 'defaultJobOptions' | 'order' | 'maxPayloadBytes' | 'maxBulkSize' | 'logger' | 'reconnect' | 'onDisconnected' | 'maxWait' | 'maxBufferedAdds' | 'filter' | 'filterTimeoutMs'> & {
-    events?: {
-        publish?: boolean | undefined;
-    };
+    events?: Pick<EventsOptions, 'publish' | 'pollIntervalMs' | 'finishedPollMs'>;
     store: Store;
 };
 

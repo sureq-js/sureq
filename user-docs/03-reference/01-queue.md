@@ -206,6 +206,7 @@ new Queue('emails', { reconnect: { jitter: 0 } })
 | `subscribe` | `boolean \| 'auto'` | `'auto'` | Listen to other pods' job changes. `'auto'` follows what the store offers. |
 | `pollIntervalMs` | `Duration` | `2000` | How often a store without live events is asked for changes. At least 250 ms. |
 | `progressThrottleMs` | `Duration` | `1000` | Least time between two progress events of one job. |
+| `finishedPollMs` | `Duration` | not set | How often `job.finished()` re-reads a job it waits for. At least 250 ms. Not set: 10 s while live events flow, else 1 s. |
 
 ```ts
 new Queue('emails', { events: { publish: false } })

@@ -5,6 +5,8 @@ import { devDocsRoot, hasDevDocs } from '../helpers/dev-docs.js';
 import * as ns from '../../src/index.js';
 import {
   SureQError,
+  JobFailedError,
+  FinishedTimeoutError,
   errorCatalogue,
   PayloadTooLargeError,
   ResultTooLargeError,
@@ -60,7 +62,7 @@ const EXPECTED_CODES = [
   'RETRY_IF_ERROR', 'STORE_ERROR', 'STORE_UNAVAILABLE', 'LISTENER_ERROR', 'STORE_FORMAT_UNSUPPORTED',
   'DUPLICATE_HANDLER', 'BULK_ADD_FAILED', 'INTERNAL_ERROR',
   'STORE_BAD_REQUEST', 'STORE_CONTRACT_VERSION', 'UNSUPPORTED_CAPABILITY', 'STORE_NOT_READY', 'LEASE_LOST', 'JOB_TIMEOUT',
-  'JOB_CANCELLED', 'SHUTDOWN', 'JOB_STALLED', 'POISON_PILL', 'DUPLICATE_JOB', 'MERGE_CONFLICT', 'INVALID_MERGE_RESULT',
+  'JOB_CANCELLED', 'JOB_FAILED', 'FINISHED_TIMEOUT', 'SHUTDOWN', 'JOB_STALLED', 'POISON_PILL', 'DUPLICATE_JOB', 'MERGE_CONFLICT', 'INVALID_MERGE_RESULT',
   'JOB_NOT_FOUND', 'JOB_REJECTED', 'FILTER_ERROR', 'ALREADY_SETTLED', 'BATCH_RESULT_MISMATCH', 'SCHEDULE_NOT_FOUND',
   'SCHEDULE_CONFLICT', 'QUEUE_OBLITERATING', 'QUEUE_NOT_IDLE', 'UNSUPPORTED_RUNTIME',
   'STORE_VERSION', 'MIGRATION_CHECKSUM', 'MIGRATION_LOCK_TIMEOUT',
@@ -90,8 +92,8 @@ describe('errors (catalogue)', () => {
     expect(Object.keys(errorCatalogue).sort()).toEqual([...EXPECTED_CODES].sort());
   });
 
-  it('errors: the catalogue lists 45 codes and an unsupported runtime is not retryable', () => {
-    expect(Object.keys(errorCatalogue)).toHaveLength(45);
+  it('errors: the catalogue lists 47 codes and an unsupported runtime is not retryable', () => {
+    expect(Object.keys(errorCatalogue)).toHaveLength(47);
     const e = new UnsupportedRuntimeError();
     expect(e.code).toBe('UNSUPPORTED_RUNTIME');
     expect(e.message).toBe('SureQ requires Node.js; this runtime is not supported');
@@ -230,6 +232,8 @@ function sampleArgs(cls: typeof SureQError): unknown[] {
     [LeaseLostError, [{ jobId: 'SECRET-12345', token: 1, reason: 'expired' }]],
     [JobTimeoutError, [{ jobId: 'SECRET-12345', attempt: 1, timeoutMs: 1, graceMs: 1, abandoned: false }]],
     [JobCancelledError, [{ jobId: 'SECRET-12345' }]],
+    [JobFailedError, [{ jobId: 'SECRET-12345', error: { v: 1, name: 'Error', message: 'm' } }]],
+    [FinishedTimeoutError, [{ jobId: 'SECRET-12345', timeoutMs: 1, state: null }]],
     [PoisonPillError, [{ jobId: 'SECRET-12345', crashCount: 3, maxCrashes: 3 }]],
     [DuplicateJobError, [{ jobId: 'SECRET-12345', existingState: 'waiting', by: 'id' }]],
     [MergeConflictError, [{ jobId: 'SECRET-12345' }]],

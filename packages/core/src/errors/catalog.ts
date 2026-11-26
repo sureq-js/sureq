@@ -1,6 +1,7 @@
 import { SureQError, isSureQError, registerError, type SureQErrorClass } from './base.js';
 import { formatIssues } from './format-issues.js';
 import type { JobState } from '../job/states.js';
+import { deserializeError, type SerializedError } from '../serialize/error.js';
 
 /** What kind of problem a `ConfigIssue` reports. */
 export type ConfigIssueCode =
@@ -448,6 +449,36 @@ export class JobCancelledError extends SureQError {
   }
 }
 
+/** A job finished as failed; `job.finished()` rejects with it. `cause` is the job's stored error, rebuilt. */
+export class JobFailedError extends SureQError {
+  /** Always `'JOB_FAILED'`. */
+  override readonly code = 'JOB_FAILED';
+  /** The job that failed. */
+  readonly jobId: string;
+  /** The error the job failed with, as stored. */
+  readonly error: SerializedError;
+  constructor(opts: { jobId: string; error: SerializedError }) {
+    super(`Job "${opts.jobId}" failed: ${opts.error.message}`, { details: { ...opts }, cause: deserializeError(opts.error) });
+    ({ jobId: this.jobId, error: this.error } = opts);
+  }
+}
+
+/** `job.finished()` waited its `timeoutMs` and the job had not finished. The job itself is not cancelled. */
+export class FinishedTimeoutError extends SureQError {
+  /** Always `'FINISHED_TIMEOUT'`. */
+  override readonly code = 'FINISHED_TIMEOUT';
+  /** The job that was waited for. */
+  readonly jobId: string;
+  /** The wait limit, in ms. */
+  readonly timeoutMs: number;
+  /** The last state seen, or `null` when the job was not read yet. */
+  readonly state: JobState | null;
+  constructor(opts: { jobId: string; timeoutMs: number; state: JobState | null }) {
+    super(`Job "${opts.jobId}" did not finish within ${opts.timeoutMs} ms (last seen ${opts.state ?? 'none'})`, { details: { ...opts } });
+    ({ jobId: this.jobId, timeoutMs: this.timeoutMs, state: this.state } = opts);
+  }
+}
+
 /** The worker is shutting down. */
 export class ShutdownError extends SureQError {
   /** Always `'SHUTDOWN'`. */
@@ -693,6 +724,8 @@ const CATALOGUE: Array<[SureQErrorClass, string]> = [
   [LeaseLostError, 'LEASE_LOST'],
   [JobTimeoutError, 'JOB_TIMEOUT'],
   [JobCancelledError, 'JOB_CANCELLED'],
+  [JobFailedError, 'JOB_FAILED'],
+  [FinishedTimeoutError, 'FINISHED_TIMEOUT'],
   [ShutdownError, 'SHUTDOWN'],
   [StalledJobError, 'JOB_STALLED'],
   [PoisonPillError, 'POISON_PILL'],

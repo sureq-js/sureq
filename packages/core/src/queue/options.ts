@@ -272,14 +272,23 @@ export interface EventsOptions {
   pollIntervalMs?: Duration | undefined;
   /** Least time between two progress events of one job. Default 1 s. */
   progressThrottleMs?: Duration | undefined;
+  /** How often `job.finished()` re-reads a job it waits for. At least 250 ms. Default 10 s with live events, else 1 s. */
+  finishedPollMs?: Duration | undefined;
 }
-type ResolvedEvents = { publish: boolean; subscribe: boolean | 'auto'; pollIntervalMs: number; progressThrottleMs: number };
+type ResolvedEvents = {
+  publish: boolean;
+  subscribe: boolean | 'auto';
+  pollIntervalMs: number;
+  progressThrottleMs: number;
+  finishedPollMs: number | null;
+};
 const eventsSchema: Schema<ResolvedEvents> = {
   fields: {
     publish: { kind: 'boolean', default: true },
     subscribe: { kind: 'unknown', default: 'auto' },
     pollIntervalMs: { kind: 'duration', default: 2000 },
     progressThrottleMs: { kind: 'duration', default: 1000 },
+    finishedPollMs: { kind: 'duration' },
   },
   check: (v, add) => {
     if (typeof v.subscribe !== 'boolean' && v.subscribe !== 'auto') {
@@ -287,6 +296,8 @@ const eventsSchema: Schema<ResolvedEvents> = {
     }
     if (v.pollIntervalMs < 250) add({ path: 'events.pollIntervalMs', code: 'out_of_range', message: 'expected at least 250 ms' });
     if (v.pollIntervalMs > MAX_TIMER_MS) add({ path: 'events.pollIntervalMs', code: 'out_of_range', message: `expected at most ${MAX_TIMER_MS} ms` });
+    if (v.finishedPollMs != null && v.finishedPollMs < 250) add({ path: 'events.finishedPollMs', code: 'out_of_range', message: 'expected at least 250 ms' });
+    if (v.finishedPollMs != null && v.finishedPollMs > MAX_TIMER_MS) add({ path: 'events.finishedPollMs', code: 'out_of_range', message: `expected at most ${MAX_TIMER_MS} ms` });
     if (v.progressThrottleMs > MAX_TIMER_MS) add({ path: 'events.progressThrottleMs', code: 'out_of_range', message: `expected 0 to ${MAX_TIMER_MS} ms` });
   },
 };
@@ -1095,6 +1106,7 @@ export function resolveQueueOptions(name: string, opts: unknown): ResolvedQueueO
       retention: deepFreeze(retention.value),
       metrics: Object.freeze({ windowMs: m.window, buckets: Object.freeze([...m.buckets]), maxNameLabels: m.maxNameLabels }),
       alerts: resolveAlerts(resolved.alerts),
+      events: Object.freeze({ ...resolved.events, finishedPollMs: resolved.events.finishedPollMs ?? null }),
     });
     deepFreeze(resolved.defaultJobOptions);
   } catch (e) {
@@ -1111,8 +1123,8 @@ export type ProducerOptions<D = unknown> = Pick<
   | 'namespace' | 'id' | 'onDuplicate' | 'uniqueWhile' | 'defaultJobOptions' | 'order' | 'maxPayloadBytes' | 'maxBulkSize' | 'logger'
   | 'reconnect' | 'onDisconnected' | 'maxWait' | 'maxBufferedAdds' | 'filter' | 'filterTimeoutMs'
 > & {
-  /** Cluster events: only `publish` applies to a producer. Default true. */
-  events?: { publish?: boolean | undefined };
+  /** Cluster events: `publish` (default true), `pollIntervalMs` and `finishedPollMs` apply to a producer; `subscribe` and `progressThrottleMs` do not. */
+  events?: Pick<EventsOptions, 'publish' | 'pollIntervalMs' | 'finishedPollMs'>;
   /**
    * @beta The store contract is experimental until 1.1.
    */
@@ -1147,7 +1159,7 @@ export function resolveProducerOptions(name: string, opts: unknown): ResolvedQue
   const events = given['events'];
   if (typeof events === 'object' && events !== null) {
     for (const key of Object.keys(events)) {
-      if (key !== 'publish') issues.push({ path: `events.${key}`, code: 'unknown_option', message: 'unknown option (not a producer option)' });
+      if (!['publish', 'pollIntervalMs', 'finishedPollMs'].includes(key)) issues.push({ path: `events.${key}`, code: 'unknown_option', message: 'unknown option (not a producer option)' });
     }
   }
   if (given['store'] === undefined) issues.push({ path: 'store', code: 'missing_option', message: 'required option is missing: a producer needs a shared store' });

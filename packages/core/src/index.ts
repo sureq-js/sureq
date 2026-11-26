@@ -27,6 +27,8 @@ export {
   LeaseLostError,
   JobTimeoutError,
   JobCancelledError,
+  JobFailedError,
+  FinishedTimeoutError,
   ShutdownError,
   StalledJobError,
   PoisonPillError,
