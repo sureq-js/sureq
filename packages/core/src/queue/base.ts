@@ -13,12 +13,13 @@ import { FORMAT_VERSION } from '../store/memory/format.js';
 import { clientFor, isUnavailable, type ConnectionState, type StoreClient } from '../store/client.js';
 import { AddGate, resolveAmbiguousAdd } from './outage.js';
 import { PauseFlag } from './pause.js';
+import type { SqlExecutor } from '../store/sql-executor.js';
 import type { AddOutcome, CancelResult, CleanableState, DeadLetterReason, JobCounts, JobRecord, JobState, ListRequest, NewJob, RedriveOutcome, Scope, Store } from '../store/contract.js';
 import { JOB_STATES } from '../util/job-states.js';
 import { uuidv7 } from '../util/uuidv7.js';
 import type { Duration } from '../util/duration.js';
 import {
-  bulkOptionsSchema, resolveJobOptions, POLL_DEFAULTS, RELEASE_MIN_MS,
+  bulkOptionsSchema, resolveJobOptions, transactionIssue, POLL_DEFAULTS, RELEASE_MIN_MS,
   type AddOptions, type BulkOptions, type ResolvedJobOptions, type ResolvedQueueOptions,
 } from './options.js';
 import { DrainedLatch } from './drained.js';
@@ -642,42 +643,53 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
    * size check), one store write under the duplicate rules, then core's merge function for a duplicate
    * id. Resolves after the write, emitting `added` or `duplicate`; a rejected duplicate throws
    * DuplicateJobError. A lost response is settled by id when core generated it; otherwise it rejects
-   * with `jobIds`. Nothing is written when a check fails.
+   * with `jobIds`. Nothing is written when a check fails. With `transaction`, the insert runs on the caller's
+   * transaction instead: sent at once (never held or resent), with no `added` or `duplicate` event.
    */
   add(data: D, opts?: AddOptions<D>): Promise<AddResult<D, R>>;
-  async add(data: unknown, opts: object = {}): Promise<AddResult<unknown, unknown>> {
+  async add(data: unknown, given: object = {}): Promise<AddResult<unknown, unknown>> {
     if (this.#stopping) throw this.#closedError();
+    // the handle is no job option: the job, the filter and the option checks never see it
+    const { transaction: tx, ...opts } = given as { transaction?: SqlExecutor };
+    const txIssue = tx === undefined ? undefined : transactionIssue(tx, 'transaction');
+    if (txIssue) throw new InvalidOptionError('add', [txIssue]);
     const { client, scope, addGate } = this.shared;
-    const turn = this.#gateTurn();
+    // on the caller's transaction: sent at once, never held or resent by the outage gate
+    const turn = tx ? undefined : this.#gateTurn();
     let prepared: Prepared | undefined;
     let ownId: string | undefined;
     let serialized: Serialized | undefined;
     const send = async () => {
       // Prepared once: a resend after the store came back keeps the same id.
-      const p = (prepared ??= await this.#prepare(data, opts as Record<string, unknown>, { ownId, serialized }));
+      const p = (prepared ??= await this.#prepare(data, opts, { ownId, serialized }));
       this.shared.drainedLatch.addStarted();
-      return (await client.call('add', scope, [p.newJob]))[0]!;
+      return (await (tx ? client.addInTransaction(scope, [p.newJob], { transaction: tx }) : client.call('add', scope, [p.newJob])))[0]!;
     };
     let entry: Promise<AddOutcome>;
     try {
       // Bad options fail at once, also while the store is unreachable; the real check runs again with the store's time.
-      const early = this.#checkEarly(data, opts as Record<string, unknown>);
+      const early = this.#checkEarly(data, opts);
       ownId = early.ownId;
+      if (tx) this.#checkTransactional('add', [early.policy], [opts]);
       // Filtered once, before the gate: a rejection needs no store, and a resend does not filter again.
       serialized = await this.#filter(data, opts, early.policy, ownId);
-      await turn.ready();
-      entry = addGate.run(send);
+      if (tx) entry = send();
+      else {
+        await turn!.ready();
+        entry = addGate.run(send);
+      }
     } finally {
-      turn.entered();
+      turn?.entered();
     }
     let outcome: AddOutcome;
     try {
       outcome = await entry;
     } catch (e) {
-      if (!(e instanceof StoreError && e.outcomeUnknown) || !prepared) throw e;
+      // on a transaction the outcome is known (not written), but the id still says which job it was
+      if (!(e instanceof StoreError && (e.outcomeUnknown || tx)) || !prepared) throw e;
       const p = prepared;
       // The write may have landed: once the store is back, look before sending again. A caller's id is never resent.
-      const settled = isUnavailable(e) && p.generatedId
+      const settled = !tx && isUnavailable(e) && p.generatedId
         ? await this.#resolveAmbiguous(p, e, send).catch(() => undefined)
         : undefined;
       if (!settled) {
@@ -688,9 +700,22 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
       }
       outcome = settled;
     }
-    const [result] = this.#published([await this.#merge(prepared!, outcome)], prepared!.now);
+    const [result] = this.#published([await this.#merge(prepared!, outcome)], prepared!.now, !tx);
     if (result instanceof DuplicateJobError) throw result;
     return result!;
+  }
+
+  /**
+   * The rules of an add on a caller's transaction, after the option checks: no merge function (it runs after the write
+   * and may write again), then a store that declares `externalTransaction`.
+   */
+  #checkTransactional(scope: string, policies: ResolvedJobOptions[], opts: Array<{ onDuplicate?: unknown } | undefined>): void {
+    const i = policies.findIndex((p) => typeof p?.onDuplicate === 'function');
+    if (i >= 0) {
+      const path = opts[i]?.onDuplicate === undefined || scope === 'add' ? 'onDuplicate' : `items[${i}].opts.onDuplicate`;
+      throw new InvalidOptionError(scope, [{ path, code: 'invalid_value', message: 'a merge function cannot be used with transaction' }]);
+    }
+    if (!this.shared.client.capabilities.externalTransaction) throw new CapabilityError('externalTransaction');
   }
 
   /** Wait (at most `maxWait`) for the store, then settle an add whose outcome is unknown; undefined when it never came back. */
@@ -762,14 +787,21 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
     if (this.#stopping) throw this.#closedError();
     if (!Array.isArray(items)) throw new InvalidOptionError('addBulk', [{ path: 'items', code: 'invalid_type', message: 'expected an array of { data, opts? }' }]);
     const { atomic } = validate('addBulk', opts, bulkOptionsSchema);
+    // the handle itself, not the validated copy
+    const tx = opts.transaction;
     const { client, maxBulkSize } = this.shared;
     if (atomic && !client.capabilities.transactions) throw new CapabilityError('transactions', 'atomic addBulk needs a store with transactions');
     if (items.length > maxBulkSize) {
       const message = `expected at most ${maxBulkSize} inputs (maxBulkSize), received ${items.length}`;
       throw new InvalidOptionError('addBulk', [{ path: 'items', code: 'out_of_range', message }]);
     }
+    // a transaction is a call option: an input carrying one refuses the whole call
+    const carrying = items.findIndex((item) => item?.opts?.transaction !== undefined);
+    if (carrying >= 0) {
+      throw new InvalidOptionError('addBulk', [{ path: `items[${carrying}].opts.transaction`, code: 'unknown_option', message: 'give transaction in the call options' }]);
+    }
     if (items.length === 0) return [];
-    const turn = this.#gateTurn();
+    const turn = tx ? undefined : this.#gateTurn();
     let entry: Promise<BulkOutcome<D, R>[]>;
     try {
       // Bad options are decided at once, also while the store is unreachable (checked again with the store's time).
@@ -784,14 +816,17 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
           early.out[i] = { ok: false, error: e };
         }
       }
+      if (tx) this.#checkTransactional('addBulk', early.checked.map((c) => c?.policy) as ResolvedJobOptions[], items.map((item) => item.opts));
       await this.#filterBulk(items, atomic, early);
       if (Object.keys(early.out).length === items.length) return early.out as BulkOutcome<D, R>[];
-      await turn.ready();
+      // on the caller's transaction: sent at once, never held or resent by the outage gate
+      if (tx) return await this.#sendBulk(items, atomic, {}, early, tx);
+      await turn!.ready();
       // One gate entry for the whole call: buffered or rejected as a whole.
       const memo: { prep?: BulkPrep } = {};
       entry = this.shared.addGate.run(() => this.#sendBulk(items, atomic, memo, early));
     } finally {
-      turn.entered();
+      turn?.entered();
     }
     return entry;
   }
@@ -817,7 +852,7 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
   }
 
   async #sendBulk(
-    items: ReadonlyArray<{ data: D; opts?: AddOptions<D> }>, atomic: boolean, memo: { prep?: BulkPrep }, early: Early,
+    items: ReadonlyArray<{ data: D; opts?: AddOptions<D> }>, atomic: boolean, memo: { prep?: BulkPrep }, early: Early, tx?: SqlExecutor,
   ): Promise<BulkOutcome<D, R>[]> {
     const { client, scope } = this.shared;
     // Prepared once: a resend after the store came back keeps the ids and calls no id or merge function again.
@@ -833,7 +868,8 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
       let outcomes: AddOutcome[];
       try {
         this.shared.drainedLatch.addStarted();
-        outcomes = atomic ? await client.call('add', scope, jobs, { atomic: true }) : await client.call('add', scope, jobs);
+        if (tx) outcomes = await client.addInTransaction(scope, jobs, atomic ? { atomic: true, transaction: tx } : { transaction: tx });
+        else outcomes = atomic ? await client.call('add', scope, jobs, { atomic: true }) : await client.call('add', scope, jobs);
       } catch (e) {
         // Some or all may have landed: never guess, give the caller every id that was sent.
         if (e instanceof StoreError && e.outcomeUnknown) {
@@ -860,7 +896,7 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
           failed ??= { index: i, cause: e };
         }
       }
-      const results = this.#published(done.map((d) => d.o), now);
+      const results = this.#published(done.map((d) => d.o), now, !tx);
       for (const [k, { i }] of done.entries()) {
         const res = results[k]!;
         out[i] = res instanceof DuplicateJobError ? { ok: false, error: res } : { ok: true, ...res };
@@ -902,27 +938,30 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
 
   /**
    * Turn the store's outcomes into results, in write order: `added` for a new job, `duplicate` for one that
-   * met an existing job (a rejected one becomes a DuplicateJobError, after its event).
+   * met an existing job (a rejected one becomes a DuplicateJobError, after its event). Not `local` (an add on the caller's
+   * transaction, which may never commit): no event, no `sureq_jobs_added_total` count and no wake of this pod's workers.
    */
-  #published(outcomes: Outcome[], now: number): Array<AddResult<D, R> | DuplicateJobError> {
+  #published(outcomes: Outcome[], now: number, local: boolean): Array<AddResult<D, R> | DuplicateJobError> {
     const results = outcomes.map((o) => {
       // only an atomic call that was refused returns not-applied, and that is handled before
       if (o.status === 'not-applied') throw new InternalError('Unexpected add outcome not-applied', { details: { status: o.status } });
       // a snapshot as of the store time read for this add (never earlier than the record's creation)
       const job = toJob<D, R>(o.job, Math.max(now, o.job.createdAt), this.binding);
       if (o.status === 'added') {
-        const { scope, names } = this.shared;
-        this.#addedTotal.inc({ ...scope, name: names.label(o.job.name) });
-        this.events.emit('added', { job });
+        if (local) {
+          const { scope, names } = this.shared;
+          this.#addedTotal.inc({ ...scope, name: names.label(o.job.name) });
+          this.events.emit('added', { job });
+        }
         return { job, added: true };
       }
       const { action, existingState, by } = o;
-      this.events.emit('duplicate', { id: o.job.id, action, existingState, by });
+      if (local) this.events.emit('duplicate', { id: o.job.id, action, existingState, by });
       if (action === 'rejected') return this.#duplicateError(o as Duplicate);
       return { job, added: false, duplicate: { action, existingState, by } };
     });
     // Other Queue objects on the store are woken by its notifications, or find the job on their next poll.
-    if (outcomes.some((o) => o.status === 'added')) this.hooks.onAdded();
+    if (local && outcomes.some((o) => o.status === 'added')) this.hooks.onAdded();
     return results;
   }
 

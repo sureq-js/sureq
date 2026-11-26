@@ -22,8 +22,8 @@ export interface ScheduleTemplate<D = unknown> {
   name?: string;
   /** The job data each tick inserts. */
   data: D;
-  /** Any `add` option except those the schedule owns, and `singletonKey` and `idempotencyKey` (one per job, not per schedule). */
-  opts?: Omit<AddOptions<D>, 'id' | 'delay' | 'runAt' | 'onDuplicate' | 'uniqueWhile' | 'singletonKey' | 'idempotencyKey'>;
+  /** Any `add` option except those the schedule owns, `singletonKey` and `idempotencyKey` (one per job, not per schedule), and `transaction`. */
+  opts?: Omit<AddOptions<D>, 'id' | 'delay' | 'runAt' | 'onDuplicate' | 'uniqueWhile' | 'singletonKey' | 'idempotencyKey' | 'transaction'>;
 }
 
 /** A schedule as `upsertSchedule` takes it. */

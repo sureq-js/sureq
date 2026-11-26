@@ -2,6 +2,7 @@ import { InvalidOptionError, type ConfigIssue } from '../errors/catalog.js';
 import type { Jsonify } from '../serialize/jsonify.js';
 import type { Logger } from '../logger/logger.js';
 import type { Store } from '../store/contract.js';
+import type { SqlExecutor } from '../store/sql-executor.js';
 import { storeCapabilityIssues } from '../store/capabilities.js';
 import { backoffStrategyIssues, normalizeBackoff, type BackoffFn, type BackoffSpec, type StoredBackoff } from '../retry/backoff.js';
 import type { Job } from '../job/job.js';
@@ -674,6 +675,19 @@ export interface AddOptions<D = unknown> extends TimeoutOptions {
   runAt?: Date | number | undefined;
   /** How long this job is kept once finished, per outcome; overrides the queue's `retention`. A job with its own `failed` is never dead-lettered. */
   keep?: { completed?: JobKeep; failed?: JobKeep; cancelled?: JobKeep } | undefined;
+  /**
+   * Run the insert inside this open transaction on the store's database; the job exists only once it commits. Needs the
+   * store's `externalTransaction`. Not with a merge function as `onDuplicate`, and not on an `addBulk` input (give it
+   * in the call's options). No local `added` or `duplicate` event is emitted for it, and the outage gate never holds it.
+   * @beta The handle's type belongs to the store contract, which is experimental.
+   */
+  transaction?: SqlExecutor | undefined;
+}
+
+/** A caller transaction handle: an object with a `query` function. */
+export function transactionIssue(v: unknown, path: string): ConfigIssue | undefined {
+  if (typeof v === 'object' && v !== null && typeof (v as { query?: unknown }).query === 'function') return undefined;
+  return { path, code: 'invalid_type', message: 'expected a transaction handle: an object with a query function' };
 }
 
 const DUPLICATE_RULE_TEXT = `one of ${DUPLICATE_RULES.map((r) => `"${r}"`).join(' | ')} or a merge function`;
@@ -690,7 +704,7 @@ function duplicateRuleIssue(v: unknown): ConfigIssue | undefined {
 }
 
 /** The single schema for `add` and `addBulk` items; `delay`/`runAt` ranges are checked by resolveDelay, id and key sizes in the queue. */
-export const addOptionsSchema: Schema<AddOptions> = {
+export const addOptionsSchema: Schema<Omit<AddOptions, 'transaction'>> = {
   fields: {
     ...jobPolicySchema.fields,
     name: { kind: 'unknown' },
@@ -723,8 +737,20 @@ export const addOptionsSchema: Schema<AddOptions> = {
 export interface BulkOptions {
   /** All or nothing: one refused input refuses the whole call with `BulkAddError`. Needs the store's `transactions`. Default false. */
   atomic?: boolean | undefined;
+  /**
+   * Run the insert inside this open transaction on the store's database; the job exists only once it commits. Needs the
+   * store's `externalTransaction`. For the whole call: no input may carry its own.
+   * @beta The handle's type belongs to the store contract, which is experimental.
+   */
+  transaction?: SqlExecutor | undefined;
 }
-export const bulkOptionsSchema: Schema<{ atomic: boolean }> = { fields: { atomic: { kind: 'boolean', default: false } } };
+export const bulkOptionsSchema: Schema<{ atomic: boolean; transaction?: SqlExecutor }> = {
+  fields: { atomic: { kind: 'boolean', default: false }, transaction: { kind: 'unknown' } },
+  check: (v, add) => {
+    const issue = v.transaction === undefined ? undefined : transactionIssue(v.transaction, 'transaction');
+    if (issue) add(issue);
+  },
+};
 
 /** Options for `queue.process`. `retryIf`, `backoffStrategies` and `unwrapCause` shape retries. */
 export interface WorkerOptions extends PollingOptions, LeaseOptions, TimeoutOptions, ShutdownOptions {

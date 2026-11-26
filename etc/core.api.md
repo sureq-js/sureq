@@ -22,6 +22,8 @@ export interface AddOptions<D = unknown> extends TimeoutOptions {
     priority?: number | undefined;
     runAt?: Date | number | undefined;
     singletonKey?: string | null | undefined;
+    // @beta
+    transaction?: SqlExecutor | undefined;
     uniqueWhile?: 'pending' | 'retained' | undefined;
 }
 
@@ -211,6 +213,8 @@ export class BulkAddError extends SureQError {
 // @public
 export interface BulkOptions {
     atomic?: boolean | undefined;
+    // @beta
+    transaction?: SqlExecutor | undefined;
 }
 
 // @public
@@ -2123,7 +2127,7 @@ export interface SchedulerOptions {
 export interface ScheduleTemplate<D = unknown> {
     data: D;
     name?: string;
-    opts?: Omit<AddOptions<D>, 'id' | 'delay' | 'runAt' | 'onDuplicate' | 'uniqueWhile' | 'singletonKey' | 'idempotencyKey'>;
+    opts?: Omit<AddOptions<D>, 'id' | 'delay' | 'runAt' | 'onDuplicate' | 'uniqueWhile' | 'singletonKey' | 'idempotencyKey' | 'transaction'>;
 }
 
 // @public

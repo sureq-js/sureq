@@ -247,7 +247,8 @@ export class Queue<D = unknown, R = unknown, Names extends NameMap = Record<stri
    * size check), one store write under the duplicate rules, then core's merge function for a duplicate
    * id. Resolves after the write, emitting `added` or `duplicate`; a rejected duplicate throws
    * DuplicateJobError. A lost response is settled by id when core generated it; otherwise it rejects
-   * with `jobIds`. Nothing is written when a check fails.
+   * with `jobIds`. Nothing is written when a check fails. With `transaction`, the insert runs on the caller's
+   * transaction instead: sent at once (never held or resent), with no `added` or `duplicate` event.
    */
   override add<K extends keyof Names & string>(
     data: NameData<Names, K>,

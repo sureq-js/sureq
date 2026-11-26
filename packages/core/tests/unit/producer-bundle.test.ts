@@ -14,10 +14,11 @@ import { beforeAll, describe, expect, it } from 'vitest';
  * producer brought in the cluster hub, its change-feed poller and the waiter and watcher registries, at 42 663;
  * raised to 43 000 when the watchers' check of ended jobs and the waiters' signal validation took it to 42 973;
  * raised to 43 100 when that check delivered the terminal event from the stored record, at 43 026.
- * Raised to 43 300 for the error class of a caller transaction handle, at 43 273.
+ * Raised to 43 300 for the error class of a caller transaction handle, at 43 273; raised to 43 800 when `add` and
+ * `addBulk` took a caller transaction (the handle check, its rules and the local-only publishing), at 43 714.
  * Little headroom is left: re-measure before the next raise.
  */
-export const PRODUCER_BUDGET_BYTES = 43_300;
+export const PRODUCER_BUDGET_BYTES = 43_800;
 
 const packageRoot = fileURLToPath(new URL('../..', import.meta.url));
 /** Worker-side modules the producer entry must never pull in. The cluster hub is in: a producer's finished() and job.on use it. */
