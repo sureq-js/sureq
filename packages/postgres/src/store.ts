@@ -5,7 +5,7 @@ import type {
   AddOutcome, CancelRequest, CancelResult, ChangedSinceRequest, ChangedSinceResult, ClaimRequest, ClaimResult, CleanRequest, CleanResult, CompleteRequest, CompleteResult,
   DeleteScheduleRequest, DeleteScheduleResult, EnsureNamespaceMetaRequest, EnsureNamespaceMetaResult, FailRequest, FailResult,
   FireScheduleBatchRequest, FireScheduleRequest, FireScheduleResult, GetAttemptsRequest, GetAttemptsResult, HeartbeatWorkerRequest,
-  JobCounts, JobRecord, ListDueSchedulesResult, ListRequest, ListSchedulesRequest, ListSchedulesResult, ListWorkersResult,
+  JobCounts, JobRecord, ListDueSchedulesResult, ListByIdsRequest, ListRequest, ListSchedulesRequest, ListSchedulesResult, ListWorkersResult,
   NamespaceScope, NewJob, ObliterateRequest, ObliterateResult, PutScheduleRequest, PutScheduleResult, RedriveOutcome, RedriveRequest,
   RegisterWorkerRequest, RegisterWorkerResult, ReleaseRequest, ReleaseResult, RemoveResult, RenewRequest, RenewResult,
   ScheduleRecord, Scope, SetProgressRequest, StoreEventHandlers, SetProgressResult, StatsResult, Store, StoreCapabilities, StoreMeta, StoreOpenOptions, StoreTime,
@@ -92,7 +92,7 @@ export class PostgresStore implements Store {
       externalTransaction: false,
       migrations: true,
       singleNode: false,
-      listIds: false,
+      listIds: true,
       limits: { maxIdBytes: 255, maxClaimLimit: 1000 },
     });
   }
@@ -264,8 +264,8 @@ export class PostgresStore implements Store {
   async get(scope: Scope, id: string): Promise<JobRecord | null> {
     return get(this.#admin('get'), scope, id);
   }
-  /** One state's records, paged, by `orderBy` (default `seq`); ties by `seq` in the same direction. */
-  async list(scope: Scope, req: ListRequest): Promise<JobRecord[]> {
+  /** One state's records, paged, by `orderBy` (default `seq`); ties by `seq` in the same direction. With `{ ids }`, the records of those ids that exist, in no promised order. */
+  async list(scope: Scope, req: ListRequest | ListByIdsRequest): Promise<JobRecord[]> {
     return list(this.#admin('list'), scope, req);
   }
   /** Jobs per state (due delayed jobs count as waiting); `blocked` is every waiting job while paused. */

@@ -45,10 +45,13 @@ export const listidsGroup: ConformanceGroup = {
 
     t.test('listids: 1000 ids in one call', async (env) => {
       const s = env.scope();
-      const jobs = await env.addJobs(s, 500);
-      const unknown = Array.from({ length: 500 }, () => newId());
-      const got = await env.store.list(s, { ids: [...jobs.map((j) => j.id), ...unknown] });
-      assert.deepEqual(got.map((j) => j.id).sort(), jobs.map((j) => j.id).sort(), 'the 500 jobs that exist, once each');
+      const jobs = await env.addJobs(s, 1000);
+      const got = await env.store.list(s, { ids: jobs.map((j) => j.id) });
+      assert.equal(got.length, 1000, 'all 1000 come back');
+      assert.deepEqual(got.map((j) => j.id).sort(), jobs.map((j) => j.id).sort(), 'the 1000 jobs, once each');
+      const some = jobs.slice(0, 999).map((j) => j.id);
+      const withUnknown = await env.store.list(s, { ids: [...some, newId()] });
+      assert.deepEqual(withUnknown.map((j) => j.id).sort(), some.sort(), 'at the limit, an unknown id is still left out');
     }, { requires: 'listIds' });
 
     t.test('listids: 1001 ids or a repeated id is refused', async (env) => {

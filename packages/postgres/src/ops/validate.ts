@@ -1,6 +1,6 @@
-import { EXT_MAX_BYTES, StoreRequestError } from '@sureq/core';
+import { EXT_MAX_BYTES, MAX_LIST_IDS, StoreRequestError } from '@sureq/core';
 import type {
-  CancelRequest, ChangedSinceRequest, ClaimRequest, CleanRequest, CompleteRequest, FailRequest, GetAttemptsRequest, ListRequest, NewJob, ObliterateRequest,
+  CancelRequest, ChangedSinceRequest, ClaimRequest, CleanRequest, CompleteRequest, FailRequest, GetAttemptsRequest, ListByIdsRequest, ListRequest, NewJob, ObliterateRequest,
   Payload, RedriveRequest, ReleaseRequest, RenewRequest, Scope, SetProgressRequest, SweepRequest, UpdateRequest,
 } from '@sureq/core';
 
@@ -176,6 +176,18 @@ export function checkList(scope: unknown, req: unknown): asserts req is ListRequ
   });
   if (req['orderBy'] === 'deadLetterAt' && dead === undefined) bad(op, 'orderBy deadLetterAt needs the deadLetter filter');
   optionalString(op, 'name', req['name']);
+}
+
+/** `{ ids }` alone: 1 to `MAX_LIST_IDS` distinct non-empty strings. */
+export function checkListByIds(scope: unknown, req: unknown): asserts req is ListByIdsRequest {
+  const op = 'list';
+  checkScope(op, scope);
+  fields(op, 'request', req, ['ids']);
+  const ids = req['ids'];
+  if (!Array.isArray(ids)) bad(op, 'ids must be an array');
+  if (ids.length < 1 || ids.length > MAX_LIST_IDS) bad(op, `ids must have 1 to ${MAX_LIST_IDS} entries`);
+  for (const id of ids) checkId(op, id);
+  if (new Set(ids).size !== ids.length) bad(op, 'ids must not repeat an id');
 }
 
 export function checkUpdate(scope: unknown, req: unknown): asserts req is UpdateRequest {

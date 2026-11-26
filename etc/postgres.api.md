@@ -29,6 +29,7 @@ import { GetAttemptsResult } from '@sureq/core';
 import { HeartbeatWorkerRequest } from '@sureq/core';
 import { JobCounts } from '@sureq/core';
 import { JobRecord } from '@sureq/core';
+import { ListByIdsRequest } from '@sureq/core';
 import { ListDueSchedulesResult } from '@sureq/core';
 import { ListRequest } from '@sureq/core';
 import { ListSchedulesRequest } from '@sureq/core';
@@ -124,7 +125,7 @@ export class PostgresStore implements Store {
         ok: boolean;
     }>;
     isPaused(scope: Scope): Promise<boolean>;
-    list(scope: Scope, req: ListRequest): Promise<JobRecord[]>;
+    list(scope: Scope, req: ListRequest | ListByIdsRequest): Promise<JobRecord[]>;
     listDueSchedules(scope: Scope, req: {
         limit: number;
     }): Promise<ListDueSchedulesResult>;

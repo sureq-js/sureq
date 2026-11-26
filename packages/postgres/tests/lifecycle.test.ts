@@ -210,7 +210,7 @@ describe('lifecycle', () => {
       transactions: true, skipLocked: true, notify: true, ttl: false, durable: true, shared: true, changeFeed: true,
       externalTransaction: false, migrations: true, singleNode: false, claimConstraints: false, boundedAdd: false, patch: false,
       deadlines: false, queueRecords: false, flows: false, logs: false, archive: false, audit: false, metricsHistory: false,
-      listIds: false, limits: { maxIdBytes: 255, maxClaimLimit: 1000 },
+      listIds: true, limits: { maxIdBytes: 255, maxClaimLimit: 1000 },
     });
     expect(Object.isFrozen(store.capabilities)).toBe(true);
     expect(new PostgresStore({ pool, schema, listen: false }).capabilities.notify).toBe(false);

@@ -10,6 +10,7 @@ First release of the Postgres store.
   dead letters, retention, attempt history, schedules, the worker registry and namespace format records.
 - Migrations: `migrate()` (under a lock, with `dryRun`), `status()`, `verify()` and `schemaCompat`, and the initial
   schema migration. `migrate` analyzes the tables it creates, so a fresh install's first burst of adds uses the indexes. The store itself never runs DDL, and `open()` fails on a schema it cannot run on.
+- `list({ ids })`: the current records of up to 1000 ids in one statement, in any state, in no promised order (`listIds`).
 - The `sureq-postgres` bin: `migrate` (with `--dry-run`), `status` and `print`.
 - Wake-ups over LISTEN/NOTIFY, sent only after commit and coalesced, on one listening connection per store that
   reconnects and resyncs. `listen: { connectionString }` listens on a direct connection when queries go through a

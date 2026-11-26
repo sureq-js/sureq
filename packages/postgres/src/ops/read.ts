@@ -1,12 +1,12 @@
 import type { Pool } from 'pg';
 import type { EventConfig } from '../events.js';
-import type { JobCounts, JobRecord, ListRequest, Scope, StatsResult } from '@sureq/core';
+import type { JobCounts, JobRecord, ListByIdsRequest, ListRequest, Scope, StatsResult } from '@sureq/core';
 import { mapPgError } from '../errors.js';
 import { query } from '../sql/query.js';
 import { clockCte, epochMs } from '../sql/clock.js';
 import { quoteIdent } from '../sql/ident.js';
 import { jobColumnsAt, toJobRecord } from './rows.js';
-import { checkId, checkList, checkScope, checkStats } from './validate.js';
+import { checkId, checkList, checkListByIds, checkScope, checkStats } from './validate.js';
 
 /** What the reads need from the store. */
 export interface ReadContext {
@@ -61,7 +61,8 @@ const ORDER_COLUMNS: Record<NonNullable<ListRequest['orderBy']>, string> = {
  * lowest. Superseded records are left out, except that the dead-letter filter lists superseded dead letters under their
  * history key.
  */
-export async function list(ctx: ReadContext, scope: Scope, req: ListRequest): Promise<JobRecord[]> {
+export async function list(ctx: ReadContext, scope: Scope, req: ListRequest | ListByIdsRequest): Promise<JobRecord[]> {
+  if (typeof req === 'object' && req !== null && 'ids' in req) return listByIds(ctx, scope, req);
   checkList(scope, req);
   const params: unknown[] = [scope.namespace, scope.queue];
   const arg = (v: unknown): string => {
@@ -84,6 +85,22 @@ export async function list(ctx: ReadContext, scope: Scope, req: ListRequest): Pr
     SELECT ${jobColumnsAt(T)} FROM ${quoteIdent(ctx.schema)}.jobs
     WHERE ${where.join(' AND ')}
     ORDER BY ${order} OFFSET ${arg(req.offset)} LIMIT ${arg(req.limit)}`;
+  let rows: Record<string, unknown>[];
+  try {
+    rows = (await query(ctx.pool, sql, params)).rows;
+  } catch (error) {
+    throw mapPgError(error, 'list', false);
+  }
+  return rows.map((row) => toJobRecord(row, 'list'));
+}
+
+/** The current records of the ids that exist, in any state, in one statement; no order is promised. */
+async function listByIds(ctx: ReadContext, scope: Scope, req: ListByIdsRequest): Promise<JobRecord[]> {
+  checkListByIds(scope, req);
+  const params: unknown[] = [scope.namespace, scope.queue, req.ids];
+  const sql = `WITH ${clockCte(params, ctx.clock)}
+    SELECT ${jobColumnsAt(T)} FROM ${quoteIdent(ctx.schema)}.jobs
+    WHERE namespace = $1 AND queue = $2 AND id = ANY($3::text[]) AND NOT superseded`;
   let rows: Record<string, unknown>[];
   try {
     rows = (await query(ctx.pool, sql, params)).rows;
