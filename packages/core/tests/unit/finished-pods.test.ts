@@ -356,3 +356,39 @@ describe('job.finished() across pods', () => {
     expect(fn).not.toHaveBeenCalled();
   });
 });
+
+describe('producer and the hub poll interval', () => {
+  /** One store view without live events, shared by both objects (one client, one hub), counting change-feed reads. */
+  function feedView() {
+    const { store, calls } = spyStore(podView(new MemoryStore()));
+    const view = Object.create(store, { capabilities: { value: defineCapabilities({ ...store.capabilities, events: false }) } }) as Store;
+    return { view, feeds: () => calls.filter((c) => c.op === 'changedSince').length };
+  }
+
+  it('finished: a producer without pollIntervalMs leaves the hub interval to a later queue', async () => {
+    useFakeTime();
+    const { view, feeds } = feedView();
+    const producer = new Producer(NAME, { logger: silent, store: view });
+    closers.push(producer);
+    const q = pod(view, { events: { pollIntervalMs: 500 } });
+    q.cluster.on('*', () => {});
+    await vi.advanceTimersByTimeAsync(100);
+    const before = feeds();
+    await vi.advanceTimersByTimeAsync(2000);
+    // Every 500 ms, not the 2 s default the producer would have set.
+    expect(feeds() - before).toBeGreaterThanOrEqual(3);
+  });
+
+  it('finished: a producer that passes pollIntervalMs sets the hub interval when it is first', async () => {
+    useFakeTime();
+    const { view, feeds } = feedView();
+    const producer = new Producer(NAME, { logger: silent, store: view, events: { pollIntervalMs: 500 } });
+    closers.push(producer);
+    const q = pod(view);
+    q.cluster.on('*', () => {});
+    await vi.advanceTimersByTimeAsync(100);
+    const before = feeds();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(feeds() - before).toBeGreaterThanOrEqual(3);
+  });
+});

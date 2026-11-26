@@ -1,3 +1,4 @@
+import { hubFor } from './events/cluster-hub.js';
 import { QueueBase } from './queue/base.js';
 import { resolveProducerOptions, type ProducerOptions } from './queue/options.js';
 
@@ -19,6 +20,8 @@ export class Producer<D = unknown, R = unknown> extends QueueBase<D, R, Producer
     const resolved = resolveProducerOptions(name, opts);
     super(name, resolved, opts.store, false, 'producer');
     Object.freeze(this.hooks);
+    // Only an interval its caller gave: the default must not override a later queue's explicit one.
+    if (opts.events?.pollIntervalMs !== undefined) hubFor(this.shared.client, this.shared.scope).configure(resolved.events.pollIntervalMs);
     if (opts.namespace === undefined) {
       this.shared.logger.info(`producer "${name}" uses the default namespace "default"`, { queue: name, namespace: 'default' });
     }

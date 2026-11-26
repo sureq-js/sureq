@@ -363,7 +363,7 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
     // A producer listens like `subscribe: 'auto'`: only while something waits or watches.
     const hub = resolved.events.subscribe === false ? null : hubFor(client, scope);
     if (hub && kind === 'producer') {
-      hub.configure(resolved.events.pollIntervalMs);
+      // The first caller sets the hub's interval, so a producer sets it only when its own caller gave one (see Producer).
       this.#offHubError = hub.onError((e, operation) => this.report(e, 'store', { operation }));
     }
     const { binding } = this;
