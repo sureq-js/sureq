@@ -81,4 +81,18 @@ describe('migrations lint', () => {
     expect(real.length).toBeGreaterThan(0);
     expect(lintMigrations(real, minor)).toEqual([]);
   });
+
+  it('upgrade: migrations-lint reads backslash escapes in E strings', () => {
+    const errors = lintMigrations(file("SELECT E'it\\'s'; ALTER TABLE t DROP COLUMN c;"), minor);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('DROP');
+    expect(lintMigrations(file(additive("SELECT E'a\\'drop\\'b';")), minor)).toEqual([]);
+  });
+
+  it('upgrade: migrations-lint finds ADD COLUMN NOT NULL inside a DO block', () => {
+    const sql = 'DO $$ BEGIN ALTER TABLE t ADD COLUMN c int NOT NULL; END $$;';
+    const errors = lintMigrations(file(sql), minor);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('ADD COLUMN NOT NULL without DEFAULT');
+  });
 });

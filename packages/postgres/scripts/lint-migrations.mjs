@@ -38,9 +38,12 @@ function strip(sql) {
       i = end === -1 ? sql.length : end + 2;
       out += ' ';
     } else if (c === "'" || c === '"') {
+      // E'...' is an escape-string literal: a backslash escapes the next character.
+      const escapes = c === "'" && /^[eE]$/.test(sql[i - 1] ?? '') && !/\w/.test(sql[i - 2] ?? '');
       i++;
       while (i < sql.length) {
-        if (sql[i] === c) {
+        if (escapes && sql[i] === '\\') i += 2;
+        else if (sql[i] === c) {
           if (sql[i + 1] === c) i += 2;
           else break;
         } else i++;
@@ -87,8 +90,10 @@ function constructsIn(sql) {
   const found = [];
   for (const [label, re] of CONSTRUCTS) for (const _ of code.matchAll(re)) found.push(label);
   for (const statement of code.split(';')) {
-    if (!/^\s*ALTER\s+TABLE\b/i.test(statement)) continue;
-    for (const part of topLevelParts(statement)) {
+    // Not anchored at the statement start: a DO block holds ALTER TABLE after its opening words.
+    const at = statement.search(/\bALTER\s+TABLE\b/i);
+    if (at === -1) continue;
+    for (const part of topLevelParts(statement.slice(at))) {
       if (ADD_COLUMN.test(part) && /\bNOT\s+NULL\b/i.test(part) && !/\bDEFAULT\b/i.test(part)) found.push('ADD COLUMN NOT NULL without DEFAULT');
     }
   }
@@ -120,7 +125,7 @@ export function lintMigrations(files, opts) {
   return errors;
 }
 
-/** A major release is X.0.0 with X above 1; 1.0.0 has no earlier migration to break. */
+/** A major release has minor and patch 0 and a major above 1; the first major has no earlier migration to break. */
 export function isMajor(version) {
   const m = /^(\d+)\.(\d+)\.(\d+)/.exec(version);
   return m !== null && Number(m[2]) === 0 && Number(m[3]) === 0 && Number(m[1]) > 1;
