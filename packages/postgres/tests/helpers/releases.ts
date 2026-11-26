@@ -3,10 +3,11 @@ import { Queue, type FormatSupport, type QueueOptions } from '@sureq/core';
 // modules the Queue above uses: one client registry, one format table. The test asserts that `clientFor` answers the
 // queue's own client before relying on it.
 import { FORMAT_SUPPORT } from '../../../core/src/format/support.js';
+import { RECHECK_MS } from '../../../core/src/format/watch.js';
 import { clientFor } from '../../../core/src/store/client.js';
 import { PostgresStore } from '../../src/store.js';
 
-export { clientFor };
+export { clientFor, RECHECK_MS };
 
 export type Release = FormatSupport & { sureqVersion: string };
 

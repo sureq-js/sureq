@@ -6,7 +6,7 @@ import { migrate } from '../src/migrations/runner.js';
 import { quoteIdent } from '../src/sql/ident.js';
 import { PostgresStore } from '../src/store.js';
 import { dropSchema, freshSchema, pgUrl } from './helpers/pg.js';
-import { clientFor, K, K1, OLD, podOn, type Backend, type Release } from './helpers/releases.js';
+import { clientFor, K, K1, OLD, podOn, RECHECK_MS, type Backend, type Release } from './helpers/releases.js';
 
 // Releases side by side on one database: each pod is a Queue on its own PostgresStore over one migrated schema, with
 // its client's format support set to the release it plays. Real time throughout; every wait polls with a deadline.
@@ -15,11 +15,10 @@ import { clientFor, K, K1, OLD, podOn, type Backend, type Release } from './help
 const JOBS = Number(process.env['SUREQ_STRESS_JOBS'] ?? 2_000);
 const PODS = 4;
 const BATCH = 100;
-/** How often a pod re-reads its namespace's format (core's FormatWatch). */
-const RECHECK_MS = 30_000;
 
 const live: WorkerOptions = { pollMin: 50, pollMax: 50, pollJitter: 0, sweepInterval: 500, random: () => 0.5 };
 
+// Assigned in beforeAll; afterAll checks them, so a failed setup is the error reported, not a TypeError.
 let db: Backend;
 let pool: pg.Pool;
 const queues: Queue[] = [];
@@ -39,9 +38,9 @@ afterEach(async () => {
 
 afterAll(async () => {
   try {
-    await dropSchema(db.url, db.schema);
+    if ((db as Backend | undefined) !== undefined) await dropSchema(db.url, db.schema);
   } finally {
-    await pool.end();
+    await (pool as pg.Pool | undefined)?.end();
   }
 });
 
@@ -86,19 +85,24 @@ describe('rolling upgrade on postgres', () => {
     const ns = `up-${randomUUID()}`;
     const calls = new Map<string, number>();
     const ranOn = new Map<string, number>();
+    const ranBy = new Map<Queue, number>();
     const degraded = vi.fn();
     const errors: unknown[] = [];
-    const start = (rel: Release) => {
-      const q = pod(rel, ns);
+    const listen = (q: Queue) => {
       q.on('degraded', degraded);
       q.on('error', (e) => void errors.push(e));
+      return q;
+    };
+    const start = (rel: Release) => {
+      const q = listen(pod(rel, ns));
       q.process((job) => {
         calls.set(job.id, (calls.get(job.id) ?? 0) + 1);
         ranOn.set(rel.sureqVersion, (ranOn.get(rel.sureqVersion) ?? 0) + 1);
+        ranBy.set(q, (ranBy.get(q) ?? 0) + 1);
       }, { ...live, concurrency: 20 });
       return q;
     };
-    const producer = pod(K, ns);
+    const producer = listen(pod(K, ns));
     // the deep import is the module the queue uses: the same client, so the release set above is the one it runs with
     expect(clientFor(stores[0]!)).toBe(producer.internals.client);
     const pods = Array.from({ length: PODS }, () => start(K));
@@ -109,11 +113,17 @@ describe('rolling upgrade on postgres', () => {
       added += n;
     };
     const perStep = Math.ceil(JOBS / BATCH / (PODS + 1));
+    // an expand-release pod restarted mid-rollout opens on a namespace the switch release already raised to 2
+    let restarted: Queue | undefined;
     for (let i = 0; i < PODS; i++) {
       for (let b = 0; b < perStep; b++) await addSome();
       await pods[i]!.close();
       pods[i] = start(K1);
       await pods[i]!.ready();
+      if (i === 0) {
+        restarted = start(K);
+        await restarted.ready();
+      }
       await sleep(200);
     }
     while (added < JOBS) await addSome();
@@ -126,6 +136,8 @@ describe('rolling upgrade on postgres', () => {
     expect(ranOn.get(K1.sureqVersion)).toBeGreaterThan(0);
     expect(degraded).not.toHaveBeenCalled();
     expect(errors).toEqual([]);
+    expect((await restarted!.health()).format).toMatchObject({ storeFormat: 2, degraded: false });
+    expect(ranBy.get(restarted!)).toBeGreaterThan(0);
     const meta = await stores[0]!.getNamespaceMeta({ namespace: ns });
     expect(meta).toMatchObject({ formatVersion: 2, lastRaisedBy: K1.sureqVersion });
     // the producer stayed on the expand release: everything it wrote is format 1
@@ -193,7 +205,9 @@ describe('rolling upgrade on postgres', () => {
     expect(await jobFormats(ns)).toEqual({ 2: n });
     const reader = pod(K, ns);
     const errors: unknown[] = [];
+    const degraded = vi.fn();
     reader.on('error', (e) => void errors.push(e));
+    reader.on('degraded', degraded);
     const calls = new Map<string, number>();
     reader.process((job) => void calls.set(job.id, (calls.get(job.id) ?? 0) + 1), { ...live, concurrency: 10 });
     expect(await eventually(async () => (await states(ns))['completed'] === n, 10_000)).toBe(true);
@@ -201,6 +215,7 @@ describe('rolling upgrade on postgres', () => {
     expect(calls.size).toBe(n);
     expect([...calls.values()].every((c) => c === 1)).toBe(true);
     expect(errors).toEqual([]);
+    expect(degraded).not.toHaveBeenCalled();
   });
 
   it('upgrade: formatVersion newer than a pod understands makes that pod refuse to claim', async () => {
@@ -208,7 +223,8 @@ describe('rolling upgrade on postgres', () => {
     const old = pod(OLD, ns);
     const degraded = vi.fn();
     old.on('degraded', degraded);
-    old.on('error', () => {});
+    const errors: unknown[] = [];
+    old.on('error', (e) => void errors.push(e.error));
     const ran: string[] = [];
     old.process((job) => void ran.push(job.id), live);
     await old.ready();
@@ -227,5 +243,7 @@ describe('rolling upgrade on postgres', () => {
     expect(ran).toEqual([]);
     expect(await states(ns)).toEqual({ waiting: 1 });
     expect(degraded).toHaveBeenCalledTimes(1);
+    // a refusal may also come as an error event; nothing else may
+    for (const e of errors) expect(e).toBeInstanceOf(StoreFormatError);
   }, RECHECK_MS + 25_000);
 });
