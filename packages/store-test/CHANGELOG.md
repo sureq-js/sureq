@@ -24,6 +24,7 @@ All notable changes to `@sureq/store-test`, the conformance suite for SureQ stor
 **Fixed**
 - A test skipped because the store lacks the flag it needs is listed in the report's `skippedGroups` as `capabilities:<flag>` whatever group it belongs to. Before, only skips in the `capabilities` group were listed, so a store without `events`, `changeFeed` or `listIds` had those groups skipped without the report naming them.
 - `dlq: list filters by reason, age and name in dead-letter order` failed now and then on stores whose concurrent adds can commit out of order, such as SQL stores. It added its five jobs at once and then labelled them by `seq`, so the labels could stop matching the names and priorities. It now adds them one at a time.
+- `lease: renew and sweep race — exactly one wins` could fail against a correct store whose claims were slow. Its renews asked for one lease length, and the final sweeps wait for the last claim's lease to run out, so when the claims took longer than about three quarters of a lease, a renewed lease ran out before those sweeps and was swept. The renews now ask for a lease that outlives the final sweeps, and the test fails with `harness too slow` if one still runs out.
 
 ## 1.0.2 - 2026-11-22
 
