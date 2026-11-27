@@ -204,7 +204,7 @@ new Queue('emails', { reconnect: { jitter: 0 } })
 |---|---|---|---|
 | `publish` | `boolean` | `true` | Tell other pods about this pod's job changes. |
 | `subscribe` | `boolean \| 'auto'` | `'auto'` | Listen to other pods' job changes. `'auto'` follows what the store offers. |
-| `pollIntervalMs` | `Duration` | `2000` | How often a store without live events is asked for changes. At least 250 ms. The first queue or producer on a store object and queue name that gives it sets it, until the last one on that store closes. |
+| `pollIntervalMs` | `Duration` | `2000` | How often a store without live events is asked for changes. At least 250 ms. One value per store object and queue name: the first queue sets it (to `2000` when it leaves it out), and a producer sets it only when it gives it. It holds until the last queue or producer on that store closes. |
 | `progressThrottleMs` | `Duration` | `1000` | Least time between two progress events of one job. |
 | `finishedPollMs` | `Duration` | not set | How often `job.finished()` re-reads a job it waits for. At least 250 ms. Not set: 10 s while live events flow, else 1 s. |
 
