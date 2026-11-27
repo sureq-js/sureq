@@ -64,7 +64,7 @@ describe('migrations lint', () => {
     expect(errors[0]).toContain('DROP');
   });
 
-  it('upgrade: every migration row records additive/min_reader_version and lint agrees with the header', () => {
+  it('upgrade: migrations-lint checks the additive header against the code, and every shipped migration passes', () => {
     const withDrop = lintMigrations(file(additive('ALTER TABLE jobs DROP COLUMN note;')), minor);
     expect(withDrop.length).toBeGreaterThan(0);
     expect(withDrop.some((e) => e.includes('sureq:additive'))).toBe(true);
@@ -94,5 +94,22 @@ describe('migrations lint', () => {
     const errors = lintMigrations(file(sql), minor);
     expect(errors).toHaveLength(1);
     expect(errors[0]).toContain('ADD COLUMN NOT NULL without DEFAULT');
+  });
+
+  it('upgrade: an apostrophe inside a dollar-quoted body does not hide what follows it', () => {
+    for (const sql of ["SELECT $$it's$$; ALTER TABLE t DROP COLUMN c;", "SELECT $q$it's$q$; ALTER TABLE t DROP COLUMN c;"]) {
+      const errors = lintMigrations(file(sql), minor);
+      expect(errors, sql).toHaveLength(1);
+      expect(errors[0]).toContain('DROP');
+    }
+  });
+
+  it('upgrade: a dollar-quoted body is still read as code, quotes and all', () => {
+    const errors = lintMigrations(file("DO $body$ BEGIN RAISE NOTICE 'it''s'; ALTER TABLE t DROP COLUMN c; END $body$;"), minor);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('DROP');
+    // a positional parameter or a dollar inside a name is not a dollar quote
+    const plain = "CREATE FUNCTION f(int) RETURNS int AS 'SELECT $1' LANGUAGE sql; CREATE TABLE a$b$ (c int); SELECT 'x$y$';";
+    expect(lintMigrations(file(additive(plain)), minor)).toEqual([]);
   });
 });

@@ -1,10 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
-import { StoreFormatError } from '@sureq/core';
-import type { NewJob } from '@sureq/core';
-import { schemaCompat } from '../src/index.js';
-import { PostgresStore } from '../src/index.js';
+import { StoreFormatError, type NewJob } from '@sureq/core';
+import { PostgresStore, schemaCompat } from '../src/index.js';
 import { SHIPPED } from '../src/migrations/files.js';
 import { migrate } from '../src/migrations/runner.js';
 import { dropSchema, freshSchema, pgUrl } from './helpers/pg.js';

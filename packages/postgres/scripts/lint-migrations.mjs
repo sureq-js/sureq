@@ -24,20 +24,34 @@ function headerOf(sql) {
   return found;
 }
 
-/** The SQL with comments removed and string and quoted-identifier contents emptied, so only code is matched. */
-function strip(sql) {
+const DOLLAR_TAG = /\$(?:[A-Za-z_\u0080-￿][\w\u0080-￿]*)?\$/y;
+
+/**
+ * The SQL with comments removed and string and quoted-identifier contents emptied, so only code is matched.
+ * A dollar-quoted body (`$$...$$`, `$tag$...$tag$`) is kept as code, since a DO block or function body runs, but its
+ * quotes are plain characters there: an apostrophe inside one cannot open a string that hides what follows the body.
+ */
+function strip(sql, quotesAreCode = false) {
   let out = '';
   let i = 0;
   while (i < sql.length) {
     const c = sql[i];
     const next = sql[i + 1];
-    if (c === '-' && next === '-') {
+    DOLLAR_TAG.lastIndex = i;
+    // `$1` is a parameter and `a$b$` a name, so a tag starts only where no word or dollar comes right before it
+    const tag = !quotesAreCode && c === '$' && !/[\w$]/.test(sql[i - 1] ?? '') ? DOLLAR_TAG.exec(sql)?.[0] : undefined;
+    if (tag !== undefined) {
+      const end = sql.indexOf(tag, i + tag.length);
+      const bodyEnd = end === -1 ? sql.length : end;
+      out += ` ${strip(sql.slice(i + tag.length, bodyEnd), true)} `;
+      i = end === -1 ? sql.length : end + tag.length;
+    } else if (c === '-' && next === '-') {
       while (i < sql.length && sql[i] !== '\n') i++;
     } else if (c === '/' && next === '*') {
       const end = sql.indexOf('*/', i + 2);
       i = end === -1 ? sql.length : end + 2;
       out += ' ';
-    } else if (c === "'" || c === '"') {
+    } else if (!quotesAreCode && (c === "'" || c === '"')) {
       // E'...' is an escape-string literal: a backslash escapes the next character.
       const escapes = c === "'" && /^[eE]$/.test(sql[i - 1] ?? '') && !/\w/.test(sql[i - 2] ?? '');
       i++;
