@@ -57,5 +57,5 @@ The full list is in the CHANGELOG.
 
 - Read the CHANGELOG entry for the new version.
 - Run your store's migrations before you roll the pods, never after.
-- The store contract is frozen at `contractVersion` 1, so a store adapter keeps working across minor releases. A contract version mismatch, which only a major release brings, fails at start-up with `StoreContractVersionError`. See [Contract version](../04-stores/01-store-contract.md#contract-version).
+- From core 1.1 on, the store contract is frozen at `contractVersion` 1, so a store adapter that passes the 1.1 conformance suite keeps working across later minor releases. A contract version mismatch, which only a major release brings, fails at start-up with `StoreContractVersionError`. See [Contract version](../04-stores/01-store-contract.md#contract-version).
 - Deploy one minor version at a time, so every pair of pods is adjacent.

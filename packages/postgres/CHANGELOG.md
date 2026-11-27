@@ -15,7 +15,9 @@ First release of the Postgres store.
 - Docs: a getting-started page, a migrations and permissions page with the runtime role's exact `GRANT` script
   (a test runs the store under a role granted exactly that script), and the README links to them. The README now says
   the first `migrate` (and the SQL from `print`) needs `CREATE` on the database even when the schema exists, and later
-  runs need only ownership of the schema or `CREATE` on it.
+  runs need only ownership of the schema or `CREATE` on it. It states the 1.0 status: within 1.x every migration is
+  additive. The migrations page says what `schemaCompat` holds, and its `supportedMax` is documented as the newest
+  schema version the build knows, with a newer additive schema still accepted.
 - Wake-ups over LISTEN/NOTIFY, sent only after commit and coalesced, on one listening connection per store that
   reconnects and resyncs. `listen: { connectionString }` listens on a direct connection when queries go through a
   pooler; `listen: false` polls instead and still sends wake-ups for pods that listen.

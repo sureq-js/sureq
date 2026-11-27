@@ -1,12 +1,12 @@
 # Upgrading SureQ
 
-One section per release, newest first. Each answers the same four questions: which schema versions the release adds, whether a migration must run before the rollout, the oldest release you can roll from, and any manual step.
+One section per `@sureq/core` release, newest first; a store package's own version is named where it is meant. Each answers the same four questions: which schema versions the release adds, whether a migration must run before the rollout, the oldest release you can roll from, and any manual step.
 
 Day-to-day notes on mixed-version pods are in [Upgrade notes](user-docs/05-operations/01-upgrade-notes.md). Every change is listed in each package's CHANGELOG.
 
 ## The order of a rolling upgrade
 
-This order holds for every 1.x release:
+This order holds for every 1.x release of `@sureq/core`:
 
 1. Read the section below for the release you are going to.
 2. Run the migrations once, from a deploy job: `npx sureq-postgres migrate` for `@sureq/postgres`. It is safe while pods of the old release keep running, and many runners at once are safe too: they take a lock.
@@ -15,17 +15,19 @@ This order holds for every 1.x release:
 
 **Rolling pods first, then migrating, is the wrong order.** New pods refuse a schema older than they need: they fail at start-up with `StoreFormatError` (`reason: 'too-old'`, or `'missing'` on a fresh database) until the migration runs.
 
-Within 1.x every migration is additive (expand only: no drop, rename or narrowing), so pods of the previous release keep working on the migrated schema. A release that changes this says so in its section.
+Within `@sureq/postgres` 1.x (the store package's own major version, not core's) every migration is additive (expand only: no drop, rename or narrowing), so pods of the previous release keep working on the migrated schema. A release that changes this says so in its section.
 
-**Skipping releases.** You can upgrade from any 1.x straight to any later 1.y when no section in between lists a manual step; otherwise the sections say where to stop. A rolling upgrade, with old and new pods side by side, is supported only between adjacent minor versions (1.0 and 1.1, not 1.0 and 1.2). To skip a minor version, stop all old pods before you start the new ones.
+**Skipping releases.** You can upgrade from any 1.x straight to any later 1.y when no section in between lists a manual step; otherwise the sections say where to stop. A rolling upgrade, with old and new pods side by side, is supported only between adjacent minor versions of `@sureq/core` (1.0 and 1.1, not 1.0 and 1.2). To skip a minor version, stop all old pods before you start the new ones.
 
 ## 1.1
+
+Core 1.1 (`@sureq/core` 1.1.0), with `@sureq/store-test` 1.1.0 and the first `@sureq/postgres`, 1.0.0.
 
 | Question | Answer |
 |---|---|
 | Schema versions added | Postgres `0001`, the initial schema of the new `@sureq/postgres` package. The memory store has no schema. |
 | Migration required before rollout | Yes for `@sureq/postgres`: run `npx sureq-postgres migrate` before the first pod opens a store. None for the memory store. |
-| Minimum previous version for a rolling upgrade | 1.0.x. |
+| Minimum previous version for a rolling upgrade | `@sureq/core` 1.0.x. |
 | Manual steps | None for queues on the memory store. Authors of a custom store: see [The store contract](#the-store-contract) below. |
 
 ### `@sureq/postgres`
@@ -38,16 +40,16 @@ Within 1.x every migration is additive (expand only: no drop, rename or narrowin
 
 ### Queues on the memory store
 
-Nothing to do. The store format is unchanged, and 1.0 and 1.1 pods can share a store during the rollout.
+Nothing to do. The store format is unchanged. A memory store lives inside one process, so each pod has its own and there is nothing shared to upgrade: mixing core 1.0 and 1.1 pods during the rollout is safe.
 
 ### The store contract
 
-The store contract is now frozen at `contractVersion` 1. `STORE_CONTRACT_VERSION` stays `1`, so a 1.0 store still loads on core 1.1, and from now on the contract only gains what an existing store can leave out (see [Store contract](user-docs/04-stores/01-store-contract.md#a-frozen-contract)).
+From core 1.1 the store contract is frozen at `contractVersion` 1. `STORE_CONTRACT_VERSION` stays `1`, so a store written for core 1.0 still loads on core 1.1, and from now on the contract only gains what an existing store can leave out (see [Store contract](user-docs/04-stores/01-store-contract.md#a-frozen-contract)).
 
-1.1 also adds required behaviour that a store written against 1.0 does not have. To be 1.1-conformant, such a store must:
+Core 1.1 also adds required behaviour that a store written against core 1.0 does not have. To pass `@sureq/store-test` 1.1, such a store must:
 
 - **Keep the reserved fields.** Store and return unchanged `tags`, `context`, `codec`, `meta`, `ext` and `missedTicks` on `NewJob` and `JobRecord`, defaulting each to `null`, and keep them through claim, retry, release, sweep and redrive. Return `snoozeCount` on `JobRecord` (default `0`). `ext` is JSON of at most `EXT_MAX_BYTES` (16 KiB); refuse a bigger or malformed value with `StoreRequestError`. Keep the schedule fields `missed`, `tolerance`, `catchUp`, `startAt`, `endAt`, `limit`, `endedReason` and `ext` the same way.
 - **Reject unknown fields.** A request field or `NewJob` field the store does not implement throws `StoreRequestError` and changes nothing. Ignoring it is no longer allowed.
 - **Take the new request shapes:** the release reasons `shutdown`, `pause`, `gate`, `rate-limit`, `snooze` and `data-version` (recorded on the attempt; only `snooze` increments `snoozeCount`; any other reason is `StoreRequestError`), `dataVersion` in `update`'s patch, `pausedMs` on the requests that close an attempt, `firstJob` on `putSchedule`, and the batch form of `fireSchedule` (`jobs`, `bypassOverlap`, and `nextRunAt: null` with `endedReason`).
 
-`@sureq/store-test` checks all of this in its new `reserved` group, which every store must pass. A 1.0 store fails it until it makes these changes. The new capability flags (`events`, `changeFeed`, `listIds`, `externalTransaction`) are optional: core reads a missing one as `false`, and their groups run only for a store that declares them.
+`@sureq/store-test` 1.1 checks all of this in its new `reserved` group, which every store must pass. A 1.0 store fails it until it makes these changes. The new capability flags (`events`, `changeFeed`, `listIds`, `externalTransaction`) are optional: core reads a missing one as `false`, and their groups run only for a store that declares them.

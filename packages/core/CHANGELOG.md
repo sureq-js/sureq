@@ -42,6 +42,7 @@ The store contract grows with fields and rules that later features and database 
 **Changed**
 - The store contract is frozen at `contractVersion` 1 and its declarations (`Store`, `StoreCapabilities`, the request, result and record types, `SqlExecutor`, `MemoryStore`'s contract methods, the `store` option and the `transaction` options) move from beta to public. From now on a contract addition is gated by a capability flag, emulated by core, or carried in a reserved field; no required method or required flag is added before a major release, and `contractVersion` changes only in one.
 - `maxAttempts`, worker `concurrency` and `maxCrashes` accept whole numbers up to 2147483647 (the signed 32-bit range `priority` already had), down from `Number.MAX_SAFE_INTEGER`; a larger value is an `InvalidOptionError`. The memory store applies the same range to the counts and versions in store requests (`priority`, `maxAttempts`, `dataVersion`, `formatVersion`, `missedTicks`, `concurrency`, `activeJobs`, `pid`, `maxCrashes`), so a value that works on it works on every store. A schedule's `version` still takes any safe integer. No realistic setting is affected: 2147483647 attempts at one a second take 68 years.
+- The README states the 1.1 status.
 
 **Fixed**
 - A fire request with `jobs: undefined` is now the single form, like a request that leaves `jobs` out.

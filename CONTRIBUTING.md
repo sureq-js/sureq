@@ -10,7 +10,7 @@ Node.js 22 or later. Install with `npm ci` at the repository root; it installs e
 | --- | --- |
 | `npm run build` | Build the published packages |
 | `npm run typecheck` | Type-check every workspace |
-| `npm run lint` | ESLint, plus the runtime-neutrality check on the source |
+| `npm run lint` | ESLint, the runtime-neutrality check on the source, and the Postgres migrations lint |
 | `npm test` | Unit and integration tests |
 | `npm run test:types` | Type-level tests of the public API |
 | `npm run test:dist` | Tests against the built ESM and CommonJS output |
@@ -31,7 +31,8 @@ Run `npm test`, `npm run lint`, `npm run typecheck` and `npm run check:pkg` befo
   `SUREQ_SKIP_PREPUSH=1` skips it in an emergency; CI still runs on GitHub.
 - **On a pull request:** CI runs every job, except for a pull request that changes only documentation
   (`user-docs/`, `docs-site/`, `skills/`, `brand/` or `*.md` files), which runs the unit tests alone, since they check
-  the docs against the code. The `ci` job reports the result as one check, and it is the check `main` requires. A new
+  the docs against the code. The API reports under `etc/` and the Postgres migrations and permissions page, whose
+  `GRANT` script a Postgres test runs, count as code. The `ci` job reports the result as one check, and it is the check `main` requires. A new
   push to a pull request cancels its run that is still going.
 
 ## Skipped tests
@@ -56,6 +57,14 @@ Some tests are reported as skipped on purpose:
 - **What is committed.** Source, tests, config, scripts and each package's `CHANGELOG.md` are committed; every
   user-visible change gets a line in the changelog of the package it changes. Planning documents are kept outside the
   repository.
+- **Migrations.** A Postgres migration is a new file under `packages/postgres/src/migrations/sql/`; an applied file
+  is never edited, because its checksum is recorded. Its leading comment lines carry the header: `-- sureq:additive`
+  for a migration pods of the previous release can run on, `-- sureq:breaking` for one they cannot, and
+  `-- sureq:no-transaction` for statements Postgres refuses inside a transaction, such as `CREATE INDEX CONCURRENTLY`.
+  Migrations are expand-only: new tables, nullable columns or columns with a default, and indexes. `npm run lint`
+  refuses `DROP`, `RENAME`, a column type change, `SET NOT NULL` and `ADD COLUMN ... NOT NULL` without `DEFAULT`, in
+  plain statements and in `DO` blocks, and refuses a file with neither header. `-- sureq:breaking` is allowed only in a
+  major release of `@sureq/postgres`.
 
 ## Store contract versioning
 
@@ -81,8 +90,8 @@ A contract change comes with a conformance test in `@sureq/store-test`, gated by
 ## Releases
 
 Each package under `packages/` is versioned and published on its own. A change to `@sureq/core` does not republish
-`@sureq/store-test` or a store adapter: their `@sureq/core` peer range (`^1.0.1`) already accepts a newer compatible
-core.
+`@sureq/store-test` or a store adapter: their `@sureq/core` peer range (`^1.1.0` today) already accepts a newer
+compatible core.
 
 1. Bump `version` in that package's `package.json` (and, for core, `SUREQ_VERSION` and the agent skill's
    `metadata.version`, which tests keep equal to it). Move its changelog's notes under `## <version> - <date>`.

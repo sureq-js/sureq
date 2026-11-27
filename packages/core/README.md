@@ -8,7 +8,7 @@
 [![Known Vulnerabilities](https://snyk.io/test/npm/@sureq/core/badge.svg)](https://snyk.io/test/npm/@sureq/core)
 [![docs](https://img.shields.io/badge/docs-sureq--js.github.io-blue.svg)](https://sureq-js.github.io/sureq/)
 
-**Status:** 1.0. The public API follows semver. The store contract is frozen at `contractVersion` 1: within 1.x it only gains what an existing store can leave out.
+**Status:** 1.1. The public API follows semver. The store contract is frozen at `contractVersion` 1: within 1.x it only gains what an existing store can leave out.
 
 Jobs you can be sure of.
 

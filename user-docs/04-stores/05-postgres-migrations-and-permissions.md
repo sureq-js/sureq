@@ -109,6 +109,8 @@ When a store opens, it reads `sureq_migrations` and checks that this build can r
 | `too-old` | The schema is older than this build needs. `found` is the schema version, `supported` the version it needs. | Run `migrate` with this release's bin, then start the pods again. This is what you see when pods were rolled before the migration ran. |
 | `too-new` | The database has a migration from a newer release that this build cannot run on. `found` is the schema version a pod must know to run on it, `supported` the newest this build knows. | Deploy a release that supports it. Within a major version this does not happen: every migration is additive, and older pods accept a newer additive schema. |
 
+`schemaCompat`, exported from `@sureq/postgres`, holds the versions behind these checks for the build you run: `required`, the lowest schema version it runs on; `writes`, the highest its migrations write; and `supportedMax`, the newest it knows. A schema newer than `supportedMax` is still accepted when every newer migration is additive. Log it from a deploy script to see which schema a release needs before you roll it.
+
 `migrate` and `status` report other errors: `MigrationChecksumError` when an applied migration differs from the file this build ships, and `MigrationLockTimeoutError` when the migration lock did not come in time.
 
 ## Next

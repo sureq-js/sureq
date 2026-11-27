@@ -18,7 +18,7 @@ Short answers to common questions. Each one links to the page with the details.
 
 **How do I use my own database?** Write a store adapter that implements the store contract, and check it with the conformance kit. See [Writing your own store](../04-stores/02-writing-your-own.md).
 
-**Is the store contract stable?** Yes. It is frozen at `contractVersion` 1: within a major version it only gains what an existing store can leave out, so an adapter keeps working across minor releases. See [A frozen contract](../04-stores/01-store-contract.md#a-frozen-contract).
+**Is the store contract stable?** Yes. From core 1.1 on it is frozen at `contractVersion` 1: within a major version it only gains what an existing store can leave out, so an adapter that passes the 1.1 conformance suite keeps working across later minor releases. See [A frozen contract](../04-stores/01-store-contract.md#a-frozen-contract).
 
 **How do I silence "store is not durable; jobs are lost on restart"?** Pass `acknowledgeVolatileStore: true` to `queue.process`. Do that only in tests and local scripts: in production the warning means the queue is on the wrong store.
 
