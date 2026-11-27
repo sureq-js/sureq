@@ -306,4 +306,24 @@ describe('cluster polling', () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(reqs).toHaveLength(3);
   });
+
+  it('events: a queue opened after every queue on the store closed polls at its own pollIntervalMs', async () => {
+    useFakeTime();
+    const { store, reqs } = scripted(() => page([], 'k'));
+    const first = queueOn(store, { events: { pollIntervalMs: 1000 } });
+    first.cluster.on('*', () => {});
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(reqs).toHaveLength(3);
+    await first.close();
+    reqs.length = 0;
+    const second = queueOn(store, { events: { pollIntervalMs: 5000 } });
+    second.cluster.on('*', () => {});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reqs).toHaveLength(1);
+    // At the first queue's 1 s there would be four more polls by now.
+    await vi.advanceTimersByTimeAsync(4500);
+    expect(reqs).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(reqs).toHaveLength(2);
+  });
 });

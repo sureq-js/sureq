@@ -60,6 +60,7 @@ export class StoreClient {
   readonly store: Store;
   #opening: Promise<void> | undefined;
   #attached = 0;
+  #generation = 0;
   #owned = false;
   #opened = false;
   #state: ConnectionState = 'connected';
@@ -118,6 +119,11 @@ export class StoreClient {
   /** `store.open()` has succeeded (and the store was not closed since). */
   get opened(): boolean {
     return this.#opened;
+  }
+
+  /** Goes up each time the last user leaves: the queues attached since share settings their first caller set. */
+  get generation(): number {
+    return this.#generation;
   }
 
   /** Set the probe schedule and the call deadline; the first caller wins, so later queues on the same store do not change them, until the last one closes. */
@@ -502,6 +508,7 @@ export class StoreClient {
     if (this.#attached === 0) return;
     if (--this.#attached > 0) return;
     // The next queue to attach sets the schedule afresh.
+    this.#generation++;
     this.#policy = undefined;
     this.#callTimeoutMs = undefined;
     this.#publish = undefined;

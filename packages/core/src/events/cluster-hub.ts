@@ -58,6 +58,8 @@ export class ClusterHub {
   readonly #drops = new Set<Promise<void>>();
   #connected = false;
   #pollIntervalMs: number | undefined;
+  /** The client generation `#pollIntervalMs` was set in; a later generation sets it afresh. */
+  #pollIntervalGen = -1;
   readonly #poller: ClusterPoller;
   /** Runs while the subscription is not connected; when it fires, polling starts. */
   #downTimer: Timer | undefined;
@@ -71,16 +73,29 @@ export class ClusterHub {
     this.#scope = scope;
     this.#poller = new ClusterPoller({
       client, scope,
-      intervalMs: () => this.#pollIntervalMs ?? POLL_INTERVAL_MS,
+      intervalMs: () => this.#interval(),
       accept: (e) => this.accept(e),
       expired: () => this.#enqueue(this.#resync()),
       report: (e) => this.#report(e, 'changedSince'),
     });
   }
 
-  /** Set the poll interval; the first caller wins, so later queues on the same scope do not change it. */
+  /**
+   * Set the poll interval; the first caller wins, so later queues on the same scope do not change it, until every queue
+   * on the store has closed (as the store client does with its reconnect policy).
+   */
   configure(pollIntervalMs: number): void {
+    const generation = this.#client.generation;
+    if (this.#pollIntervalGen !== generation) {
+      this.#pollIntervalGen = generation;
+      this.#pollIntervalMs = undefined;
+    }
     this.#pollIntervalMs ??= pollIntervalMs;
+  }
+
+  /** The poll interval of the current client generation, else the default. */
+  #interval(): number {
+    return (this.#pollIntervalGen === this.#client.generation ? this.#pollIntervalMs : undefined) ?? POLL_INTERVAL_MS;
   }
 
   /** One more reason to listen (a cluster listener, a pending `finished()`); the first opens the subscription. */
@@ -263,7 +278,7 @@ export class ClusterHub {
     this.#downTimer = platform.setTimer(() => {
       this.#downTimer = undefined;
       this.#poller.start();
-    }, this.#pollIntervalMs ?? POLL_INTERVAL_MS);
+    }, this.#interval());
   }
 
   #stopFallback(): void {
