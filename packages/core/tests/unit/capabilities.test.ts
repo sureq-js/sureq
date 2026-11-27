@@ -101,7 +101,7 @@ describe('capabilities', () => {
     expect(issuesOf(() => new Producer('q', { store: withCaps({ ...c }) }))).toEqual([{ path: 'store.capabilities', code: 'invalid_value' }]);
   });
 
-  it('capabilities: a store written for 1.0 without listIds validates and reads it as false', () => {
+  it('capabilities: a store without the later flags (no listIds) validates and reads it as false', () => {
     const c = defineCapabilities({});
     const { listIds: _later, ...oneZero } = c;
     expect(validateCapabilities(Object.freeze(oneZero), 'store')).toBe(oneZero);

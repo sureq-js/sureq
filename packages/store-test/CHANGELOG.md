@@ -19,7 +19,7 @@ All notable changes to `@sureq/store-test`, the conformance suite for SureQ stor
 - `capabilities: externalTransaction false rejects a transaction`: a store without the flag refuses `add` with a `transaction` with `StoreRequestError`. A store that silently ignores unknown `add` options, and so stores the job outside the caller's transaction, now fails this test, also when it refuses only a handle of the wrong shape.
 - The `events`, `changefeed` and `listids` groups are gated: for a store without the flag their tests are skipped as not applicable, and the run can still be conformant.
 
-**Note:** the suite now types its handles with `SqlExecutor`, which needs the next `@sureq/core` minor release. Raise the `@sureq/core` version you test against before you update this package.
+**Note:** the suite now types its handles with `SqlExecutor`, which needs `@sureq/core` 1.1.0. Raise the `@sureq/core` version you test against before you update this package.
 
 **Fixed**
 - A test skipped because the store lacks the flag it needs is listed in the report's `skippedGroups` as `capabilities:<flag>` whatever group it belongs to. Before, only skips in the `capabilities` group were listed, so a store without `events`, `changeFeed` or `listIds` had those groups skipped without the report naming them.

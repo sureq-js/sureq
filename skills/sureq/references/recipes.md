@@ -1,6 +1,6 @@
 # Recipes
 
-Ten common tasks, each with a complete sample for `@sureq/core` 1.0.0, except the one marked as needing a release with `finished()`.
+Eleven common tasks, each with a complete sample for `@sureq/core` 1.1.0.
 A sample whose first line is `// runs: memory` needs no database: it runs as it is, on the in-memory store, and exits.
 The other samples need a durable store; they show it as a `store` value you create once per process.
 
@@ -262,7 +262,6 @@ The queue name and `namespace` must match the worker pods exactly, or the jobs w
 ### Wait for a job's result from a web pod
 
 Add a job from a web server and answer with its result, or with the job id when it takes too long.
-This recipe needs a release with `job.finished()`; 1.0.0 does not have it.
 
 ```ts
 import { createServer } from 'node:http'
@@ -335,7 +334,7 @@ export async function placeOrder(customerId: number, total: number): Promise<num
 }
 ```
 
-Pass the client that ran `BEGIN`, never the pool: a pool runs each query as its own transaction and the add throws `InvalidTransactionError`. `added: true` means inserted in your transaction, durable only at commit; `job.finished()` before the commit rejects `JobNotFoundError`. Await each add before your next query on that client, pass the same handle object to every add on it (not a new wrapper per call), and give the pool a spare client. A merge function as `onDuplicate` is refused with `transaction`, and `addBulk` takes `transaction` in its second argument, not on items.
+Pass the client that ran `BEGIN`, never the pool: a pool runs each query as its own transaction and the add throws `InvalidTransactionError`. `added: true` means inserted in your transaction, durable only at commit. Attach `job.on` and call `job.finished()` after the transaction commits: before it, `job.finished()` may reject `JobNotFoundError` or settle after the commit, depending on timing, and `job.on` handlers may be dropped. Await each add before your next query on that client, pass the same handle object to every add on it (not a new wrapper per call), and give the pool a spare client. A merge function as `onDuplicate` is refused with `transaction`, and `addBulk` takes `transaction` in its second argument, not on items.
 
 ### A health endpoint
 

@@ -47,7 +47,7 @@ The freeze kept `contractVersion` at 1 but added required behaviour, so a store 
 2. **Reject unknown fields** with `StoreRequestError`, in every request and in `NewJob`, before anything changes.
 3. **Take the new request shapes:** the release reasons, `dataVersion` in `update`'s patch, `pausedMs` on the closers, `firstJob` on `putSchedule`, and the batch form of `fireSchedule`.
 
-The conformance kit's `reserved` group checks all three and runs for every store; the groups of the newer optional flags (`events`, `changefeed`, `listids`, `txenqueue`) run only for a store that declares the flag. [UPGRADING.md](https://github.com/sureq-js/sureq/blob/main/UPGRADING.md#the-store-contract) lists the change by release.
+The conformance kit's `reserved` group checks all three and runs for every store; the groups of the flags that now have a meaning (`events`, `changefeed`, `listids`, `txenqueue`) run only for a store that declares the flag `true`. `events` and `listIds` are new, and a store may leave them out; `changeFeed` and `externalTransaction` are flags every store already declares, which a store sets to `true` only when it implements them. [UPGRADING.md](https://github.com/sureq-js/sureq/blob/main/UPGRADING.md#the-store-contract) lists the change by release.
 
 ## The Store interface
 

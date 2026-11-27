@@ -679,6 +679,7 @@ export interface AddOptions<D = unknown> extends TimeoutOptions {
    * Run the insert inside this open transaction on the store's database; the job exists only once it commits. Needs the
    * store's `externalTransaction`. Not with a merge function as `onDuplicate`, and not on an `addBulk` input (give it
    * in the call's options). No local `added` or `duplicate` event is emitted for it, and the outage gate never holds it.
+   * Attach `job.on` and call `job.finished()` after the transaction commits.
    * @public
    */
   transaction?: SqlExecutor | undefined;
@@ -739,7 +740,8 @@ export interface BulkOptions {
   atomic?: boolean | undefined;
   /**
    * Run the insert inside this open transaction on the store's database; the job exists only once it commits. Needs the
-   * store's `externalTransaction`. For the whole call: no input may carry its own.
+   * store's `externalTransaction`. For the whole call: no input may carry its own. Attach `job.on` and call
+   * `job.finished()` after the transaction commits.
    * @public
    */
   transaction?: SqlExecutor | undefined;

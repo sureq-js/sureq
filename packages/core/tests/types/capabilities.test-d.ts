@@ -10,7 +10,7 @@ test('capabilities: StoreCapabilities lists the six current flags, the later fla
   expectTypeOf<StoreCapabilities['ttl']>().toEqualTypeOf<boolean>();
   expectTypeOf<StoreCapabilities['limits']>().toEqualTypeOf<{ readonly maxIdBytes: number; readonly maxClaimLimit: number }>();
   expectTypeOf(defineCapabilities).returns.toExtend<StoreCapabilities>();
-  // a store written for 1.0 states its capabilities without the later flags
+  // a store written before the later flags states its capabilities without them
   const oneZero: StoreCapabilities = {
     transactions: true, skipLocked: true, notify: false, ttl: false, durable: true, shared: false, claimConstraints: false,
     boundedAdd: false, flows: false, logs: false, archive: false, audit: false, metricsHistory: false, changeFeed: false,

@@ -123,12 +123,16 @@ export interface Job<D = unknown, R = unknown> {
    * JobFailedError when it failed for good, JobCancelledError when cancelled, JobNotFoundError when no record of this
    * job is left (removed, or its id now held by a later job). Reads the store once even when this snapshot is
    * already finished, so a redriven job waits for its new outcome. Events only trigger reads; a safety poll settles
-   * it without them. A queue object's `close()` rejects its pending calls with QueueClosedError.
+   * it without them. A queue object's `close()` rejects its pending calls with QueueClosedError. For a job added with
+   * `transaction`, call it after the transaction commits: before, it may reject JobNotFoundError or settle after the
+   * commit, depending on timing.
    */
   finished(opts?: FinishedOptions): Promise<Jsonify<R> | null | undefined>;
   /**
    * Run `fn` on this job's `active`, `progress`, `completed` or `failed` event from any pod, until its last
    * event; events are hints with no job data beyond progress. Throws QueueClosedError on a closed queue object.
+   * For a job added with `transaction`, attach handlers after the transaction commits: before, the registration check
+   * finds no record and may drop them.
    */
   on(event: JobEventName, fn: (e: JobEvent) => unknown): Unsubscribe;
   /** `on` for the next matching event only. */

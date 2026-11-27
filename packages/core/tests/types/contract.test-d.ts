@@ -199,7 +199,7 @@ describe('contract', () => {
     void store;
   });
 
-  it('contract: the event and change feed additions are optional and a 1.0 store still fits', () => {
+  it('contract: the event and change feed additions are optional and a store without them still fits', () => {
     expectTypeOf<Store['subscribeEvents']>().toEqualTypeOf<
       ((scope: Scope, handlers: StoreEventHandlers) => Promise<() => Promise<void>>) | undefined
     >();
@@ -212,7 +212,7 @@ describe('contract', () => {
       { expired: false; changes: JobChange[]; cursor: string; more: boolean } | { expired: true }
     >();
     expectTypeOf<StoreEvent['progress']>().toEqualTypeOf<string | undefined>();
-    // a store written for 1.0 opens without options and has neither new method
+    // a store written before them opens without options and has neither new method
     type OneZeroOpen = { open(): Promise<void> };
     expectTypeOf<OneZeroOpen>().toExtend<Pick<Store, 'open'>>();
     const op: StoreEvent['op'] = 'claim';

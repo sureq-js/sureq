@@ -38,9 +38,9 @@ Check that your database gives you these before you write code:
 
 ## Build order
 
-One more optional flag lets callers add jobs inside their own transaction:
+One more flag lets callers add jobs inside their own transaction:
 
-- `externalTransaction`: declare it when `add(scope, jobs, { transaction })` can insert inside the caller's own database transaction. It is optional, and it needs `transactions` too (the `capabilities` group checks that). Declaring it means:
+- `externalTransaction`: declare it when `add(scope, jobs, { transaction })` can insert inside the caller's own database transaction. Every store has the flag; set it to `true` only when the store can do this. It needs `transactions` too (the `capabilities` group checks that). Declaring it means:
   - The handle is a `SqlExecutor` the caller opened a transaction on. Insert the jobs and their event records through it, and send wake-ups through it too, so they go out only at commit.
   - Never begin, commit or roll back that transaction, and never `SET` anything on it. Wrap your own work in a savepoint, release it on success, and roll back to it on any error, so a failed add leaves the caller's transaction usable.
   - Refuse a handle outside a transaction with `InvalidTransactionError` (`'no-transaction'`) and one on another database with `'foreign-transaction'`, before you write.

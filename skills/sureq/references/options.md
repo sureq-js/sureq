@@ -1,6 +1,6 @@
 # Options
 
-The options that matter for correct use of SureQ 1.0.0, one table per object.
+The options that matter for correct use of SureQ 1.1.0, one table per object.
 A `Duration` is whole milliseconds or a string with a unit: `'250ms'`, `'30s'`, `'5m'`, `'2h'`, `'1d'`.
 A bad option throws `InvalidOptionError` at once, listing every problem.
 

@@ -49,7 +49,8 @@ In the example, a worker on any pod picks the job up after `COMMIT`. If the inse
 ## What the result means
 
 - `added: true` means the job was inserted in your transaction. It is durable only when you commit.
-- `job` is a snapshot of the inserted job. Until you commit, nobody else can see it, and `job.finished()` called before the commit (or after a rollback) rejects `JobNotFoundError`.
+- `job` is a snapshot of the inserted job. Until you commit, nobody else can see it.
+- Attach `job.on` handlers and call `job.finished()` after the transaction commits. Before the commit they read the job through the store's own connections, which cannot see it yet: `job.finished()` may reject `JobNotFoundError` or settle after the commit, depending on timing, and `job.on` handlers may be dropped with no error. After a rollback the job never exists, and `job.finished()` rejects `JobNotFoundError`.
 - A duplicate id behaves as it does outside a transaction: `'ignore'` returns the existing job with `added: false`, and `'reject'` throws `DuplicateJobError`. Either way your transaction stays usable.
 - A job another open transaction is adding under the same id makes your add wait until that transaction ends, then apply the duplicate rule.
 

@@ -37,7 +37,7 @@ console.log(JSON.stringify(new JobNotFoundError({ jobId: 'a' })))
 
 ## Catalogue
 
-`errorCatalogue` maps each code to its class. It has 47 entries.
+`errorCatalogue` maps each code to its class. It has 48 entries.
 
 ```ts
 import { errorCatalogue } from '@sureq/core'
@@ -121,7 +121,17 @@ These usually reach you as `ctx.signal.reason`, as the `error` of a `failed` or 
 | `StoreRequestError` | `STORE_BAD_REQUEST` | The store refused a malformed request, or a call before `open` or after `close`. Never retryable. | Fix the call. In a store adapter, this is the error for bad input. |
 | `StoreContractVersionError` | `STORE_CONTRACT_VERSION` | The store implements a contract version this core does not accept. `core` lists the versions accepted; `store` is the store's. | Use a store adapter built for this SureQ release. |
 | `StoreNotReadyError` | `STORE_NOT_READY` | `ready()` timed out before the store opened and answered. Retryable. | Check the store, then call `ready()` again. |
-| `StoreFormatError` | `STORE_FORMAT_UNSUPPORTED` | A stored record, or the namespace's format record, was written in a format this release cannot read. `reason` is `'too-new'`, `'too-old'` or `'missing'`; `recordKind` is `'job'`, `'attempt'`, `'schedule'`, `'settings'` or `'meta'`. | Deploy a release that reads the store's format. |
+| `StoreFormatError` | `STORE_FORMAT_UNSUPPORTED` | A stored record, or the namespace's format record, was written in a format this release cannot read. `reason` is `'too-new'`, `'too-old'` or `'missing'`; `recordKind` is `'job'`, `'attempt'`, `'schedule'`, `'settings'`, `'meta'` or `'schema'` (a database store's schema: missing, older than the release needs, or migrated past what it reads). | Deploy a release that reads the store's format. For `'schema'`, run the store's migrations, or deploy a release that reads the schema. |
+| `StoreVersionError` | `STORE_VERSION` | The store's `open()` found a database server older than the oldest version the store supports, such as Postgres 14 for `@sureq/postgres`. `found` is the server's version, `minimum` the oldest supported. A `StoreError`, never retryable. | Upgrade the database server. |
+
+### Migrations
+
+A database store's migration tools throw these, never a queue.
+
+| Class | Code | When thrown | What to do |
+|---|---|---|---|
+| `MigrationChecksumError` | `MIGRATION_CHECKSUM` | `migrate()` found an applied migration that differs from the file this build ships: the database was changed by hand or by another release. `version` names the migration. | Never edit an applied migration. Restore it, or run the release that applied it. |
+| `MigrationLockTimeoutError` | `MIGRATION_LOCK_TIMEOUT` | `migrate()` waited longer than `lockTimeoutMs` for the migration lock, because another process is migrating. Nothing was changed. `waitedMs` is how long it waited. | Try again later, or raise `lockTimeoutMs`. |
 
 ### Events
 
@@ -165,6 +175,9 @@ Each class also has its fields as properties.
 | `StoreError` and subclasses | `operation`, `retryable`, `outcomeUnknown`, `jobId?`, `jobIds?` |
 | `StoreContractVersionError` | `core`, `store` |
 | `StoreFormatError` | `reason` (`FormatReason`), `found`, `supported`, `recordKind` (`RecordKind`), `recordId?`, `storeFormat?`, `minReadable?`, `maxReadable?`, `sureqVersion?` |
+| `StoreVersionError` | `found`, `minimum` |
+| `MigrationChecksumError` | `version` |
+| `MigrationLockTimeoutError` | `waitedMs` |
 | `ListenerError` | `event` |
 | `DuplicateHandlerError` | `jobName` |
 | `BulkAddError` | `jobIds`, `index?` |

@@ -33,7 +33,10 @@ export interface StoreCapabilities {
    * reads the flag as `false` when the store has no `changedSince` method.
    */
   readonly changeFeed: boolean;
-  /** Reserved for a later release; leave it `false`. */
+  /**
+   * `add` can run on a caller-supplied SQL transaction handle (`add(scope, jobs, { transaction })`), inserting inside the
+   * caller's own transaction; see the store contract docs. Without it, a `transaction` on `add` is refused.
+   */
   readonly externalTransaction: boolean;
   /** Reserved for a later release; leave it `false`. */
   readonly migrations: boolean;
