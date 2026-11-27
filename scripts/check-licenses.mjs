@@ -4,7 +4,7 @@
 // (a store's database driver), and its installed licence must be on the allow-list too. Dev dependencies
 // are never published and are not checked.
 //
-//   node scripts/check-licenses.mjs [packages-dir]
+//   node scripts/check-licenses.mjs [packages-dir] [node-modules-dir]
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -12,16 +12,16 @@ import { pathToFileURL } from 'node:url';
 const ALLOWED = new Set(['MIT', 'ISC', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause']);
 /** Peers outside @sureq a package may name: the driver a store talks to. */
 const PEERS = new Set(['pg']);
-const root = new URL('../', import.meta.url);
 /** The licence of an installed peer, or undefined when it is not installed. */
 const peerLicence = (name) => {
   try {
-    return JSON.parse(readFileSync(new URL(`node_modules/${name}/package.json`, root), 'utf8')).license;
+    return JSON.parse(readFileSync(new URL(`${name}/package.json`, modules), 'utf8')).license;
   } catch {
     return undefined;
   }
 };
 const dir = process.argv[2] ? pathToFileURL(`${resolve(process.argv[2])}/`) : new URL('../packages/', import.meta.url);
+const modules = process.argv[3] ? pathToFileURL(`${resolve(process.argv[3])}/`) : new URL('../node_modules/', import.meta.url);
 let checked = 0;
 const problems = readdirSync(dir).flatMap((name) => {
   const pkg = JSON.parse(readFileSync(new URL(`${name}/package.json`, dir), 'utf8'));

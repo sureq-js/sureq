@@ -53,7 +53,7 @@ describe('monorepo', () => {
     expect(kit['test:stress']).toContain('tests/memory-store.test.ts');
   });
 
-  it.each(['core', 'store-test'])(
+  it.each(['core', 'store-test', 'postgres'])(
     'pkg: every package has the same shape (type module, sideEffects false, engines, exports, files dist, no runtime dependencies): %s',
     (dir) => {
       const p = readJson(`packages/${dir}/package.json`);
@@ -85,5 +85,13 @@ describe('monorepo', () => {
       expect(p['dependencies'] ?? {}, dir).toEqual({});
     }
     expect(readJson('examples/store-template/package.json')['private']).toBe(true);
+  });
+  it('pkg: the store template asks for the same core as the conformance kit it is tested with', () => {
+    const kit = readJson('packages/store-test/package.json')['peerDependencies']['@sureq/core'];
+    const template = readJson('examples/store-template/package.json');
+    expect(template['peerDependencies']['@sureq/core']).toBe(kit);
+    for (const [name, range] of Object.entries((template['devDependencies'] ?? {}) as Record<string, string>)) {
+      if (name.startsWith('@sureq/')) expect(range === '*' || range === kit, `${name} ${range}`).toBe(true);
+    }
   });
 });

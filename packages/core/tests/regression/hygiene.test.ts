@@ -153,6 +153,8 @@ describe('repository hygiene', () => {
       expect(code(['README.md'], '')).toBe('code=true');
       // the api-extractor reports under etc/ are checked by api:check, so they are not documentation
       expect(code(['etc/core.api.md'])).toBe('code=true');
+      // the Postgres permissions page holds the GRANT statements the runtime-role test runs
+      expect(code(['user-docs/04-stores/05-postgres-migrations-and-permissions.md'])).toBe('code=true');
       // a rename out of the source counts the deleted path too
       expect(run(['user-docs/foo.md'], { RENAMED_FROM: 'packages/core/src/foo.ts' })).toMatchObject({ status: 0, output: 'code=true' });
       // a git failure fails the step instead of passing as documentation-only

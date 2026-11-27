@@ -36,9 +36,10 @@ jobs:
           # --no-renames lists a renamed file's old path too, so a move out of the source still counts
           files=$(git diff --no-renames --name-only "$mb" "$HEAD") || exit 1
           # documentation: user-docs/, docs-site/, skills/, brand/ and *.md, except the API reports under etc/,
-          # which api:check compares with the code; no net change runs everything
+          # which api:check compares with the code, and the Postgres permissions page, whose GRANT statements the
+          # runtime-role test runs; no net change runs everything
           if [ -z "$files" ] \
-            || printf '%s\n' "$files" | grep -qE '^etc/' \
+            || printf '%s\n' "$files" | grep -qE '^etc/|^user-docs/04-stores/05-postgres-migrations-and-permissions\.md$' \
             || printf '%s\n' "$files" | grep -qvE '^(user-docs|docs-site|skills|brand)/|\.md$'; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
