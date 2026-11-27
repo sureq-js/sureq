@@ -24,12 +24,13 @@ function headerOf(sql) {
   return found;
 }
 
-const DOLLAR_TAG = /\$(?:[A-Za-z_\u0080-￿][\w\u0080-￿]*)?\$/y;
+const DOLLAR_TAG = /\$(?:[A-Za-z_\u0080-\uffff][\w\u0080-\uffff]*)?\$/y;
 
 /**
  * The SQL with comments removed and string and quoted-identifier contents emptied, so only code is matched.
  * A dollar-quoted body (`$$...$$`, `$tag$...$tag$`) is kept as code, since a DO block or function body runs, but its
- * quotes are plain characters there: an apostrophe inside one cannot open a string that hides what follows the body.
+ * quotes and comment openers are plain characters there: an apostrophe, `--` or `/*` inside one cannot open a string
+ * or comment that hides what follows. A construct commented out inside a body is still reported, the safe side.
  */
 function strip(sql, quotesAreCode = false) {
   let out = '';
@@ -45,9 +46,9 @@ function strip(sql, quotesAreCode = false) {
       const bodyEnd = end === -1 ? sql.length : end;
       out += ` ${strip(sql.slice(i + tag.length, bodyEnd), true)} `;
       i = end === -1 ? sql.length : end + tag.length;
-    } else if (c === '-' && next === '-') {
+    } else if (!quotesAreCode && c === '-' && next === '-') {
       while (i < sql.length && sql[i] !== '\n') i++;
-    } else if (c === '/' && next === '*') {
+    } else if (!quotesAreCode && c === '/' && next === '*') {
       const end = sql.indexOf('*/', i + 2);
       i = end === -1 ? sql.length : end + 2;
       out += ' ';

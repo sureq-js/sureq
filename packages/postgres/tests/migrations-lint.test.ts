@@ -109,7 +109,16 @@ describe('migrations lint', () => {
     expect(errors).toHaveLength(1);
     expect(errors[0]).toContain('DROP');
     // a positional parameter or a dollar inside a name is not a dollar quote
-    const plain = "CREATE FUNCTION f(int) RETURNS int AS 'SELECT $1' LANGUAGE sql; CREATE TABLE a$b$ (c int); SELECT 'x$y$';";
+    const plain = "PREPARE p(int) AS SELECT $1 + 1; CREATE TABLE a$b$ (c int); SELECT 'x$y$';";
     expect(lintMigrations(file(additive(plain)), minor)).toEqual([]);
+  });
+
+  it('upgrade: a comment opener inside a string in a dollar-quoted body does not hide what follows it', () => {
+    for (const opener of ['--', '/*']) {
+      const sql = `DO $$ BEGIN PERFORM '${opener}'; ALTER TABLE t DROP COLUMN c; END $$;`;
+      const errors = lintMigrations(file(sql), minor);
+      expect(errors, sql).toHaveLength(1);
+      expect(errors[0]).toContain('DROP');
+    }
   });
 });
