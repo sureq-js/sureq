@@ -90,7 +90,7 @@ function claimStatement(ctx: ClaimContext, scope: Scope, req: ClaimRequest): { s
   // a record per claimed row; a due delayed job is reported from waiting, as a reader sees it
   const events = ctx.events
     ? `,
-    ${eventCte(arg(channelName(scope.namespace, scope.queue), 'text'), 'upd', {
+    ${eventCte(arg(channelName(ctx.schema, scope.namespace, scope.queue), 'text'), 'upd', {
       queue: '$2::text', jobId: 'upd.id', op: `'claim'`, from: `'waiting'`, to: 'upd.state', rev: 'upd.rev', attempt: 'upd.attempt',
       at: NOW_MS, podId: arg(ctx.events.podId, 'text'), workerId: worker,
     })}`
@@ -191,7 +191,7 @@ export async function claim(ctx: ClaimContext, scope: Scope, req: ClaimRequest):
 /** Sets the queue's pause flag, adding its `queues` row when missing; `changed` is false when it already had that value. */
 export async function setPaused(ctx: ReadContext, scope: Scope, paused: boolean): Promise<{ changed: boolean }> {
   checkPaused(scope, paused);
-  const params: unknown[] = [scope.namespace, scope.queue, paused, channelName(scope.namespace, scope.queue)];
+  const params: unknown[] = [scope.namespace, scope.queue, paused, channelName(ctx.schema, scope.namespace, scope.queue)];
   const clock = clockCte(params, ctx.clock);
   // a record only when the flag really changed (a new row not paused changes nothing), with the queue row's rev
   const events = ctx.events

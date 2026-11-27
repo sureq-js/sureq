@@ -22,9 +22,10 @@ export function quoteIdent(name: string): string {
 }
 
 /**
- * The LISTEN/NOTIFY channel of one queue: `sureq_` and the first 24 hex digits of the SHA-1 of the namespace, a NUL and
- * the queue. Short and plain, so it is a valid identifier whatever the names hold.
+ * The LISTEN/NOTIFY channel of one queue: `sureq_` and the first 24 hex digits of the SHA-1 of the schema, a NUL, the
+ * namespace, a NUL and the queue. Channels are per database, so the schema keeps two installs on one database apart.
+ * Short and plain, so it is a valid identifier whatever the names hold.
  */
-export function channelName(namespace: string, queue: string): string {
-  return `sureq_${createHash('sha1').update(`${namespace}\0${queue}`, 'utf8').digest('hex').slice(0, 24)}`;
+export function channelName(schema: string, namespace: string, queue: string): string {
+  return `sureq_${createHash('sha1').update(`${schema}\0${namespace}\0${queue}`, 'utf8').digest('hex').slice(0, 24)}`;
 }

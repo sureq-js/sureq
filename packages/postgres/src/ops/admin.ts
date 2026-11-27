@@ -56,7 +56,7 @@ function jobEvent(
 ): string {
   if (!ctx.events) return '';
   return `,
-    ${eventCte(arg(channelName(scope.namespace, scope.queue), 'text'), source, {
+    ${eventCte(arg(channelName(ctx.schema, scope.namespace, scope.queue), 'text'), source, {
       queue: '$2::text', jobId: 'm.ev_id', op: `'${op}'`, from: 'm.ev_from', ...(to !== null && { to }), rev: 'm.ev_rev',
       attempt: 'm.ev_attempt', at: NOW_MS, podId: arg(ctx.events.podId, 'text'),
     })}`;

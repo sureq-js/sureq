@@ -65,7 +65,7 @@ async function rawListen(sc: Scope, onNote: () => void = () => {}): Promise<{ ti
     times.push(Date.now());
     onNote();
   });
-  await client.query(`LISTEN "${channelName(sc.namespace, sc.queue)}"`);
+  await client.query(`LISTEN "${channelName(schema, sc.namespace, sc.queue)}"`);
   return { times, end: () => client.end() };
 }
 
@@ -193,8 +193,8 @@ describe('notify', () => {
     const store = await open();
     const a = scope('a');
     const b = { namespace: a.namespace, queue: 'b' };
-    expect(channelName(a.namespace, 'a')).toMatch(/^sureq_[0-9a-f]{24}$/);
-    expect(channelName(a.namespace, 'a')).not.toBe(channelName(a.namespace, 'b'));
+    expect(channelName(schema, a.namespace, 'a')).toMatch(/^sureq_[0-9a-f]{24}$/);
+    expect(channelName(schema, a.namespace, 'a')).not.toBe(channelName(schema, a.namespace, 'b'));
     let wakes = 0;
     const off = await store.subscribe(a, () => void wakes++);
     await store.add(b, [job()]);
@@ -454,7 +454,7 @@ describe('pg events', () => {
   it('pg events: wake and event payloads reach only their own subscribers', async () => {
     const store = await open();
     const sc = scope();
-    const channel = channelName(sc.namespace, sc.queue);
+    const channel = channelName(schema, sc.namespace, sc.queue);
     let wakes = 0;
     const offWake = await store.subscribe(sc, () => void wakes++);
     const heard = await hear(store, sc);

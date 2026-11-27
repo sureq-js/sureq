@@ -64,7 +64,7 @@ async function listen(sc: Scope): Promise<Heard> {
     if (p['t'] === 'ev') events.push(p);
     else wakes++;
   });
-  await client.query(`LISTEN "${channelName(sc.namespace, sc.queue)}"`);
+  await client.query(`LISTEN "${channelName(schema, sc.namespace, sc.queue)}"`);
   const match = (jobId: string | null, o: string) => (e: Payload) => e['o'] === o && (jobId === null ? !('j' in e) : e['j'] === jobId);
   return {
     events,

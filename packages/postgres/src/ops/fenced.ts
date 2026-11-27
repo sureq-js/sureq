@@ -203,7 +203,7 @@ export async function setProgress(ctx: FencedContext, scope: Scope, req: SetProg
     // a record carrying the progress, unless the caller asked for none
     const events = ctx.events && req.publish !== false
       ? `,
-    ${eventCte(arg(channelName(scope.namespace, scope.queue), 'text'), 'upd', {
+    ${eventCte(arg(channelName(ctx.schema, scope.namespace, scope.queue), 'text'), 'upd', {
       queue: '$2::text', jobId: 'upd.id', op: `'setProgress'`, from: `'active'`, to: 'upd.state', rev: 'upd.rev', attempt: 'upd.attempt',
       at: NOW_MS, podId: arg(ctx.events.podId, 'text'), workerId: 'upd.lease_owner', progress: arg(progressText(req.progress), 'text'),
     })}`

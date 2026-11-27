@@ -168,7 +168,7 @@ describe('cluster events on postgres', () => {
     await client.connect();
     const payloads: string[] = [];
     client.on('notification', (msg) => void payloads.push(msg.payload ?? ''));
-    await client.query(`LISTEN "${channelName(ns, 'q')}"`);
+    await client.query(`LISTEN "${channelName(schema, ns, 'q')}"`);
     try {
       const a = pod(ns);
       let fails = 0;

@@ -137,7 +137,7 @@ function redriveStatement(ctx: AdminContext, scope: Scope, req: RedriveRequest):
   ];
   if (req.priority !== undefined) set.push(`priority = ${arg(req.priority, 'int')}`);
   if (req.resetAttempts !== false) set.push('attempt = 0, crash_count = 0');
-  const channel = arg(channelName(scope.namespace, scope.queue), 'text');
+  const channel = arg(channelName(ctx.schema, scope.namespace, scope.queue), 'text');
   // a record per redriven row
   const events = ctx.events
     ? `,

@@ -69,10 +69,10 @@ async function addOnHandle(ctx: AddContext, handle: SqlExecutor, scope: Scope, j
       await handle.query(ROLLBACK_TO);
     } else {
       if (ctx.events) {
-        const { sql, params } = planEvents(scope, ctx.events, OP, planned, false);
+        const { sql, params } = planEvents(ctx.schema, scope, ctx.events, OP, planned, false);
         await handle.query(sql, params);
       }
-      if (makesClaimable(planned.plan)) await wakeIn(handle, channelName(scope.namespace, scope.queue));
+      if (makesClaimable(planned.plan)) await wakeIn(handle, channelName(ctx.schema, scope.namespace, scope.queue));
     }
     await handle.query(RELEASE);
     if (onHandle && planned.plan.rejectedAt === undefined) {

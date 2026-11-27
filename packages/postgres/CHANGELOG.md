@@ -28,7 +28,8 @@ First release of the Postgres store.
 - `close()` waits a bounded time for the requests still queued, then ends the pool it created.
 - Cluster events: the store declares `events` (unless `listen: false`) and `changeFeed`. Every write that changes a
   job sends one record per changed job with `pg_notify` on the queue's channel, in the same statement or transaction,
-  so a record goes out only when the write commits. A record names the job, op, states, revision, attempt, pod and
+  so a record goes out only when the write commits. The channel is named from the schema, namespace and queue, so two
+  installs in different schemas of one database never hear each other's records or wake-ups. A record names the job, op, states, revision, attempt, pod and
   worker, never job data, a result or an error; a progress value that would reach 8000 bytes is left out.
   `subscribeEvents` runs over the listener connection the wake-ups use, and reports a gap when it reconnects.
   `changedSince` reads `jobs_changed`, an index on each job's last change time and id, with an opaque cursor that

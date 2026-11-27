@@ -81,7 +81,7 @@ describe('add on a caller transaction', () => {
     listener.on('notification', (n) => {
       if ((JSON.parse(n.payload ?? '{}') as { t?: unknown }).t === 'wake') notes.push(Date.now());
     });
-    await listener.query(`LISTEN "${channelName(s.namespace, s.queue)}"`);
+    await listener.query(`LISTEN "${channelName(schema, s.namespace, s.queue)}"`);
     const queue = new Queue(s.queue, { store, namespace: s.namespace, logger: false });
     try {
       const tx = await begin();

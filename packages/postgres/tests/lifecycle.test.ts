@@ -208,7 +208,7 @@ describe('lifecycle', () => {
     expect(store.contractVersion).toBe(1);
     expect(store.capabilities).toMatchObject({
       transactions: true, skipLocked: true, notify: true, ttl: false, durable: true, shared: true, changeFeed: true,
-      externalTransaction: true, migrations: true, singleNode: false, claimConstraints: false, boundedAdd: false, patch: false,
+      externalTransaction: true, migrations: false, singleNode: false, claimConstraints: false, boundedAdd: false, patch: false,
       deadlines: false, queueRecords: false, flows: false, logs: false, archive: false, audit: false, metricsHistory: false,
       listIds: true, limits: { maxIdBytes: 255, maxClaimLimit: 1000 },
     });

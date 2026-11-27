@@ -94,7 +94,7 @@ export class PostgresStore implements Store {
       shared: true,
       changeFeed: true,
       externalTransaction: true,
-      migrations: true,
+      migrations: false,
       singleNode: false,
       listIds: true,
       limits: { maxIdBytes: 255, maxClaimLimit: 1000 },
@@ -388,7 +388,7 @@ export class PostgresStore implements Store {
       throw new StoreRequestError('subscribe needs wake-ups, which listen: false turns off', { operation: 'subscribe' });
     }
     this.#listener ??= new Listener(this.#listenConfig(this.#opts.listen));
-    return this.#listener.subscribe(channelName(scope.namespace, scope.queue), onWake);
+    return this.#listener.subscribe(channelName(this.#opts.schema, scope.namespace, scope.queue), onWake);
   }
 
   /**
@@ -407,7 +407,7 @@ export class PostgresStore implements Store {
       throw new StoreRequestError('subscribeEvents needs the listening connection, which listen: false turns off', { operation: 'subscribeEvents' });
     }
     this.#listener ??= new Listener(this.#listenConfig(this.#opts.listen));
-    return this.#listener.subscribeEvents(channelName(scope.namespace, scope.queue), handlers);
+    return this.#listener.subscribeEvents(channelName(this.#opts.schema, scope.namespace, scope.queue), handlers);
   }
 
   /** Where the listener connects: `listen.connectionString`, else the store's own, else a copy of the given pool's settings. */

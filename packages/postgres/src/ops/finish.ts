@@ -73,7 +73,7 @@ function closerStatement(
       UNION ALL SELECT old_id, final_state, ev_rev, ev_attempt, ev_owner, false FROM del) m`;
   const events = ctx.events
     ? `,
-    ${eventCte(arg(channelName(o.scope.namespace, o.scope.queue), 'text'), moved, {
+    ${eventCte(arg(channelName(ctx.schema, o.scope.namespace, o.scope.queue), 'text'), moved, {
       queue: '$2::text', jobId: 'm.ev_id', op: `'${c.kind}'`, from: `'active'`, to: 'm.ev_state', rev: 'm.ev_rev', attempt: 'm.ev_attempt',
       at: NOW_MS, podId: arg(ctx.events.podId, 'text'), workerId: 'm.ev_owner', ...(c.reason !== undefined && { reason: c.reason() }),
     })}`
@@ -204,7 +204,7 @@ export async function fail(ctx: FencedContext, scope: Scope, req: FailRequest): 
       reason: () => `CASE WHEN m.ev_state = 'failed' AND m.ev_dead THEN 'dead-letter' END`,
       // a retry due at once is claimable now
       wake: req.retryInMs === 0
-        ? { channel: arg(channelName(scope.namespace, scope.queue), 'text'), rows: `SELECT 1 FROM upd WHERE upd.out_state = 'delayed'` }
+        ? { channel: arg(channelName(ctx.schema, scope.namespace, scope.queue), 'text'), rows: `SELECT 1 FROM upd WHERE upd.out_state = 'delayed'` }
         : undefined,
     };
     return { closer, ranges: checks };
@@ -242,7 +242,7 @@ export async function release(ctx: FencedContext, scope: Scope, req: ReleaseRequ
       gone: () => 'false',
       reason: () => arg(req.reason ?? null, 'text'),
       // a job given back to waiting is claimable now
-      wake: state === 'waiting' ? { channel: arg(channelName(scope.namespace, scope.queue), 'text'), rows: 'SELECT 1 FROM upd' } : undefined,
+      wake: state === 'waiting' ? { channel: arg(channelName(ctx.schema, scope.namespace, scope.queue), 'text'), rows: 'SELECT 1 FROM upd' } : undefined,
     };
     return { closer, ranges: [{ ms: delayMs, what: 'delayMs puts runAt' }] };
   });

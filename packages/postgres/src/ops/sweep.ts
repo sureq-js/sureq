@@ -151,7 +151,7 @@ function sweepStatement(ctx: FencedContext, scope: Scope, req: SweepRequest): { 
     `singleton_held = ${takeHold(schema, 'j', 'o.seq IN (SELECT f.seq FROM d f WHERE f.failed)')} AND ${firstOfKey}`,
     ...both,
   ];
-  const channel = arg(channelName(scope.namespace, scope.queue), 'text');
+  const channel = arg(channelName(ctx.schema, scope.namespace, scope.queue), 'text');
   // a record per swept row, a deleted one included, naming the lease owner it was taken from
   const events = ctx.events
     ? `,

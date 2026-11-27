@@ -66,7 +66,7 @@ export async function add(
   const atomic = opts?.atomic === true;
   if (opts?.transaction !== undefined) return addInTransaction(ctx, opts.transaction, scope, jobs, atomic);
   const key = `${scope.namespace}\u0000${scope.queue}`;
-  const channel = channelName(scope.namespace, scope.queue);
+  const channel = channelName(ctx.schema, scope.namespace, scope.queue);
   const ticket = ctx.wake.begin(channel);
   // a coalesced add leaves its wake to the trailing one, which waits for this add to resolve
   const wake = ticket.inline ? channel : undefined;
@@ -172,7 +172,7 @@ async function addFast(
   const go = '(SELECT obliterating = false AND NOT too_far AND NOT hit FROM g)';
   if (wake !== undefined) params.push(wake);
   const wakes = wake === undefined ? '' : `,\n    ${wakeCte(`$${params.length}::text`, 'SELECT 1 FROM ins')}`;
-  const events = ctx.events === undefined ? '' : `,\n    ${insertEvents(params, scope, ctx.events, t)}`;
+  const events = ctx.events === undefined ? '' : `,\n    ${insertEvents(params, schema, scope, ctx.events, t)}`;
   const sql = `WITH ${clock},
     ${input},
     x AS (SELECT EXISTS (
@@ -235,7 +235,7 @@ async function addSlow(
     const outcomes = answer(peek, jobs);
     // nothing to write: each duplicate still publishes its record, as of the read; a lost record is never an error
     if (ctx.events && peek.plan.rejectedAt === undefined) {
-      const { sql, params } = planEvents(scope, ctx.events, 'add', peek, false);
+      const { sql, params } = planEvents(ctx.schema, scope, ctx.events, 'add', peek, false);
       await query(ctx.pool, sql, params).catch(() => {});
     }
     return outcomes;
@@ -254,7 +254,7 @@ async function addSlow(
     }
     // the records are sent inside the transaction, so they are delivered at its commit and dropped by a rollback
     if (ctx.events) {
-      const { sql, params } = planEvents(scope, ctx.events, 'add', { plan, now }, false);
+      const { sql, params } = planEvents(ctx.schema, scope, ctx.events, 'add', { plan, now }, false);
       await client.query(sql, params);
     }
     // the wake goes with the commit, so the rows stay locked no longer than without it
@@ -329,11 +329,11 @@ export async function insertScheduled(
   if (needsWrite({ plan, now })) await writePlan(ctx, client, scope, plan, now);
   // a record per inserted job (as `op`), delivered when the caller's transaction commits
   if (ctx.events && plan.inserts.length > 0) {
-    const { sql, params } = planEvents(scope, ctx.events, op, { plan, now }, true);
+    const { sql, params } = planEvents(ctx.schema, scope, ctx.events, op, { plan, now }, true);
     await client.query(sql, params);
   }
   // never coalesced: delivered when the caller's transaction commits
-  if (makesClaimable(plan)) await wakeIn(client, channelName(scope.namespace, scope.queue));
+  if (makesClaimable(plan)) await wakeIn(client, channelName(ctx.schema, scope.namespace, scope.queue));
   return answer({ plan, now }, ignoring).map((o) => (o.status === 'not-applied' ? '' : o.job.id));
 }
 
@@ -462,8 +462,8 @@ async function writeReplaced(schema: string, client: Queryable, sims: readonly S
 }
 
 /** The `ev` CTE of the one-statement add: a record per row of `ins`. Appends its parameters. */
-function insertEvents(params: unknown[], scope: Scope, events: EventConfig, t: string): string {
-  params.push(channelName(scope.namespace, scope.queue), events.podId);
+function insertEvents(params: unknown[], schema: string, scope: Scope, events: EventConfig, t: string): string {
+  params.push(channelName(schema, scope.namespace, scope.queue), events.podId);
   const n = params.length;
   return eventCte(`$${n - 1}::text`, 'ins', {
     queue: '$2::text', jobId: 'ins.id', op: `'add'`, to: 'ins.state', rev: 'ins.rev', attempt: 'ins.attempt', at: epochMs(t),
@@ -475,7 +475,7 @@ function insertEvents(params: unknown[], scope: Scope, events: EventConfig, t: s
  * The records of a planned add, one per outcome in input order (`added` only when `insertsOnly`): a new job, or a
  * duplicate with the holder's state before and after and `duplicate:<action>`.
  */
-export function planEvents(scope: Scope, events: EventConfig, op: string, { plan, now }: Planned, insertsOnly: boolean): { sql: string; params: unknown[] } {
+export function planEvents(schema: string, scope: Scope, events: EventConfig, op: string, { plan, now }: Planned, insertsOnly: boolean): { sql: string; params: unknown[] } {
   const rows: EventRow[] = [];
   for (const { outcome } of plan.outcomes) {
     if (outcome.status === 'not-applied' || (insertsOnly && outcome.status !== 'added')) continue;
@@ -490,5 +490,5 @@ export function planEvents(scope: Scope, events: EventConfig, op: string, { plan
       attempt: job.attempt,
     });
   }
-  return valuesEvents(channelName(scope.namespace, scope.queue), scope.queue, op, now, events, rows);
+  return valuesEvents(channelName(schema, scope.namespace, scope.queue), scope.queue, op, now, events, rows);
 }

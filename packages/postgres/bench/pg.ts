@@ -381,7 +381,7 @@ async function eventsCost(url: string): Promise<void> {
       listener.on('notification', (m) => {
         if (m.payload?.includes('"ev"')) records++;
       });
-      await listener.query(`LISTEN "${channelName(sc.namespace, sc.queue)}"`);
+      await listener.query(`LISTEN "${channelName(b.schema, sc.namespace, sc.queue)}"`);
       await seed(b.store, sc, 10_000);
       await analyze(b);
       let t0 = performance.now();
