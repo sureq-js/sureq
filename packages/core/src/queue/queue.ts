@@ -79,6 +79,8 @@ type SweeperOptions = { sweepIntervalMs: number; sweepBatch: number; random: () 
 /** Registry records not heard from for this many heartbeat intervals are deleted on the sweeper tick, this many per tick. */
 const PURGE_INTERVALS = 10;
 const PURGE_LIMIT = 100;
+/** The sweeper refreshes the cached `stats` at most this often: on Postgres the read scans the whole queue. */
+const STATS_REFRESH_MS = 15_000;
 
 /** Worker events a queue re-emits to its own listeners, payload unchanged. */
 const RELAYED = ['active', 'completed', 'retrying', 'failed', 'deadLettered', 'drained', 'leaseLost', 'error', 'progress'] as const;
@@ -95,6 +97,8 @@ export class Queue<D = unknown, R = unknown, Names extends NameMap = Record<stri
   #unsubscribed: Promise<void> = Promise.resolve();
   /** The queue's one sweeper and how many running workers hold it. */
   #sweeper: { sweeper: Sweeper; refs: number } | undefined;
+  /** When the sweeper last refreshed the cached `stats`, on the monotonic clock. */
+  #statsAt: number | undefined;
   /** Re-reads the namespace's format while the sweeper runs; kept after it stops, for `health()`. */
   #watch: FormatWatch | undefined;
   /** Reads the worker registry for version skew and scheduler presence while the sweeper runs. */
@@ -485,9 +489,7 @@ export class Queue<D = unknown, R = unknown, Names extends NameMap = Record<stri
           metrics: this.#internals.metrics,
           // each step on its own: a failed or slow step never skips or delays another
           afterTick: async (now) => {
-            await Promise.all([
-              this.#internals.statsCache.refresh().catch(() => {}), this.#purgeWorkers(), cleaner.maybeRun(now),
-            ]);
+            await Promise.all([this.#refreshStats(), this.#purgeWorkers(), cleaner.maybeRun(now)]);
           },
           evaluateDrained: async () => {
             const { drainedLatch } = this.#internals;
@@ -533,6 +535,13 @@ export class Queue<D = unknown, R = unknown, Names extends NameMap = Record<stri
   }
 
   /** Delete registry records of dead workers; a failure is reported once per outage. Never rejects. */
+  async #refreshStats(): Promise<void> {
+    const at = platform.monotonicMs();
+    if (this.#statsAt !== undefined && at - this.#statsAt < STATS_REFRESH_MS) return;
+    this.#statsAt = at;
+    await this.#internals.statsCache.refresh().catch(() => {});
+  }
+
   async #purgeWorkers(): Promise<void> {
     try {
       await this.shared.client.call('purgeWorkers', { namespace: this.#internals.namespace }, { staleIntervals: PURGE_INTERVALS, limit: PURGE_LIMIT });

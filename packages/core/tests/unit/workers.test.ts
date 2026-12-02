@@ -377,9 +377,10 @@ describe('workers', () => {
     const purgeDown = world({ purgeWorkers: () => Promise.reject(new Error('down')) });
     const p = purgeDown.queue();
     p.process(async () => {}, { ...HB, sweepInterval: '1s' });
-    await purgeDown.tick(3500);
+    // past the 15 s between the sweeper's stats reads: the second read still happens after failed purges
+    await purgeDown.tick(16_500);
     expect(purgeDown.ops('purgeWorkers').length).toBeGreaterThanOrEqual(2);
-    expect(purgeDown.ops('stats')).toHaveLength(purgeDown.ops('purgeWorkers').length);
+    expect(purgeDown.ops('stats')).toHaveLength(2);
   });
 
   it('workers: health warns when schedules exist and no live worker runs a scheduler', async () => {

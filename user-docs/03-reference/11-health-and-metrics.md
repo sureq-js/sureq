@@ -93,7 +93,7 @@ A producer's report has no workers and no alerts.
 for (const w of report.warnings) console.warn(w.code, w.message)
 ```
 
-The `DEAD_LETTERS_HIGH` count is the one this pod's last sweeper or alert tick read. There is none before the first tick, none on a pod that runs neither, and none with `warnAbove: false` or `deadLetter: false`.
+The `DEAD_LETTERS_HIGH` count is the one this pod last read on an alert tick, or on a sweeper tick (the sweeper reads it at most every 15 s). There is none before the first tick, none on a pod that runs neither, and none with `warnAbove: false` or `deadLetter: false`.
 
 ### Format support
 

@@ -19,7 +19,7 @@ These are the limits of this release that you should plan around. Most are by de
 ## Pods and upkeep
 
 - **Upkeep runs on worker pods.** Recovering expired leases and trimming finished jobs need a pod with a worker. Alerts need a pod with a worker or with `alerts` set. A fleet of producers alone sweeps, trims and alerts nothing.
-- **Some health numbers are per pod.** The `DEAD_LETTERS_HIGH` count comes from this pod's last sweeper or alert tick. Alerts and the failure-rate window count only this pod's jobs.
+- **Some health numbers are per pod.** The `DEAD_LETTERS_HIGH` count comes from this pod's last alert tick or sweeper read, and the sweeper reads it at most every 15 s. Alerts and the failure-rate window count only this pod's jobs.
 - **Only adjacent releases share a store safely.** That is the same major version, with minor versions at most one apart. Others emit `versionSkew`, which only warns. See [Upgrade notes](01-upgrade-notes.md#mixed-version-pods).
 - **SureQ cannot see a blocked event loop.** When the loop is blocked, `health()` does not run at all. Your probe's timeout is what detects it.
 - **The default shutdown leaves little room in Kubernetes' default grace period.** `close()` can take 25 s plus 2 s plus about 1 s, and Kubernetes kills a pod after 30 s by default. A `preStop` hook or a longer `shutdownTimeout` can push it over: then raise the grace period. See [Graceful shutdown](../02-guides/13-graceful-shutdown.md).
