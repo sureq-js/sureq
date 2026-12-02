@@ -3,7 +3,7 @@ import type {
   RegisterWorkerRequest, RegisterWorkerResult, StoreMeta, WorkerRecord, WorkerStatus,
 } from '@sureq/core';
 import { mapPgError } from '../errors.js';
-import { clockCte, epochMs } from '../sql/clock.js';
+import { T, clockCte, epochMs } from '../sql/clock.js';
 import { query } from '../sql/query.js';
 import { ts } from './add-sql.js';
 import type { ReadContext } from './read.js';
@@ -14,7 +14,6 @@ import {
 // The worker registry and the namespace format record. Every operation is one statement in autocommit, on the
 // statement clock, and touches only the rows of its own namespace.
 
-const T = '(SELECT t FROM c)';
 
 async function run(ctx: ReadContext, op: string, sql: string, params: unknown[], write: boolean): Promise<Record<string, unknown>[]> {
   try {

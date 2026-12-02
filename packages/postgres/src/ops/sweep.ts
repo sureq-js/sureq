@@ -5,12 +5,12 @@ import { mapPgError } from '../errors.js';
 import { EVENTED, eventCte } from '../events.js';
 import { WOKE, wakeCte } from '../notify.js';
 import { channelName } from '../sql/ident.js';
-import { clockCte } from '../sql/clock.js';
+import { NOW_MS, T, clockCte } from '../sql/clock.js';
 import { query } from '../sql/query.js';
 import { fromMs, ts } from './add-sql.js';
 import { paramsOf } from './admin.js';
 import { capCte, closeAttemptCte, droppedCount, historyMax, trimCte } from './attempts.js';
-import { CLEAR_LEASE, MAX_MS, NOW_MS, T, runKeyed, takeHold } from './fenced.js';
+import { CLEAR_LEASE, MAX_MS, runKeyed, takeHold } from './fenced.js';
 import type { FencedContext, Row } from './fenced.js';
 import { encodePayload } from './rows.js';
 import { checkSweep } from './validate.js';
@@ -37,7 +37,7 @@ const FINALS_MAX_BATCHES = 10;
  * (and changed nothing) has let go of it within these few milliseconds; a row a write still holds after them is left
  * for the next sweep.
  */
-const SKIPPED_RETRY_MS = [2, 5, 10, 20, 40];
+export const SKIPPED_RETRY_MS = [2, 5, 10, 20, 40];
 
 /** Expires leases that ran out, then reports each job it acted on in expiry order. */
 export async function sweep(ctx: FencedContext & { maxClaimLimit: number }, scope: Scope, req: SweepRequest): Promise<SweepResult> {

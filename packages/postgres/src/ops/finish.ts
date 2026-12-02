@@ -1,14 +1,14 @@
 import type { CompleteRequest, CompleteResult, FailRequest, FailResult, ReleaseRequest, ReleaseResult, Scope } from '@sureq/core';
 import { EVENTED, eventCte } from '../events.js';
 import { WOKE, wakeCte } from '../notify.js';
-import { epochMs } from '../sql/clock.js';
+import { NOW_MS, T, epochMs } from '../sql/clock.js';
 import { channelName } from '../sql/ident.js';
 import { finalsInsert, fromMs, ts } from './add-sql.js';
 import { paramsOf } from './admin.js';
 import { capCte, closeAttemptCte, droppedCount, historyMax, trimCte } from './attempts.js';
 import type { AttemptEndSql, HistoryOption } from './attempts.js';
 import {
-  CLEAR_LEASE, NOW_MS, T, VERDICT_COLUMNS, fenceCtes, judge, later, runFenced, takeHold,
+  CLEAR_LEASE, VERDICT_COLUMNS, fenceCtes, judge, later, runFenced, takeHold,
 } from './fenced.js';
 import type { FencedContext, FinalKind, RangeCheck, Row } from './fenced.js';
 import { encodePayload, encodePayloadOrNull } from './rows.js';

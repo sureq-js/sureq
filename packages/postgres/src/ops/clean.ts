@@ -4,7 +4,7 @@ import { clockCte, epochMs } from '../sql/clock.js';
 import { query } from '../sql/query.js';
 import { finalsInsert, ts } from './add-sql.js';
 import { paramsOf, type AdminContext } from './admin.js';
-import { NOW_MS, T } from './fenced.js';
+import { NOW_MS, T } from '../sql/clock.js';
 import { checkClean } from './validate.js';
 
 // `clean`: one page per call, one statement in autocommit. The statement picks the page by the request's mode, locks

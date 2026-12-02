@@ -4,7 +4,7 @@ import { mapPgError } from '../errors.js';
 import { EVENTED, eventCte } from '../events.js';
 import { channelName } from '../sql/ident.js';
 import { query } from '../sql/query.js';
-import { clockCte, epochMs } from '../sql/clock.js';
+import { NOW_MS, T, clockCte } from '../sql/clock.js';
 import { finalsInsert, fromMs, ts } from './add-sql.js';
 import { capCte, closeAttemptCte, closeOpenAttemptCte, droppedCount, historyMax, trimCte } from './attempts.js';
 import type { ReadContext } from './read.js';
@@ -20,8 +20,6 @@ export interface AdminContext extends ReadContext {
   finalsTtlMs: number;
 }
 
-const T = '(SELECT t FROM c)';
-const NOW_MS = epochMs(T);
 /** `id#<seq>`: the key a superseded record is reached by. */
 const HISTORY_KEY = /^(.*)#(-?\d{1,19})$/;
 const INT64_MIN = -(2n ** 63n);

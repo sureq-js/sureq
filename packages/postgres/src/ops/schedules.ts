@@ -5,7 +5,7 @@ import type {
 } from '@sureq/core';
 import type pg from 'pg';
 import { mapPgError } from '../errors.js';
-import { clockCte, epochMs } from '../sql/clock.js';
+import { T, clockCte, epochMs } from '../sql/clock.js';
 import { query, retryConflict } from '../sql/query.js';
 import { insertScheduled, isHolderConflict } from './add.js';
 import { fromMs, json, ts } from './add-sql.js';
@@ -27,7 +27,6 @@ export interface ScheduleContext extends AdminContext {
   maxIdBytes: number;
 }
 
-const T = '(SELECT t FROM c)';
 /** Tries of a schedule transaction that met a job a concurrent add committed. */
 const MAX_TRIES = 5;
 

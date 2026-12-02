@@ -23,3 +23,8 @@ export function clockCte(params: unknown[], clock?: () => number, after?: string
 export function epochMs(expr: string): string {
   return `floor(extract(epoch from ${expr}) * 1000)::bigint`;
 }
+
+/** The statement clock's instant, as `clockCte` defines it. */
+export const T = '(SELECT t FROM c)';
+/** `T` as integer epoch milliseconds. */
+export const NOW_MS = epochMs(T);

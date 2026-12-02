@@ -4,7 +4,7 @@ import { mapPgError } from '../errors.js';
 import { EVENTED, eventCte, progressText } from '../events.js';
 import { channelName } from '../sql/ident.js';
 import { query } from '../sql/query.js';
-import { clockCte, epochMs } from '../sql/clock.js';
+import { NOW_MS, T, clockCte, epochMs } from '../sql/clock.js';
 import { ts } from './add-sql.js';
 import { paramsOf } from './admin.js';
 import type { ReadContext } from './read.js';
@@ -23,9 +23,6 @@ export interface FencedContext extends ReadContext {
   finalsTtlMs: number;
 }
 
-/** The statement's store time, read after the row lock. */
-export const T = '(SELECT t FROM c)';
-export const NOW_MS = epochMs(T);
 export const MAX_MS = Number.MAX_SAFE_INTEGER;
 
 /** An instant `ms` milliseconds after store time. */

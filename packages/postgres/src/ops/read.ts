@@ -3,7 +3,7 @@ import type { EventConfig } from '../events.js';
 import type { JobCounts, JobRecord, ListByIdsRequest, ListRequest, Scope, StatsResult } from '@sureq/core';
 import { mapPgError } from '../errors.js';
 import { query } from '../sql/query.js';
-import { clockCte, epochMs } from '../sql/clock.js';
+import { T, clockCte, epochMs } from '../sql/clock.js';
 import { quoteIdent } from '../sql/ident.js';
 import { jobColumnsAt, toJobRecord } from './rows.js';
 import { checkId, checkList, checkListByIds, checkScope, checkStats } from './validate.js';
@@ -18,7 +18,6 @@ export interface ReadContext {
 }
 
 /** The statement's store time, from the clock CTE `c`. */
-const T = '(SELECT t FROM c)';
 
 /**
  * One job by id, or null: the latest row under that id that is not superseded, one statement over `jobs_id_lookup`.

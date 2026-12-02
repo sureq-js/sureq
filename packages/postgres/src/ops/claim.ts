@@ -6,11 +6,12 @@ import { EVENTED, eventCte } from '../events.js';
 import { WOKE, wakeCte } from '../notify.js';
 import { channelName } from '../sql/ident.js';
 import { query } from '../sql/query.js';
-import { clockCte, epochMs } from '../sql/clock.js';
+import { NOW_MS, T, clockCte, epochMs } from '../sql/clock.js';
 import { regclass, ts } from './add-sql.js';
 import { capCte, droppedCount, historyMax, openAttemptCte, trimCte } from './attempts.js';
 import type { ReadContext } from './read.js';
 import { JOB_COLUMNS, toJobRecord } from './rows.js';
+import { SKIPPED_RETRY_MS } from './sweep.js';
 import { checkClaim, checkPaused, checkScope } from './validate.js';
 
 // Claim, and the pause flag it reads. A claim is one statement in autocommit: it reads the pause flag and the
@@ -24,11 +25,6 @@ import { checkClaim, checkPaused, checkScope } from './validate.js';
 export interface ClaimContext extends ReadContext {
   maxClaimLimit: number;
 }
-
-const T = '(SELECT t FROM c)';
-/** Pauses before another look when every claimable row was locked (see `claim`). */
-const SKIPPED_RETRY_MS = [2, 5, 10, 20, 40];
-const NOW_MS = epochMs(T);
 
 /** The one claim statement and its parameters. */
 function claimStatement(ctx: ClaimContext, scope: Scope, req: ClaimRequest): { sql: string; params: unknown[] } {
