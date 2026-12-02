@@ -80,6 +80,8 @@ await pool.end()
 
 The store never ends your pool and never sets session settings on its connections, so `statementTimeoutMs` does not apply to it: set the timeouts on the pool, as above. With `connectionString`, the store creates its own pool, ends it on `close()`, and sets `statement_timeout` from `statementTimeoutMs` (default 30 s).
 
+Your pool's transactions must run at `read committed`, the Postgres default. If the pool sets a stricter `default_transaction_isolation`, `open()` throws `InvalidOptionError` on `pool`: at `repeatable read` or `serializable`, concurrent claims fail with serialization errors and the queue slows down.
+
 ## Options
 
 | Option | Default | What it does |

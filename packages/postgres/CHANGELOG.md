@@ -11,6 +11,7 @@ First release of the Postgres store.
 - Migrations: `migrate()` (under a lock, with `dryRun`), `status()`, `verify()` and `schemaCompat`, and the initial
   schema migration. `migrate` analyzes the tables it creates, so a fresh install's first burst of adds uses the indexes. The store itself never runs DDL, and `open()` fails on a schema it cannot run on.
 - `list({ ids })`: the current records of up to 1000 ids in one statement, in any state, in no promised order (`listIds`).
+- `open()` throws `InvalidOptionError` on a `pool` whose transactions do not run at `read committed`.
 - The `sureq-postgres` bin: `migrate` (with `--dry-run`), `status` and `print`.
 - Docs: a getting-started page, a migrations and permissions page with the runtime role's exact `GRANT` script
   (a test runs the store under a role granted exactly that script), and the README links to them. The README now says

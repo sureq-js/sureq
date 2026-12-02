@@ -240,6 +240,20 @@ describe('lifecycle', () => {
     expect(await caught(() => store.now())).toBeInstanceOf(StoreRequestError);
   });
 
+  it('pg: open refuses a pool whose transactions are not read committed', async () => {
+    const strict = new pg.Pool({ connectionString: url, max: 2, options: '-c default_transaction_isolation=repeatable\\ read' });
+    const store = new PostgresStore({ pool: strict, schema, listen: false });
+    try {
+      const error = await caught(() => store.open());
+      expect(error).toBeInstanceOf(InvalidOptionError);
+      expect((error as InvalidOptionError).issues[0]).toMatchObject({ path: 'pool', code: 'invalid_value' });
+      expect(await caught(() => store.now())).toBeInstanceOf(StoreRequestError);
+    } finally {
+      await store.close();
+      await strict.end();
+    }
+  });
+
   it('pg: open warns when synchronous_commit is off', async () => {
     const lax = new pg.Pool({ connectionString: url, max: 2, options: '-c synchronous_commit=off' });
     const warnings: { code: string; message: string }[] = [];

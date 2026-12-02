@@ -1,6 +1,6 @@
 import type pg from 'pg';
 import type { Pool } from 'pg';
-import { StoreRequestError, defineCapabilities } from '@sureq/core';
+import { InvalidOptionError, StoreRequestError, defineCapabilities } from '@sureq/core';
 import type {
   AddOutcome, CancelRequest, CancelResult, ChangedSinceRequest, ChangedSinceResult, ClaimRequest, ClaimResult, CleanRequest, CleanResult, CompleteRequest, CompleteResult,
   DeleteScheduleRequest, DeleteScheduleResult, EnsureNamespaceMetaRequest, EnsureNamespaceMetaResult, FailRequest, FailResult,
@@ -126,16 +126,23 @@ export class PostgresStore implements Store {
     const pool = opts.pool ?? createPool(opts as ResolvedOptions & { connectionString: string });
     let database: string;
     try {
-      let row: { version: number; sync: string; db: string } | undefined;
+      let row: { version: number; sync: string; db: string; iso: string } | undefined;
       try {
         const result = await query(
           pool,
           `SELECT current_setting('server_version_num')::int AS version, current_setting('synchronous_commit') AS sync,
-             current_database() AS db`,
+             current_database() AS db, current_setting('transaction_isolation') AS iso`,
         );
-        row = result.rows[0] as { version: number; sync: string; db: string } | undefined;
+        row = result.rows[0] as { version: number; sync: string; db: string; iso: string } | undefined;
       } catch (error) {
         throw mapPgError(error, 'open', false);
+      }
+      // Stricter levels make concurrent claims fail with serialization errors; the store's own pool sets this already.
+      if (row?.iso !== 'read committed') {
+        throw new InvalidOptionError('@sureq/postgres', [{
+          path: 'pool', code: 'invalid_value',
+          message: `the pool's transactions run at ${String(row?.iso)}; set default_transaction_isolation to read committed on it`,
+        }]);
       }
       const untested = checkServerVersion(Number(row?.version));
       if (untested) this.#warn(untested);
