@@ -53,8 +53,8 @@ jobs:
             *-*) echo "dist_tag=next" >> "$GITHUB_OUTPUT" ;;
             *) echo "dist_tag=latest" >> "$GITHUB_OUTPUT" ;;
           esac
-      # Trusted publishing (no token) needs npm 11.5.1 or newer; the Node 22 image ships an older npm.
-      - run: npm install -g npm@latest
+      # Trusted publishing (no token) needs npm 11.5.1 or newer; the Node 22 image ships an older npm. Pinned: this job can publish.
+      - run: npm install -g npm@11.21.3
       - run: npm ci
       # every package is built and checked, so a release never ships against a broken workspace
       - run: npm run build
