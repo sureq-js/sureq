@@ -72,7 +72,7 @@ Output:
 
 `timeoutMs` has no default. Without it, a call waits as long as the job takes, and a job nobody runs makes it wait for ever. In a request path, pass `timeoutMs`, and answer with something useful when it fires, as the example does.
 
-- A timeout rejects `FinishedTimeoutError`. It has `jobId`, `timeoutMs` and `state`, the last state read (`null` when nothing was read yet).
+- A timeout rejects `FinishedTimeoutError`. It has `jobId`, `timeoutMs` and `state`, the last state read (`null` when nothing was read yet). That read can be up to one poll period old (see below), so a job shown as `waiting` may already be running. Read the job with `getJob` when you need its current state.
 - A timeout does not cancel the job. It keeps its place in the queue and runs. Cancel it with `job.cancel()` if you want it gone.
 - `signal` stops the wait the same way. An aborted signal rejects with `signal.reason`, and the job is not cancelled.
 - `timeoutMs` is a whole number from 1 to 2147483647 (ms). Anything else makes the call reject `InvalidOptionError`, and so does a `signal` that is not an `AbortSignal`.

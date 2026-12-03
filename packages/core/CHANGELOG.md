@@ -50,7 +50,10 @@ The store contract grows with fields and rules that later features and database 
 - A fire request with `jobs: undefined` is now the single form, like a request that leaves `jobs` out.
 - `MemoryStore.registerWorker` keeps an existing record's `startedAt` when a worker registers again under the same id, as the contract's upsert says; everything else is still replaced. A worker whose record was purged still starts over with a new `startedAt`.
 
+- `getJobs` and `getDeadLetters` list a job whose stored data, result or error cannot be deserialized with that field empty (`data: null`) instead of failing the whole page. Such a job is dead-lettered with a `DESERIALIZATION_FAILED` error, so it can now be listed and removed. `getJob` still throws `DeserializationError` for it.
+
 **Docs**
+- `FinishedTimeoutError.state` is the state the call last read, up to one `finishedPollMs` period old; the guide says to read the job when the current state matters.
 - For a job added with `transaction`, attach `job.on` and call `job.finished()` after the transaction commits. Before the commit, core reads the job through the store's own connections, which cannot see it yet: `job.finished()` may reject `JobNotFoundError` or settle after the commit, depending on timing, and `job.on` handlers may be dropped. The transactional-enqueue guide, the skill's outbox recipe and the TSDoc of `job.on`, `job.finished`, `AddOptions.transaction` and `BulkOptions.transaction` say so.
 - The TSDoc of `StoreCapabilities.externalTransaction` describes what the flag means instead of calling it reserved.
 

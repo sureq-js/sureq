@@ -5,7 +5,7 @@ import {
 import { TypedEmitter } from '../events/emitter.js';
 import type { Jsonify } from '../serialize/jsonify.js';
 import type { QueueEvents, Unsubscribe } from '../events/types.js';
-import { toJob, type Job, type JobBinding } from '../job/job.js';
+import { toJob, toListedJob, type Job, type JobBinding } from '../job/job.js';
 import { serializeValue } from '../serialize/value.js';
 import { createLogger, type Logger } from '../logger/logger.js';
 import { createReporter } from '../events/report.js';
@@ -335,7 +335,7 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
       names,
     });
     this.#admin = {
-      client, scope, toJob: (rec, now) => toJob(rec, now, this.binding), emit: (event, payload) => this.events.emit(event, payload as QueueEvents<Job<D, R>, Jsonify<R>>[typeof event]),
+      client, scope, toJob: (rec, now) => toListedJob(rec, now, this.binding), emit: (event, payload) => this.events.emit(event, payload as QueueEvents<Job<D, R>, Jsonify<R>>[typeof event]),
       drainedLatch: this.shared.drainedLatch,
       jobsLeft: () => this.#drained(),
       redriven: () => {
@@ -1118,7 +1118,7 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
     const { client, scope } = this.shared;
     const recs = await client.call('list', scope, { state, ...page, ...LIST_ORDER[state] });
     const now = await client.call('now');
-    return recs.map((rec) => toJob<D, R>(rec, now, this.binding));
+    return recs.map((rec) => toListedJob<D, R>(rec, now, this.binding));
   }
 
   /**

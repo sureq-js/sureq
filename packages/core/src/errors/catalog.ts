@@ -486,7 +486,7 @@ export class FinishedTimeoutError extends SureQError {
   readonly jobId: string;
   /** The wait limit, in ms. */
   readonly timeoutMs: number;
-  /** The last state seen, or `null` when the job was not read yet. */
+  /** The state the call last read (up to one `finishedPollMs` period old), or `null` when the job was not read yet. */
   readonly state: JobState | null;
   constructor(opts: { jobId: string; timeoutMs: number; state: JobState | null }) {
     super(`Job "${opts.jobId}" did not finish within ${opts.timeoutMs} ms (last seen ${opts.state ?? 'none'})`, { details: { ...opts } });

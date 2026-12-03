@@ -243,3 +243,21 @@ export function toClaimedJob<D = unknown, R = unknown>(
     return { job: toJob<D, R>(blank, now, bound, liveLease), poison: e };
   }
 }
+
+/**
+ * A job for a list page (`getJobs`, `getDeadLetters`): a stored field that cannot be deserialized reads as
+ * `data: null`, no result or no error, and the other fields stay, so one unreadable record never fails the page.
+ * `getJob` still throws `DeserializationError` for it.
+ */
+export function toListedJob<D = unknown, R = unknown>(rec: JobRecord, now: number, bound: JobBinding): Job<D, R> {
+  for (;;) {
+    try {
+      return toJob<D, R>(rec, now, bound);
+    } catch (e) {
+      const field = e instanceof DeserializationError ? (e.details as { field?: string } | undefined)?.field : undefined;
+      if (field !== 'data' && field !== 'result' && field !== 'error' && field !== 'lastError') throw e;
+      if (rec[field] === (field === 'data' ? 'null' : null)) throw e;
+      rec = { ...rec, [field]: field === 'data' ? 'null' : null };
+    }
+  }
+}
