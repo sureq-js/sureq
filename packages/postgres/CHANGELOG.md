@@ -12,6 +12,9 @@ First release of the Postgres store.
   schema migration. `migrate` analyzes the tables it creates, so a fresh install's first burst of adds uses the indexes. The store itself never runs DDL, and `open()` fails on a schema it cannot run on.
 - `list({ ids })`: the current records of up to 1000 ids in one statement, in any state, in no promised order (`listIds`).
 - `open()` throws `InvalidOptionError` on a `pool` whose transactions do not run at `read committed`.
+- The errors Postgres sends while it restarts, fails over, recovers from a crash or runs out of connection slots (`57P02`, `57P03`, `53300`, like `57P01`) are a retryable `StoreUnavailableError`, so a worker repeats its finishing write when the server is back instead of leaving the job to its lease.
+- A stored value with an unknown kind byte (a damaged or hand-edited row) is read back as bytes instead of failing the read, so core fails only that job, for good with `DESERIALIZATION_FAILED`. Before, it failed every claim that picked it up, and the jobs claimed with it became poison pills without running.
+- Docs: the "Run a queue" example waits for its job before it closes, so it prints the job's line.
 - The `sureq-postgres` bin: `migrate` (with `--dry-run`), `status` and `print`.
 - Docs: a getting-started page, a migrations and permissions page with the runtime role's exact `GRANT` script
   (a test runs the store under a role granted exactly that script), and the README links to them. The README now says

@@ -178,7 +178,7 @@ export async function claim(ctx: ClaimContext, scope: Scope, req: ClaimRequest):
   const now = Number(head['claim_now']);
   const next = head['claim_next_run_at'];
   const nextRunAt = next === null || next === undefined ? null : Number(next);
-  const jobs = rows.filter((r) => r['seq'] !== null && r['seq'] !== undefined).map((r) => toJobRecord(r, 'claim'));
+  const jobs = rows.filter((r) => r['seq'] !== null && r['seq'] !== undefined).map((r) => toJobRecord(r));
   if (head['claim_recovered'] === true) return { jobs, now, nextRunAt, paused: false, recovered: true };
   if (head['claim_blocked'] === true) return { jobs: [], now, nextRunAt, paused: true, blocked: { reason: 'paused' } };
   return { jobs, now, nextRunAt, paused: false };

@@ -35,7 +35,7 @@ async function lockSchedule(
     FROM c LEFT JOIN s ON true`;
   const row = (await client.query(sql, params)).rows[0] as Record<string, unknown>;
   return {
-    rec: row['key'] === null ? null : toScheduleRecord(row, OP),
+    rec: row['key'] === null ? null : toScheduleRecord(row),
     now: Number(row['store_now']),
     lastState: (row['last_state'] as string | null) ?? null,
   };
@@ -49,7 +49,7 @@ async function writeSchedule(ctx: ScheduleContext, client: pg.PoolClient, scope:
       last_job_id = ${arg(next.lastJobId, 'text')}, run_count = ${arg(next.runCount, 'bigint')},
       ended_reason = ${arg(next.endedReason ?? null, 'text')}, rev = rev + 1, updated_at = ${fromMs(arg(now, 'bigint'))}
     WHERE namespace = $1 AND queue = $2 AND key = $3 RETURNING ${SCHEDULE_COLUMNS}`;
-  return toScheduleRecord((await client.query(sql, params)).rows[0] as Record<string, unknown>, OP);
+  return toScheduleRecord((await client.query(sql, params)).rows[0] as Record<string, unknown>);
 }
 
 /**

@@ -2,6 +2,10 @@ import { InvalidTransactionError, StoreError, StoreUnavailableError, isSureQErro
 
 const SOCKET_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'ENOTFOUND', 'EAI_AGAIN', 'ECONNABORTED']);
 
+// The server is shutting down (57P01), crash-restarting (57P02), starting up or failing over (57P03), or out of
+// connection slots (53300): it comes back by itself, so the call is worth repeating.
+const SERVER_DOWN_CODES = new Set(['57P01', '57P02', '57P03', '53300']);
+
 // node-pg raises these without a `code`: lost connections and connection timeouts. Matched by exact message only to
 // choose the error class; the text is never copied into the SureQ error.
 const CONNECTION_LOSS_MESSAGES = new Set([
@@ -71,7 +75,7 @@ export function mapPgError(err: unknown, operation: string, sent: boolean, detai
       ...extra,
     });
   }
-  if ((code !== undefined && (code === '57P01' || code.startsWith('08') || SOCKET_CODES.has(code))) || isConnectionLoss(err)) {
+  if ((code !== undefined && (SERVER_DOWN_CODES.has(code) || code.startsWith('08') || SOCKET_CODES.has(code))) || isConnectionLoss(err)) {
     return new StoreUnavailableError(`The store is unavailable during ${operation}${code ? ` (${code})` : ''}`, {
       operation,
       retryable: true,

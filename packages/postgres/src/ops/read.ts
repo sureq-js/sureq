@@ -34,7 +34,7 @@ export async function get(ctx: ReadContext, scope: Scope, id: string): Promise<J
   } catch (error) {
     throw mapPgError(error, 'get', false);
   }
-  return row ? toJobRecord(row, 'get') : null;
+  return row ? toJobRecord(row) : null;
 }
 
 /** The rows of one effective state: a due `delayed` row is `waiting`, and only a not-yet-due one is `delayed`. */
@@ -88,7 +88,7 @@ export async function list(ctx: ReadContext, scope: Scope, req: ListRequest | Li
   } catch (error) {
     throw mapPgError(error, 'list', false);
   }
-  return rows.map((row) => toJobRecord(row, 'list'));
+  return rows.map((row) => toJobRecord(row));
 }
 
 /** The current records of the ids that exist, in any state, in one statement; no order is promised. */
@@ -104,7 +104,7 @@ async function listByIds(ctx: ReadContext, scope: Scope, req: ListByIdsRequest):
   } catch (error) {
     throw mapPgError(error, 'list', false);
   }
-  return rows.map((row) => toJobRecord(row, 'list'));
+  return rows.map((row) => toJobRecord(row));
 }
 
 /**

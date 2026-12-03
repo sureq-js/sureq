@@ -147,7 +147,7 @@ export async function putSchedule(ctx: ScheduleContext, scope: Scope, req: PutSc
            WHERE namespace = $1 AND queue = $2 AND key = $3 AND rev = ${arg(req.expectedRev, 'bigint')} RETURNING ${SCHEDULE_COLUMNS}`;
     const row = (await client.query(sql, params)).rows[0] as Record<string, unknown> | undefined;
     if (!row) return { ok: false, reason: req.expectedRev === null ? 'exists' : 'conflict' };
-    const schedule = toScheduleRecord(row, 'putSchedule');
+    const schedule = toScheduleRecord(row);
     if (req.firstJob) {
       const at = schedule.updatedAt;
       if (at + (req.firstJob.delayMs ?? 0) > Number.MAX_SAFE_INTEGER) bad('putSchedule', 'delayMs puts job runAt beyond the safe integer range');
@@ -172,7 +172,7 @@ export async function getSchedule(ctx: ScheduleContext, scope: Scope, req: { key
   checkScheduleKey('getSchedule', scope, req);
   const sql = `SELECT ${SCHEDULE_COLUMNS} FROM ${ts(ctx.schema, 'schedules')} WHERE namespace = $1 AND queue = $2 AND key = $3`;
   const [row] = await read(ctx, 'getSchedule', sql, [scope.namespace, scope.queue, req.key]);
-  return row ? toScheduleRecord(row, 'getSchedule') : null;
+  return row ? toScheduleRecord(row) : null;
 }
 
 /** One page in key order after `cursor`; the cursor handed back is the page's last key, null on the last page. */
@@ -182,7 +182,7 @@ export async function listSchedules(ctx: ScheduleContext, scope: Scope, req: Lis
     WHERE namespace = $1 AND queue = $2 AND ($3::text IS NULL OR key COLLATE "C" > $3::text COLLATE "C")
     ORDER BY key COLLATE "C" LIMIT $4`;
   const rows = await read(ctx, 'listSchedules', sql, [scope.namespace, scope.queue, req.cursor ?? null, req.limit + 1]);
-  const page = rows.slice(0, req.limit).map((r) => toScheduleRecord(r, 'listSchedules'));
+  const page = rows.slice(0, req.limit).map((r) => toScheduleRecord(r));
   return { schedules: page, nextCursor: rows.length > req.limit ? page.at(-1)!.key : null };
 }
 
@@ -229,7 +229,7 @@ export async function listDueSchedules(ctx: ScheduleContext, scope: Scope, req: 
   const head = rows[0]!;
   return {
     now: Number(head['store_now']),
-    due: rows.filter((r) => r['key'] !== null).map((r) => toScheduleRecord(r, 'listDueSchedules')),
+    due: rows.filter((r) => r['key'] !== null).map((r) => toScheduleRecord(r)),
     nextDueAt: head['next_due_at'] === null ? null : Number(head['next_due_at']),
   };
 }

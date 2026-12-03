@@ -52,7 +52,7 @@ function toAttempt(r: Record<string, unknown>): StoredAttempt {
     batchId: strOrNull(r['batch_id']),
     heldMs: numOrNull(r['held_ms']),
     outcome: r['outcome'] as StoredAttempt['outcome'],
-    error: r['error'] === null || r['error'] === undefined ? null : decodePayload(r['error'] as Uint8Array, 'getAttempts'),
+    error: r['error'] === null || r['error'] === undefined ? null : decodePayload(r['error'] as Uint8Array),
     endedBy: strOrNull(r['ended_by']) as StoredAttempt['endedBy'],
     reason: strOrNull(r['reason']) as NonNullable<StoredAttempt['reason']> | null,
     pausedMs: numOrNull(r['paused_ms']),

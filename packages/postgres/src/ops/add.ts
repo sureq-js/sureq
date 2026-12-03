@@ -212,7 +212,7 @@ async function addFast(
   if (head?.['queue_obliterating'] === true) throw new QueueObliteratingError({ queue: scope.queue });
   if (head?.['queue_obliterating'] !== false) return { status: 'no-queue-row' };
   const byId = new Map<string, JobRecord>();
-  for (const row of rows) if (row['id'] !== null) byId.set(String(row['id']), toJobRecord(row, OP));
+  for (const row of rows) if (row['id'] !== null) byId.set(String(row['id']), toJobRecord(row));
   return { status: 'done', outcomes: jobs.map((job) => ({ status: 'added', job: byId.get(job.id)! })) };
 }
 
@@ -389,7 +389,7 @@ export async function readAndPlan(
   if (head['queue_obliterating'] === true) throw new QueueObliteratingError({ queue: scope.queue });
   const now = Number(head['queue_now']);
   checkRunAt(jobs, now);
-  const records = rows.filter((r) => r['seq'] !== null).map((r) => toJobRecord(r, OP));
+  const records = rows.filter((r) => r['seq'] !== null).map((r) => toJobRecord(r));
   return { plan: planAdd(scope, records, jobs, now, atomic), now };
 }
 

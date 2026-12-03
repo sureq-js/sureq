@@ -33,6 +33,15 @@ describe('mapPgError', () => {
     expect(sock).toBeInstanceOf(StoreUnavailableError);
     expect((sock as StoreUnavailableError).outcomeUnknown).toBe(false);
   });
+  it('maps a server starting up, crash-restarting or out of connections to a retryable StoreUnavailableError', () => {
+    // 57P03: a restart or managed failover; 57P02: crash recovery; 53300: too many connections
+    for (const code of ['57P02', '57P03', '53300']) {
+      const e = mapPgError(pgError(code), 'fail', true);
+      expect(e).toBeInstanceOf(StoreUnavailableError);
+      expect((e as StoreUnavailableError).retryable).toBe(true);
+    }
+    expect(mapPgError(pgError('57014'), 'fail', true)).not.toBeInstanceOf(StoreUnavailableError);
+  });
   it('maps node-pg codeless connection-loss errors to StoreUnavailableError', () => {
     const messages = [
       'Connection terminated',

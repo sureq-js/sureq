@@ -232,5 +232,5 @@ export async function update(ctx: AdminContext, scope: Scope, req: UpdateRequest
   if (state !== 'waiting' && state !== 'delayed') return { ok: false, reason: 'not-editable' };
   if (Number(row['cur_rev']) !== req.expectedRev) return { ok: false, reason: 'conflict' };
   if (row['seq'] === null || row['seq'] === undefined) bad('update', 'delayMs puts runAt beyond the safe integer range');
-  return { ok: true, job: toJobRecord(row, 'update') };
+  return { ok: true, job: toJobRecord(row) };
 }

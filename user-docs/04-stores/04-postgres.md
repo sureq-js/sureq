@@ -46,7 +46,8 @@ queue.process(async (job) => {
   console.log('sending to', job.data.to)
 })
 
-await queue.add({ to: 'ada@example.com' })
+const { job } = await queue.add({ to: 'ada@example.com' })
+await job.finished({ timeoutMs: 10_000 }) // here only, so the job runs before the script closes
 
 // On shutdown: the queue first, then the store you created.
 await queue.close()
