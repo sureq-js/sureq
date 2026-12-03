@@ -17,7 +17,7 @@ afterEach(() => vi.restoreAllMocks());
 describe('caller-supplied ids', () => {
   it('dedup: invalid id throws InvalidOptionError without a store call', async () => {
     const { q, add } = setup();
-    for (const id of ['', 'a'.repeat(256), 'é'.repeat(128), 'order#7', 'order#-2', 42]) {
+    for (const id of ['', 'a'.repeat(256), 'é'.repeat(128), 'order#7', 'order#-2', 42, 'a\u0000b', 'a\uD800']) {
       await expect(q.add(1, { id: id as string }), String(id).slice(0, 10)).rejects.toThrow(InvalidOptionError);
     }
     expect(add).not.toHaveBeenCalled();

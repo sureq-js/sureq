@@ -119,6 +119,25 @@ export const reservedGroup: ConformanceGroup = {
       for (const over of bad) await rejectsRequest(env.store.add(s, [env.job(over)]), JSON.stringify(Object.keys(over)));
     });
 
+    t.test('reserved: text with U+0000 or an unpaired surrogate is a StoreRequestError; a surrogate pair is kept', async (env) => {
+      const s = env.scope();
+      const bad = [
+        { id: 'a\u0000b' }, { id: 'a\uD800' }, { id: '\uDC00a' }, { name: 'n\u0000' }, { idempotencyKey: 'k\u0000' },
+        { singletonKey: 'k\uD800' }, { tags: ['t\u0000'] }, { codec: ['c\uDC00'] }, { ext: { k: 'v\u0000' } }, { ext: { 'k\u0000': 1 } },
+        { ext: { k: ['\uD800'] } },
+      ] as unknown as Partial<NewJob>[];
+      for (const over of bad) await rejectsRequest(env.store.add(s, [env.job(over)]), JSON.stringify(over));
+      const counts = await env.store.counts(s);
+      assert.equal(counts.waiting + counts.delayed, 0);
+      const emoji = 'job-\u{1F600}';
+      const [added] = await env.store.add(s, [env.job({ id: emoji, tags: [emoji], ext: { [emoji]: emoji } })]);
+      assert.equal(added!.status, 'added');
+      const back = await get(env, s, emoji);
+      assert.equal(back.id, emoji);
+      assert.deepEqual(back.tags, [emoji]);
+      assert.deepEqual(back.ext, { [emoji]: emoji });
+    });
+
     t.test('reserved: release accepts each reserved reason and records it in the attempt history', async (env) => {
       const s = env.scope();
       for (const reason of REASONS) {
@@ -215,12 +234,12 @@ export const reservedGroup: ConformanceGroup = {
       assert.ok((await env.store.complete(s, { id: job.id, token, result: null })).ok);
     });
 
-    const SCHED = ['missed', 'tolerance', 'catchUp', 'startAt', 'endAt', 'limit', 'endedReason', 'ext'] as const;
+    const SCHED = ['missed', 'toleranceMs', 'catchUp', 'startAt', 'endAt', 'limit', 'endedReason', 'ext'] as const;
 
     t.test('reserved: schedule fields and ext round-trip through putSchedule and getSchedule', async (env) => {
       const s = env.scope();
       const given: Pick<NewSchedule, (typeof SCHED)[number]> = {
-        missed: 'catchUp', tolerance: 5000, catchUp: { max: 3, window: 60_000 }, startAt: 1000, endAt: 9_000_000, limit: 7, endedReason: null,
+        missed: 'catchUp', toleranceMs: 5000, catchUp: { max: 3, windowMs: 60_000 }, startAt: 1000, endAt: 9_000_000, limit: 7, endedReason: null,
         ext: { a: 1, b: [true, null, 's'] },
       };
       const res = await env.store.putSchedule(s, { schedule: scheduleInput('k', { ...given }), expectedRev: null });
@@ -235,7 +254,7 @@ export const reservedGroup: ConformanceGroup = {
       const plain = await env.store.getSchedule(s, { key: 'plain' });
       assert.deepEqual(SCHED.map((k) => plain![k]), SCHED.map(() => null));
       await rejectsRequest(env.store.putSchedule(s, { schedule: scheduleInput('x', { missed: 'nope' as never }), expectedRev: null }));
-      await rejectsRequest(env.store.putSchedule(s, { schedule: scheduleInput('x', { tolerance: -1 }), expectedRev: null }));
+      await rejectsRequest(env.store.putSchedule(s, { schedule: scheduleInput('x', { toleranceMs: -1 }), expectedRev: null }));
       await rejectsRequest(env.store.putSchedule(s, { schedule: scheduleInput('x', { catchUp: { max: -1 } }), expectedRev: null }));
       await rejectsRequest(env.store.putSchedule(s, { schedule: scheduleInput('x', { endedReason: 'other' as never }), expectedRev: null }));
       await rejectsRequest(env.store.putSchedule(s, { schedule: scheduleInput('x', { ext: [] as never }), expectedRev: null }));
@@ -333,8 +352,9 @@ export const reservedGroup: ConformanceGroup = {
       assert.equal(forced.outcome, 'fired');
     }, { fakeClock: true });
 
-    t.test('reserved: an ending fire that is skipped or queued leaves the schedule running', async (env) => {
+    t.test('reserved: an ending fire ends the schedule even when it is skipped or queued; queued ticks still fire', async (env) => {
       const s = env.scope();
+      const dueKeys = async (): Promise<string[]> => (await env.store.listDueSchedules(s, { limit: 10 })).due.map((d) => d.key);
       for (const overlap of ['skip', 'queue'] as const) {
         const key = `k-${overlap}`;
         const put = await env.store.putSchedule(s, { schedule: scheduleInput(key, { overlap }), expectedRev: null });
@@ -347,9 +367,28 @@ export const reservedGroup: ConformanceGroup = {
         const res = await env.store.fireSchedule(s, fireReq(first.schedule, { jobs: [fireJob(key, 120_000)], nextRunAt: null, endedReason: 'limit' }));
         assert.equal(res.outcome, overlap === 'skip' ? 'skipped' : 'queued');
         if (res.outcome !== 'skipped' && res.outcome !== 'queued') return;
-        assert.equal(res.schedule.endedReason, null, overlap);
-        assert.equal((await env.store.getSchedule(s, { key }))!.endedReason, null, overlap);
+        assert.equal(res.schedule.endedReason, 'limit', overlap);
+        assert.equal((await env.store.getSchedule(s, { key }))!.endedReason, 'limit', overlap);
+        assert.deepEqual(res.schedule.queuedTicks, overlap === 'skip' ? [] : [120_000], overlap);
+        // an ended schedule never fires a tick again
+        assert.deepEqual(await env.store.fireSchedule(s, fireReq(res.schedule, { jobs: [fireJob(key, 120_000)], nextRunAt: 180_000 })), { outcome: 'gone' });
+        if (overlap === 'skip') {
+          assert.deepEqual(await dueKeys(), []);
+          continue;
+        }
+        // the queued tick is still due, and fires once the previous job has finished
+        assert.deepEqual(await dueKeys(), [key]);
+        assert.deepEqual(await env.store.fireSchedule(s, fireReq(res.schedule, { mode: 'backlog', jobs: [fireJob(key, 120_000)], nextRunAt: undefined })), { outcome: 'busy' });
+        await env.store.cancel(s, { id: first.jobId });
+        const last = await env.store.fireSchedule(s, fireReq(res.schedule, { mode: 'backlog', jobs: [fireJob(key, 120_000)], nextRunAt: undefined }));
+        assert.equal(last.outcome, 'fired');
+        if (last.outcome !== 'fired') return;
+        assert.deepEqual(last.schedule.queuedTicks, []);
+        assert.equal(last.schedule.endedReason, 'limit');
+        assert.deepEqual(await dueKeys(), []);
+        assert.deepEqual(await env.store.fireSchedule(s, fireReq(last.schedule, { mode: 'backlog', jobs: [fireJob(key, 120_000)], nextRunAt: undefined })), { outcome: 'gone' });
       }
+      assert.equal((await env.store.listDueSchedules(s, { limit: 10 })).nextDueAt, null);
     }, { fakeClock: true });
 
     t.test('reserved: a fire request with jobs set to undefined is treated as the single form', async (env) => {

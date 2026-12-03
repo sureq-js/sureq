@@ -136,10 +136,10 @@ describe('workers, namespace meta and schedules', () => {
     }
 
     // schedules
-    const put = await timed.putSchedule(sc, { schedule: sched('b', { ext: { x: [1, 'y'] }, limit: 5, tolerance: 10, lastJobId: `sched:b:${clockMs}` }), expectedRev: null, firstJob: fireJob('b', clockMs) });
+    const put = await timed.putSchedule(sc, { schedule: sched('b', { ext: { x: [1, 'y'] }, limit: 5, toleranceMs: 10, lastJobId: `sched:b:${clockMs}` }), expectedRev: null, firstJob: fireJob('b', clockMs) });
     expect(put.ok).toBe(true);
     if (!put.ok) return;
-    expect(put.schedule).toMatchObject({ rev: 1, createdAt: clockMs, updatedAt: clockMs, ext: { x: [1, 'y'] }, limit: 5, tolerance: 10, missed: null });
+    expect(put.schedule).toMatchObject({ rev: 1, createdAt: clockMs, updatedAt: clockMs, ext: { x: [1, 'y'] }, limit: 5, toleranceMs: 10, missed: null });
     expect(await timed.getSchedule(sc, { key: 'b' })).toEqual(put.schedule);
     const firstJob = await timed.get(sc, `sched:b:${clockMs}`);
     expect([firstJob?.scheduleKey, firstJob?.scheduledFor]).toEqual(['b', clockMs]);

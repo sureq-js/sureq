@@ -2074,7 +2074,7 @@ export interface ScheduleRecord {
     anchorAt?: StoreTime;
     catchUp?: {
         max?: number;
-        window?: number;
+        windowMs?: number;
     } | null;
     createdAt: StoreTime;
     cron?: string;
@@ -2106,7 +2106,7 @@ export interface ScheduleRecord {
         data: Payload;
         opts: Record<string, unknown>;
     };
-    tolerance?: number | null;
+    toleranceMs?: number | null;
     tz?: string;
     updatedAt: StoreTime;
 }

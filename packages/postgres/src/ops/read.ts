@@ -17,8 +17,6 @@ export interface ReadContext {
   events?: EventConfig | undefined;
 }
 
-/** The statement's store time, from the clock CTE `c`. */
-
 /**
  * One job by id, or null: the latest row under that id that is not superseded, one statement over `jobs_id_lookup`.
  * A superseded record (moved to `id#<seq>`) is never returned.

@@ -12,7 +12,7 @@ export type ScheduleTable = Map<string, ScheduleRecord>;
 const out = (rec: ScheduleRecord): ScheduleRecord => structuredClone(parseRecord<ScheduleRecord>('schedule', rec));
 
 /** What the reserved schedule fields read as when the caller left them out. */
-const RESERVED_NULL = { missed: null, tolerance: null, catchUp: null, startAt: null, endAt: null, limit: null, endedReason: null, ext: null };
+const RESERVED_NULL = { missed: null, toleranceMs: null, catchUp: null, startAt: null, endAt: null, limit: null, endedReason: null, ext: null };
 
 /** Create (`expectedRev: null`) or replace (matching `rev`) a schedule; the store stamps scope, `rev` and the timestamps. */
 export function putSchedule(
@@ -56,15 +56,23 @@ export function deleteSchedule(table: ScheduleTable, req: DeleteScheduleRequest)
   return { deleted: true };
 }
 
-/** Due schedules by store time: not paused, not ended and (`nextRunAt <= now` or a queued tick), by `nextRunAt` then key. */
+/**
+ * Due schedules by store time, by `nextRunAt` then key: not paused, and either running with `nextRunAt <= now` or a
+ * queued tick, or ended with a queued tick still to fire. `nextDueAt` comes from running schedules only.
+ */
 export function listDue(table: ScheduleTable, limit: number, now: number): ListDueSchedulesResult {
   // ponytail: scans every schedule of the scope per call; a heap by nextRunAt when a memory user has many thousands
   let nextDueAt: number | null = null;
   const due: ScheduleRecord[] = [];
   for (const rec of table.values()) {
-    if (rec.paused || (rec.endedReason ?? null) !== null) continue;
+    if (rec.paused) continue;
+    const queued = rec.queuedTicks.length > 0;
+    if ((rec.endedReason ?? null) !== null) {
+      if (queued) due.push(rec);
+      continue;
+    }
     if (nextDueAt === null || rec.nextRunAt < nextDueAt) nextDueAt = rec.nextRunAt;
-    if (rec.nextRunAt <= now || rec.queuedTicks.length > 0) due.push(rec);
+    if (rec.nextRunAt <= now || queued) due.push(rec);
   }
   due.sort((a, b) => a.nextRunAt - b.nextRunAt || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   return { now, due: due.slice(0, limit).map(out), nextDueAt };
@@ -80,12 +88,13 @@ export interface FireContext {
 const UNFINISHED: readonly (JobState | undefined)[] = ['waiting', 'delayed', 'active'];
 
 /**
- * One schedule tick, all or nothing: gone (also once ended), conflict, paused, early, then the overlap policy, then the inserts.
- * An empty `jobs` list moves the schedule on without a job; `nextRunAt: null` ends it.
+ * One schedule tick, all or nothing: gone (also once ended, except a backlog fire while queued ticks remain), conflict,
+ * paused, early, then the overlap policy, then the inserts. An empty `jobs` list moves the schedule on without a job;
+ * `nextRunAt: null` ends it whatever the overlap policy does with the tick.
  */
 export function fire(table: ScheduleTable, req: FireScheduleRequest | FireScheduleBatchRequest, now: number, ctx: FireContext): FireScheduleResult {
   const rec = table.get(req.key);
-  if (!rec || (rec.endedReason ?? null) !== null) return { outcome: 'gone' };
+  if (!rec || ((rec.endedReason ?? null) !== null && (req.mode === 'tick' || rec.queuedTicks.length === 0))) return { outcome: 'gone' };
   if (rec.rev !== req.expectedRev) return { outcome: 'conflict' };
   if (rec.paused) return { outcome: 'paused' };
   const tick = req.mode === 'tick';
@@ -107,11 +116,11 @@ export function fire(table: ScheduleTable, req: FireScheduleRequest | FireSchedu
   const ended = (): Partial<ScheduleRecord> => (ends ? { endedReason: (req as FireScheduleBatchRequest).endedReason! } : {});
   const checked = jobs.length > 0 && !bypass;
   if (!tick && checked && unfinished) return { outcome: 'busy' };
-  // a skipped or queued tick ends nothing: queued ticks would be stranded, so the schedule keeps running
-  if (tick && checked && rec.overlap === 'skip' && unfinished) return { outcome: 'skipped', reason: 'overlap', schedule: write(moved()) };
+  // an ending tick ends the schedule even when skipped or queued; ticks already queued still fire in backlog mode
+  if (tick && checked && rec.overlap === 'skip' && unfinished) return { outcome: 'skipped', reason: 'overlap', schedule: write({ ...moved(), ...ended() }) };
   if (tick && checked && rec.overlap === 'queue' && (unfinished || rec.queuedTicks.length > 0)) {
-    if (rec.queuedTicks.length >= rec.maxQueued) return { outcome: 'skipped', reason: 'backlog-full', schedule: write(moved()) };
-    return { outcome: 'queued', schedule: write({ ...moved(), queuedTicks: [...rec.queuedTicks, scheduledFor] }) };
+    if (rec.queuedTicks.length >= rec.maxQueued) return { outcome: 'skipped', reason: 'backlog-full', schedule: write({ ...moved(), ...ended() }) };
+    return { outcome: 'queued', schedule: write({ ...moved(), ...ended(), queuedTicks: [...rec.queuedTicks, scheduledFor] }) };
   }
   const advance = tick ? { ...moved(), ...ended() } : { queuedTicks: rec.queuedTicks.slice(1) };
   if (jobs.length === 0) return { outcome: 'advanced', schedule: write(advance) };

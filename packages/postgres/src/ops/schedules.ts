@@ -115,7 +115,7 @@ function scheduleValues(s: NewSchedule, arg: (v: unknown, type?: string) => stri
     ['definition_hash', arg(s.definitionHash, 'text')],
     ['definition_version', arg(s.definitionVersion, 'bigint')],
     ['missed', arg(s.missed ?? null, 'text')],
-    ['tolerance_ms', arg(s.tolerance ?? null, 'bigint')],
+    ['tolerance_ms', arg(s.toleranceMs ?? null, 'bigint')],
     ['catch_up', arg(json(s.catchUp), 'jsonb')],
     ['start_at', ms(s.startAt)],
     ['end_at', ms(s.endAt)],
@@ -204,8 +204,9 @@ export async function deleteSchedule(ctx: ScheduleContext, scope: Scope, req: De
 }
 
 /**
- * Due schedules at store time, by `nextRunAt` then key: not paused, not ended, and due or holding a queued tick. Also
- * the earliest `nextRunAt` of any schedule that is not paused or ended. Both read the `schedules_due` partial index.
+ * Due schedules at store time, by `nextRunAt` then key: not paused, and either running and due or holding a queued
+ * tick, or ended with a queued tick still to fire. Also the earliest `nextRunAt` of any schedule that is not paused or
+ * ended. The running part reads the `schedules_due` partial index; ended schedules with queued ticks are rare.
  */
 export async function listDueSchedules(ctx: ScheduleContext, scope: Scope, req: { limit: number }): Promise<ListDueSchedulesResult> {
   checkListDue(scope, req);
@@ -213,9 +214,14 @@ export async function listDueSchedules(ctx: ScheduleContext, scope: Scope, req: 
   const schedules = ts(ctx.schema, 'schedules');
   const live = 'namespace = $1 AND queue = $2 AND NOT paused AND ended_reason IS NULL';
   const sql = `WITH ${clockCte(params, ctx.clock)},
-    d AS (SELECT ${SCHEDULE_COLUMNS}, next_run_at AS due_at FROM ${schedules}
-      WHERE ${live} AND (next_run_at <= ${T} OR cardinality(queued_ticks) > 0)
-      ORDER BY next_run_at, key COLLATE "C" LIMIT $3)
+    u AS ((SELECT ${SCHEDULE_COLUMNS}, next_run_at AS due_at FROM ${schedules}
+        WHERE ${live} AND (next_run_at <= ${T} OR cardinality(queued_ticks) > 0)
+        ORDER BY next_run_at, key COLLATE "C" LIMIT $3)
+      UNION ALL
+      (SELECT ${SCHEDULE_COLUMNS}, next_run_at AS due_at FROM ${schedules}
+        WHERE namespace = $1 AND queue = $2 AND NOT paused AND ended_reason IS NOT NULL AND cardinality(queued_ticks) > 0
+        ORDER BY next_run_at, key COLLATE "C" LIMIT $3)),
+    d AS (SELECT * FROM u ORDER BY due_at, key COLLATE "C" LIMIT $3)
     SELECT ${epochMs(T)} AS store_now, (SELECT ${epochMs('min(next_run_at)')} FROM ${schedules} WHERE ${live}) AS next_due_at, d.*
     FROM c LEFT JOIN d ON true
     ORDER BY d.due_at, d.key COLLATE "C"`;

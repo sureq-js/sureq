@@ -59,9 +59,13 @@ export type NamespaceScope = Pick<Scope, 'namespace'>;
 /**
  * The operations core needs from a store.
  *
+ * Text: every string a store keeps as text (ids, names, keys, `tags`, `codec` entries, and the keys and strings in
+ * `ext`) is refused with `StoreRequestError` when it contains U+0000 or an unpaired surrogate. Payloads are not text
+ * and may hold anything.
+ *
  * Superseded records: when an add reuses the id of a finished job that no longer holds it, the finished record moves
  * to the history key `id#seq`, and reads (`get`, `list`, `counts`, `claim`) no longer see it; only `getAttempts` reads
- * it by that key. A new job's id never ends in `#` and digits. The one exception is a superseded dead letter (a failed
+ * it by that key. A new job's id never ends in `#` and digits, nor in `#-` and digits. The one exception is a superseded dead letter (a failed
  * record with a `deadLetter` marker): it is a dead letter still. `stats.deadLetters` counts it and `list` with the
  * `deadLetter` filter returns it under its history key; `redrive` by that key answers `duplicate-id` and never moves
  * it over the live job, and the filter form of `redrive` passes it by. Deleting the live job, `keepLast` and `retainExpired`
@@ -266,7 +270,8 @@ export interface Store {
   */
   deleteSchedule(scope: Scope, req: DeleteScheduleRequest): Promise<DeleteScheduleResult>;
   /**
-  * Unpaused schedules due at the store's time, earliest first.
+  * Unpaused schedules due at the store's time, earliest first: a running one whose `nextRunAt` has passed or that holds
+  * queued ticks, and an ended one that still holds queued ticks. `nextDueAt` comes from running schedules only.
   * @public
   */
   listDueSchedules(scope: Scope, req: { limit: number }): Promise<ListDueSchedulesResult>;
@@ -322,7 +327,8 @@ export interface StoreOpenOptions {
 }
 
 /**
- * What a store reports about one write. `rev` is the record's revision after the write (the queue record's for `setPaused`).
+ * What a store reports about one write. `rev` is the record's revision after the write (the queue record's for `setPaused`;
+ * for `remove`, the revision before the delete).
  * @public
  */
 export type StoreEventOp =
@@ -365,7 +371,7 @@ export interface StoreEvent {
   */
   reason?: string;
   /**
-  * The record's revision after the write (the queue record's for `setPaused`).
+  * The record's revision after the write (the queue record's for `setPaused`); for `remove`, the revision before the delete.
   * @public
   */
   rev: number;
@@ -563,6 +569,8 @@ export interface JobRecord {
   token: number;
   /**
   * The last finishing write (token, kind, resulting state), so a repeat of it answers the same; cleared by the next claim.
+  * When the job is deleted, keep it as a tombstone under the id for at least the longest lease a claim gives: core
+  * repeats a finishing write until that attempt's lease ends.
   * @public
   */
   lastFinal: { token: number; kind: 'complete' | 'fail' | 'release'; state: JobState; runAt?: StoreTime } | null;
@@ -682,7 +690,7 @@ export interface JobRecord {
   */
   scheduledFor: StoreTime | null;
   /**
-  * Who cancelled the job; null when it was not cancelled.
+  * Who cancelled the job; null when it was not cancelled. A later release may add values; core sends a new one only to a store that declares a capability for it.
   * @public
   */
   cancelReason: 'user' | null;
@@ -936,7 +944,8 @@ export interface ClaimResult {
   */
   nextRunAt: StoreTime | null;
   /**
-  * True when the queue is paused; same as `blocked?.reason === 'paused'`.
+  * True when nothing was claimed because the queue is paused although due jobs exist; same as
+  * `blocked?.reason === 'paused'`. False for a paused queue with nothing due, and on a recovered claim.
   * @public
   */
   paused: boolean;
@@ -1365,7 +1374,8 @@ export interface ListRequest {
   name?: string | null;
 }
 /**
- * Jobs per state, plus those blocked.
+ * Jobs per state. A `delayed` job whose `runAt` has passed counts as `waiting`, here and in `stats` and `list`.
+ * `blocked` is every waiting job while the queue is paused, and 0 otherwise.
  * @public
  */
 export type JobCounts = Record<JobState, number> & { blocked: number };
@@ -1402,7 +1412,7 @@ export interface RetentionDirective {
   retainMs?: number;
 }
 /**
- * Why a job became a dead letter.
+ * Why a job became a dead letter. A later release may add values; core sends a new one only to a store that declares a capability for it.
  * @public
  */
 export type DeadLetterReason = 'exhausted' | 'unrecoverable' | 'retryRejected' | 'crashLimit' | 'legacy';
@@ -1465,7 +1475,7 @@ export interface StatsResult {
   */
   counts: JobCounts;
   /**
-  * The due time of the oldest waiting job, or null when none waits.
+  * The due time of the oldest waiting job, or null when none waits or the queue is paused.
   * @public
   */
   oldestWaitingRunAt: StoreTime | null;
@@ -1482,7 +1492,7 @@ export interface StatsResult {
 }
 
 /**
- * How an attempt ended; `running` while it is open.
+ * How an attempt ended; `running` while it is open. A later release may add values; core sends a new one only to a store that declares a capability for it.
  * @public
  */
 export type AttemptOutcome = 'running' | 'completed' | 'failed' | 'crashed' | 'cancelled' | 'released';
@@ -1567,7 +1577,7 @@ export interface StoredAttempt {
   */
   error: Payload | null;
   /**
-  * What ended it, or null while it runs.
+  * What ended it, or null while it runs. A later release may add values; core sends a new one only to a store that declares a capability for it.
   * @public
   */
   endedBy: 'worker' | 'sweeper' | 'cancel' | 'shutdown' | null;
@@ -2134,12 +2144,12 @@ export interface ScheduleRecord {
   * How late a tick may fire, in ms. Kept as given; a missing value reads as null.
   * @public
   */
-  tolerance?: number | null;
+  toleranceMs?: number | null;
   /**
-  * Limits on catching up missed ticks. Kept as given; a missing value reads as null.
+  * Limits on catching up missed ticks: at most `max` ticks, none older than `windowMs`. Kept as given; a missing value reads as null.
   * @public
   */
-  catchUp?: { max?: number; window?: number } | null;
+  catchUp?: { max?: number; windowMs?: number } | null;
   /**
   * No tick fires before this, in store time. Kept as given; a missing value reads as null.
   * @public
@@ -2156,7 +2166,8 @@ export interface ScheduleRecord {
   */
   limit?: number | null;
   /**
-  * Why it ended, set by a fire that stores no next tick; an ended schedule is never due. A missing value reads as null.
+  * Why it ended, set by a fire that stores no next tick; an ended schedule never fires a tick again, only the ticks it
+  * queued before it ended, in backlog mode. A missing value reads as null.
   * @public
   */
   endedReason?: 'endAt' | 'limit' | null;
@@ -2333,7 +2344,9 @@ export interface FireScheduleBatchRequest {
   */
   bypassOverlap?: boolean;
   /**
-  * The next tick to store, in tick mode; null ends the schedule when the fire inserts jobs or advances it.
+  * The next tick to store, in tick mode; null ends the schedule whatever the overlap policy does with the tick: a skipped
+  * tick is dropped, and a queued one goes into `queuedTicks` and fires later in backlog mode. After that a tick fire is
+  * `gone`, and so is a backlog fire once no queued tick is left.
   * @public
   */
   nextRunAt?: StoreTime | null;

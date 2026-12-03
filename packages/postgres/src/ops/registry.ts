@@ -14,7 +14,6 @@ import {
 // The worker registry and the namespace format record. Every operation is one statement in autocommit, on the
 // statement clock, and touches only the rows of its own namespace.
 
-
 async function run(ctx: ReadContext, op: string, sql: string, params: unknown[], write: boolean): Promise<Record<string, unknown>[]> {
   try {
     return (await query(ctx.pool, sql, params)).rows as Record<string, unknown>[];

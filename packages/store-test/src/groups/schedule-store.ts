@@ -28,7 +28,7 @@ export function registerScheduleStore(t: GroupApi): void {
     const s = env.scope();
     const now = await env.store.now();
     const first = await created(env, s, 'k');
-    const unset = { missed: null, tolerance: null, catchUp: null, startAt: null, endAt: null, limit: null, endedReason: null, ext: null };
+    const unset = { missed: null, toleranceMs: null, catchUp: null, startAt: null, endAt: null, limit: null, endedReason: null, ext: null };
     assert.deepEqual(first, { ...scheduleInput('k'), ...unset, namespace: s.namespace, queue: s.queue, rev: 1, createdAt: now, updatedAt: now });
     const again = await env.store.putSchedule(s, { schedule: scheduleInput('k', { paused: true }), expectedRev: null });
     assert.deepEqual(again, { ok: false, reason: 'exists' });

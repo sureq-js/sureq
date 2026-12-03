@@ -54,15 +54,16 @@ async function writeSchedule(ctx: ScheduleContext, client: pg.PoolClient, scope:
 
 /**
  * One schedule tick, all or nothing: `gone` (also once ended), `conflict`, `paused`, `early`, then the overlap policy,
- * then the inserts. An empty `jobs` list moves the schedule on without a job (`advanced`); `nextRunAt: null` ends it,
- * and only a fire that inserts jobs or advances records `endedReason`.
+ * then the inserts. An empty `jobs` list moves the schedule on without a job (`advanced`); `nextRunAt: null` ends it
+ * whatever the overlap policy does with the tick. An ended schedule is `gone`, except to a backlog fire while it still
+ * holds queued ticks.
  */
 export async function fireSchedule(ctx: ScheduleContext, scope: Scope, req: FireScheduleRequest | FireScheduleBatchRequest): Promise<FireScheduleResult> {
   checkFire(scope, req, ctx.maxIdBytes);
   return inTransaction(ctx, OP, async (client) => {
     await lockQueue(ctx, client, scope);
     const { rec, now, lastState } = await lockSchedule(ctx, client, scope, req.key);
-    if (!rec || rec.endedReason !== null) return { outcome: 'gone' };
+    if (!rec || (rec.endedReason !== null && (req.mode === 'tick' || rec.queuedTicks.length === 0))) return { outcome: 'gone' };
     if (rec.rev !== req.expectedRev) return { outcome: 'conflict' };
     if (rec.paused) return { outcome: 'paused' };
     const tick = req.mode === 'tick';
@@ -84,11 +85,11 @@ export async function fireSchedule(ctx: ScheduleContext, scope: Scope, req: Fire
     const ended: Partial<ScheduleRecord> = ends ? { endedReason: (req as FireScheduleBatchRequest).endedReason! } : {};
     const checked = jobs.length > 0 && !bypass;
     if (!tick && checked && unfinished) return { outcome: 'busy' };
-    // a skipped or queued tick ends nothing: queued ticks would be stranded, so the schedule keeps running
-    if (tick && checked && rec.overlap === 'skip' && unfinished) return { outcome: 'skipped', reason: 'overlap', schedule: await write(moved) };
+    // an ending tick ends the schedule even when skipped or queued; ticks already queued still fire in backlog mode
+    if (tick && checked && rec.overlap === 'skip' && unfinished) return { outcome: 'skipped', reason: 'overlap', schedule: await write({ ...moved, ...ended }) };
     if (tick && checked && rec.overlap === 'queue' && (unfinished || rec.queuedTicks.length > 0)) {
-      if (rec.queuedTicks.length >= rec.maxQueued) return { outcome: 'skipped', reason: 'backlog-full', schedule: await write(moved) };
-      return { outcome: 'queued', schedule: await write({ ...moved, queuedTicks: [...rec.queuedTicks, scheduledFor] }) };
+      if (rec.queuedTicks.length >= rec.maxQueued) return { outcome: 'skipped', reason: 'backlog-full', schedule: await write({ ...moved, ...ended }) };
+      return { outcome: 'queued', schedule: await write({ ...moved, ...ended, queuedTicks: [...rec.queuedTicks, scheduledFor] }) };
     }
     const advance = tick ? { ...moved, ...ended } : { queuedTicks: rec.queuedTicks.slice(1) };
     if (jobs.length === 0) return { outcome: 'advanced', schedule: await write(advance) };

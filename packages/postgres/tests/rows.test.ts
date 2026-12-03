@@ -108,7 +108,7 @@ describe('rows', () => {
       formatVersion: 1, namespace: 'n', queue: 'q', key: 'k', kind: 'every', everyMs: 60000, anchorAt: 0,
       template: { name: 'tick', data: '{}', opts: { priority: 2 } }, overlap: 'queue', maxQueued: 3, paused: false,
       nextRunAt: 60000, lastFiredFor: null, lastJobId: null, queuedTicks: [1000, 2000], runCount: 4, definitionHash: 'h',
-      definitionVersion: 2, rev: 1, createdAt: 5, updatedAt: 6, missed: null, tolerance: null, catchUp: { max: 2 }, startAt: null,
+      definitionVersion: 2, rev: 1, createdAt: 5, updatedAt: 6, missed: null, toleranceMs: null, catchUp: { max: 2 }, startAt: null,
       endAt: null, limit: 10, endedReason: null, ext: null,
     });
   });

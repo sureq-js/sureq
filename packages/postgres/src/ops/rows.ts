@@ -195,7 +195,7 @@ export function toScheduleRecord(row: Row, operation: string): ScheduleRecord {
     createdAt: num(row['created_at']),
     updatedAt: num(row['updated_at']),
     missed: strOrNull(row['missed']) as Field<'missed'>,
-    tolerance: numOrNull(row['tolerance_ms']),
+    toleranceMs: numOrNull(row['tolerance_ms']),
     catchUp: (row['catch_up'] as Field<'catchUp'> | undefined) ?? null,
     startAt: numOrNull(row['start_at']),
     endAt: numOrNull(row['end_at']),

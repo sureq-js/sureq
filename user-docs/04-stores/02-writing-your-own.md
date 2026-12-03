@@ -38,19 +38,6 @@ Check that your database gives you these before you write code:
 
 ## Build order
 
-One more flag lets callers add jobs inside their own transaction:
-
-- `externalTransaction`: declare it when `add(scope, jobs, { transaction })` can insert inside the caller's own database transaction. Every store has the flag; set it to `true` only when the store can do this. It needs `transactions` too (the `capabilities` group checks that). Declaring it means:
-  - The handle is a `SqlExecutor` the caller opened a transaction on. Insert the jobs and their event records through it, and send wake-ups through it too, so they go out only at commit.
-  - Never begin, commit or roll back that transaction, and never `SET` anything on it. Wrap your own work in a savepoint, release it on success, and roll back to it on any error, so a failed add leaves the caller's transaction usable.
-  - Refuse a handle outside a transaction with `InvalidTransactionError` (`'no-transaction'`) and one on another database with `'foreign-transaction'`, before you write.
-  - Give every error `outcomeUnknown: false`. A lost connection aborts the caller's transaction, so the job can never commit.
-  - Run adds on one handle one at a time, because interleaved savepoints undo each other.
-  - Create the queue row, or whatever your add needs besides the job, outside the caller's transaction when you can, so other adds do not wait for it.
-  - A store that does not declare the flag must refuse a `transaction` option with `StoreRequestError`. A store that silently ignores it fails the suite, because the job would then be stored outside the caller's transaction.
-  - Give the harness `externalTransactions` in the conformance options (see [the kit](03-conformance-kit.md#externaltransactions)). The `txenqueue` group checks all of this.
-
-
 Build in this order. Each step ends with a part of the conformance suite that must pass. Run a part with your test runner's title filter, for example `vitest run -t "claim:"`.
 
 | Step | Build | Tests that must pass |
@@ -110,7 +97,7 @@ One row per method: what must happen as one atomic step, and which two things mu
 | `listDueSchedules` | one consistent read of due schedules | a due schedule missing from the list |
 | `fireSchedule` | revision check, job insert and schedule advance | two pods firing one tick; a job inserted without the schedule advancing |
 
-Keep `stats` cheap. Core reads it on every sweeper and alert tick and on every `metrics()` call, so keep the per-state and dead-letter counts up to date in the writes that change them, or answer from an index. Do not scan every job.
+Keep `stats` cheap. Core reads it on every alert tick, at most every 15 s on each pod's sweeper, and on every `metrics()` call, so keep the per-state and dead-letter counts up to date in the writes that change them, or answer from an index. Do not scan every job.
 
 ## Common mistakes
 
@@ -159,6 +146,18 @@ import { defineCapabilities } from '@sureq/core'
 
 export const withEvents = defineCapabilities({ transactions: true, skipLocked: true, durable: true, events: true, changeFeed: true })
 ```
+
+One more optional flag lets callers add jobs inside their own transaction:
+
+- `externalTransaction`: declare it when `add(scope, jobs, { transaction })` can insert inside the caller's own database transaction. Every store has the flag; set it to `true` only when the store can do this. It needs `transactions` too (the `capabilities` group checks that). Declaring it means:
+  - The handle is a `SqlExecutor` the caller opened a transaction on. Insert the jobs and their event records through it, and send wake-ups through it too, so they go out only at commit.
+  - Never begin, commit or roll back that transaction, and never `SET` anything on it. Wrap your own work in a savepoint, release it on success, and roll back to it on any error, so a failed add leaves the caller's transaction usable.
+  - Refuse a handle outside a transaction with `InvalidTransactionError` (`'no-transaction'`) and one on another database with `'foreign-transaction'`, before you write.
+  - Give every error `outcomeUnknown: false`. A lost connection aborts the caller's transaction, so the job can never commit.
+  - Run adds on one handle one at a time, because interleaved savepoints undo each other.
+  - Create the queue row, or whatever your add needs besides the job, outside the caller's transaction when you can, so other adds do not wait for it.
+  - A store that does not declare the flag must refuse a `transaction` option with `StoreRequestError`. A store that silently ignores it fails the suite, because the job would then be stored outside the caller's transaction.
+  - Give the harness `externalTransactions` in the conformance options (see [the kit](03-conformance-kit.md#externaltransactions)). The `txenqueue` group checks all of this.
 
 `open(opts)` receives `{ publish, podId }` from core. Keep them for the records you publish: publish only when `publish` is `true`. Absent means `false`; core always passes it.
 

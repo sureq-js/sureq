@@ -534,7 +534,7 @@ export class Queue<D = unknown, R = unknown, Names extends NameMap = Record<stri
     };
   }
 
-  /** Delete registry records of dead workers; a failure is reported once per outage. Never rejects. */
+  /** Refresh the cached `stats` unless the last refresh was under STATS_REFRESH_MS ago. Never rejects. */
   async #refreshStats(): Promise<void> {
     const at = platform.monotonicMs();
     if (this.#statsAt !== undefined && at - this.#statsAt < STATS_REFRESH_MS) return;
@@ -542,6 +542,7 @@ export class Queue<D = unknown, R = unknown, Names extends NameMap = Record<stri
     await this.#internals.statsCache.refresh().catch(() => {});
   }
 
+  /** Delete registry records of dead workers; a failure is reported once per outage. Never rejects. */
   async #purgeWorkers(): Promise<void> {
     try {
       await this.shared.client.call('purgeWorkers', { namespace: this.#internals.namespace }, { staleIntervals: PURGE_INTERVALS, limit: PURGE_LIMIT });

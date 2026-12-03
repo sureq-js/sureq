@@ -151,7 +151,8 @@ export class Scheduler {
   async #schedule(due: ScheduleRecord, now: number): Promise<Step> {
     let rec = due;
     for (let attempt = 0; ; attempt++) {
-      const tick = rec.nextRunAt <= now;
+      // an ended schedule has no tick left, only the ticks it queued before it ended
+      const tick = (rec.endedReason ?? null) === null && rec.nextRunAt <= now;
       if (!tick && rec.queuedTicks.length === 0) return { failed: false, moved: false };
       const res = await this.#fire(rec, tick ? 'tick' : 'backlog', now);
       if (res === undefined) return { failed: true, moved: false };

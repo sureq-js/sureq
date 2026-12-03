@@ -31,7 +31,7 @@ export interface PostgresStoreOptions {
   finalsTtlMs?: number;
   /** Called for each warning. Default: warnings are dropped. */
   onWarning?: (warning: PostgresStoreWarning) => void;
-  /** Tests only; replaces the database clock. */
+  /** @internal Test-only: replaces the database clock. */
   clock?: () => number;
 }
 

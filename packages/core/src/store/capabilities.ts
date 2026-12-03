@@ -35,7 +35,8 @@ export interface StoreCapabilities {
   readonly changeFeed: boolean;
   /**
    * `add` can run on a caller-supplied SQL transaction handle (`add(scope, jobs, { transaction })`), inserting inside the
-   * caller's own transaction; see the store contract docs. Without it, a `transaction` on `add` is refused.
+   * caller's own transaction; see the store contract docs. It needs `transactions` too. Without it, a `transaction` on
+   * `add` is refused.
    */
   readonly externalTransaction: boolean;
   /** Reserved for a later release; leave it `false`. */
@@ -49,7 +50,7 @@ export interface StoreCapabilities {
   /** Reserved for a later release; leave it `false`. */
   readonly queueRecords: boolean;
   /**
-   * The store can list job ids. A store written before this flag existed may leave it out, and core then reads it as `false`;
+   * `list(scope, { ids })` reads the current records of up to `MAX_LIST_IDS` ids in one call. A store written before this flag existed may leave it out, and core then reads it as `false`;
    * `defineCapabilities` always sets it, so the object it returns has a boolean here.
    */
   readonly listIds?: boolean;

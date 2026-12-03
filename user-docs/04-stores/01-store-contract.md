@@ -78,7 +78,7 @@ Most methods take a `Scope`, `{ namespace: string; queue: string }`: one queue i
 | Method | Returns | Does |
 |---|---|---|
 | `add(scope, jobs, opts?)` | `AddOutcome[]` | Inserts jobs in input order under the duplicate rules. `opts.atomic`: one refused input writes nothing. `opts.transaction`: insert inside the caller's transaction (`externalTransaction` only). |
-| `claim(scope, req)` | `ClaimResult` | Atomically leases up to `limit` waiting jobs to one worker, best first. |
+| `claim(scope, req)` | `ClaimResult` | Atomically leases up to `limit` due jobs (`waiting`, and `delayed` whose `runAt` has passed) to one worker, best first. |
 | `renew(scope, req)` | `RenewResult` | Extends a lease, if the caller's token still holds it. |
 | `complete(scope, req)` | `CompleteResult` | Finishes an active job with its result. Fenced by token. |
 | `fail(scope, req)` | `FailResult` | Records a failed attempt: retry later, or fail for good. Fenced by token. |
@@ -112,8 +112,8 @@ Most methods take a `Scope`, `{ namespace: string; queue: string }`: one queue i
 | `getSchedule(scope, { key })` | `ScheduleRecord \| null` | One schedule. |
 | `listSchedules(scope, req)` | `ListSchedulesResult` | One page of schedules in key order. |
 | `deleteSchedule(scope, req)` | `DeleteScheduleResult` | Deletes a schedule, optionally guarded by its revision. |
-| `listDueSchedules(scope, { limit })` | `ListDueSchedulesResult` | Unpaused schedules due at store time, earliest first. |
-| `fireSchedule(scope, req)` | `FireScheduleResult` | Inserts a schedule's job for its due tick and advances the schedule, in one atomic step. |
+| `listDueSchedules(scope, { limit })` | `ListDueSchedulesResult` | Unpaused schedules due at store time, earliest first, including an ended schedule that still holds queued ticks. |
+| `fireSchedule(scope, req)` | `FireScheduleResult` | Inserts a schedule's job for its due tick and advances the schedule, in one atomic step. With `nextRunAt: null` it ends the schedule even when the overlap policy skips or queues the tick; queued ticks still fire in backlog mode. |
 
 ### Workers and format
 
@@ -135,7 +135,7 @@ Some fields are reserved for later features. A store keeps them without reading 
 |---|---|---|
 | `NewJob` and `JobRecord` | `tags` (`string[]`), `context`, `codec` (`string[]`), `meta`, `ext`, `missedTicks` | `null` |
 | `JobRecord` | `snoozeCount`: incremented only by a `release` with reason `'snooze'` | `0` |
-| Schedule records | `missed`, `tolerance`, `catchUp`, `startAt`, `endAt`, `limit`, `endedReason`, `ext` | `null` |
+| Schedule records | `missed`, `toleranceMs`, `catchUp`, `startAt`, `endAt`, `limit`, `endedReason`, `ext` | `null` |
 
 - The fields survive claim, a retrying fail, release, sweep and redrive. A `replace` writes only the reserved fields the caller set.
 - `ext` is a JSON object of at most `EXT_MAX_BYTES` (16 KiB) once serialized. A bigger or malformed value is a `StoreRequestError`, and so is a malformed value of any other reserved field.
@@ -146,10 +146,10 @@ Some fields are reserved for later features. A store keeps them without reading 
 - **One store clock.** Every time the store writes (a lease, a due time, a finish time) comes from its own clock, read inside the same atomic step. Never the caller's clock.
 - **Atomic claims.** Two claimers never get the same job.
 - **Fencing tokens.** Each claim issues a token larger than any before it for that job id, even across a delete and re-add. `renew`, `complete`, `fail`, `release` and `setProgress` succeed only for the current token and an unexpired lease; otherwise they return a `FencedRejection`, `{ ok: false, reason: 'superseded' | 'expired' | 'not-active' }`.
-- **Repeats are safe.** A `complete`, `fail` or `release` repeated with the same token returns the first outcome with `repeated: true` and changes nothing. That holds after the job was deleted, and after a new job took its id (removed and added again, or superseded by a new add): keep the last write as a tombstone under the id, and answer a repeat from it whenever its token matches. Tokens are unique per queue, so a matching tombstone can only be that earlier job's. Any other write with the old token is refused, and the new job is never touched. A `claim` repeated with the same `claimId` returns the same jobs with `recovered: true`.
+- **Repeats are safe.** A `complete`, `fail` or `release` repeated with the same token returns the first outcome with `repeated: true` and changes nothing. That holds after the job was deleted, and after a new job took its id (removed and added again, or superseded by a new add): keep the last write as a tombstone under the id, and answer a repeat from it whenever its token matches. Keep a tombstone at least as long as the longest lease a claim gives: core repeats a finishing write until that attempt's lease ends. The memory store keeps it for `finalsTtl` and the Postgres store for `finalsTtlMs` (10 minutes by default). Tokens are unique per queue, so a matching tombstone can only be that earlier job's. Any other write with the old token is refused, and the new job is never touched. A `claim` repeated with the same `claimId` returns the same jobs with `recovered: true`.
 - **Unique ids.** Two adds of one id leave exactly one job.
 - **Opaque payloads.** Job data, results, errors, backoff, timeout, `keep` and progress are a `Payload`, `string | Uint8Array`. The store keeps them as they are and never reads them.
-- **Check first.** A malformed request throws `StoreRequestError` before anything changes. Any other failure should throw a `StoreError`; SureQ turns anything else a store throws into a retryable `StoreUnavailableError`.
+- **Check first.** A malformed request throws `StoreRequestError` before anything changes. That includes text with U+0000 or an unpaired surrogate in an id, name, key, `tags` or `codec` entry, or in a key or string inside `ext`: many databases refuse the first and silently rewrite the second. Payloads are bytes to the store and are not checked. Any other failure should throw a `StoreError`; SureQ turns anything else a store throws into a retryable `StoreUnavailableError`.
 - **Superseded records.** When an add reuses the id of a finished job that no longer holds it, the old record moves to the key `id#seq`, and `get`, `list`, `counts` and `claim` no longer see it. A superseded dead letter stays a dead letter: `stats` counts it and the dead-letter `list` filter returns it.
 
 The step-by-step rules for each method, and the database operations that meet them, are in [Writing your own store](02-writing-your-own.md). The [conformance kit](03-conformance-kit.md) checks all of them.
@@ -212,14 +212,15 @@ Each store method has its own request and result types, all exported from `@sure
 |---|---|
 | Common | `Scope`, `NamespaceScope`, `StoreTime`, `Payload`, `JobState`, `JobCounts` |
 | Jobs | `JobRecord`, `NewJob`, `AddOutcome`, `DeadLetterInfo`, `DeadLetterReason`, `StoredProgress`, `RetentionDirective`, `HistoryOption`, `ClaimHistoryOption`, `FencedRejection` |
-| Claim and leases | `ClaimRequest`, `ClaimResult`, `ClaimBlocked`, `RenewRequest`, `RenewResult`, `CompleteRequest`, `CompleteResult`, `FailRequest`, `FailResult`, `ReleaseRequest`, `ReleaseResult`, `SetProgressRequest`, `SetProgressResult` |
+| Claim and leases | `ClaimRequest`, `ClaimResult`, `ClaimBlocked`, `RenewRequest`, `RenewResult`, `CompleteRequest`, `CompleteResult`, `FailRequest`, `FailResult`, `ReleaseRequest`, `ReleaseReason`, `ReleaseResult`, `SetProgressRequest`, `SetProgressResult` |
 | Sweep | `SweepRequest`, `SweepResult`, `SweptJob` |
-| Control | `CancelRequest`, `CancelResult`, `RemoveResult`, `UpdateRequest`, `UpdateResult`, `ListRequest`, `StatsResult` |
+| Control | `CancelRequest`, `CancelResult`, `RemoveResult`, `UpdateRequest`, `UpdateResult`, `ListRequest`, `ListByIdsRequest`, `StatsResult` |
 | History | `GetAttemptsRequest`, `GetAttemptsResult`, `StoredAttempt`, `AttemptOutcome` |
 | Admin and dead letters | `CleanRequest`, `CleanResult`, `CleanableState`, `ObliterateRequest`, `ObliterateResult`, `RedriveRequest`, `RedriveOutcome` |
-| Schedules | `ScheduleRecord`, `NewSchedule`, `OverlapPolicy`, `PutScheduleRequest`, `PutScheduleResult`, `ListSchedulesRequest`, `ListSchedulesResult`, `DeleteScheduleRequest`, `DeleteScheduleResult`, `ListDueSchedulesResult`, `FireScheduleRequest`, `FireScheduleResult` |
+| Schedules | `ScheduleRecord`, `NewSchedule`, `OverlapPolicy`, `PutScheduleRequest`, `PutScheduleResult`, `ListSchedulesRequest`, `ListSchedulesResult`, `DeleteScheduleRequest`, `DeleteScheduleResult`, `ListDueSchedulesResult`, `FireScheduleRequest`, `FireScheduleBatchRequest`, `FireScheduleResult` |
 | Workers | `RegisterWorkerRequest`, `RegisterWorkerResult`, `HeartbeatWorkerRequest`, `WorkerRecord`, `ListWorkersResult`, `WorkerStatus` |
 | Format | `EnsureNamespaceMetaRequest`, `EnsureNamespaceMetaResult`, `StoreMeta` |
+| Transactions and limits | `SqlExecutor`, `MAX_LIST_IDS`, `EXT_MAX_BYTES` |
 | Events and change feed | `StoreOpenOptions`, `StoreEvent`, `StoreEventOp`, `StoreEventHandlers`, `JobChange`, `ChangedSinceRequest`, `ChangedSinceResult` |
 
 A few that shape every store:
@@ -248,7 +249,7 @@ A record is `{ queue, jobId?, op, from?, to?, reason?, rev, attempt?, at, podId,
 | new job | `add` | – → `waiting`/`delayed` | – |
 | add that met a holder | `add` | holder's state → holder's state | `duplicate:<action>` (`ignored`, `replaced` or `rejected`) |
 | `putSchedule` that makes the first job | `add` | – → `waiting`/`delayed` | – |
-| claim | `claim` | `waiting`/`delayed` → `active` | – |
+| claim | `claim` | `waiting` → `active` (a due `delayed` job is reported as `waiting` too) | – |
 | complete | `complete` | `active` → `completed` | – |
 | fail | `fail` | `active` → `waiting`/`delayed`/`failed` | `dead-letter` when the write made a dead letter |
 | release | `release` | `active` → `waiting`/`delayed` | the release reason |

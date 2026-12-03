@@ -586,5 +586,24 @@ describe('scheduler loop', () => {
     expect(lists).toBeLessThanOrEqual(11);
     expect(fires).toBe(2 * lists);
   });
-});
 
+  it('schedule-tick: an ended schedule still fires its queued ticks in backlog mode, then nothing', async () => {
+    const { clock, store, scope, pod, fired, step } = setup();
+    const q = pod();
+    q.startScheduler();
+    await q.upsertSchedule('k', every('1s', { overlap: 'queue' }));
+    await step();
+    expect(fired()).toHaveLength(1);
+    // the last tick ends the schedule while the first job is unfinished, so it is queued
+    const rec = (await store.getSchedule(scope, { key: 'k' }))!;
+    clock.t = rec.nextRunAt;
+    const job = { id: `sched:k:${rec.nextRunAt}`, data: fired()[0]!.data, formatVersion: 1, maxAttempts: 1 };
+    const ending = await store.fireSchedule(scope, { key: 'k', expectedRev: rec.rev, mode: 'tick', jobs: [job], nextRunAt: null, endedReason: 'limit' });
+    expect(ending).toMatchObject({ outcome: 'queued', schedule: { endedReason: 'limit', queuedTicks: [rec.nextRunAt] } });
+    await store.cancel(scope, { id: fired()[0]!.id });
+    await step();
+    expect(fired().map((j) => j.scheduledFor)).toEqual([fired()[0]!.scheduledFor, rec.nextRunAt]);
+    await step(5000);
+    expect(fired()).toHaveLength(2);
+  });
+});

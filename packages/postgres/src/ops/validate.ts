@@ -29,6 +29,13 @@ export function bad(op: string, message: string): never {
   throw new StoreRequestError(message, { operation: op });
 }
 
+/** U+0000, or half of a surrogate pair: Postgres text refuses the first and silently replaces the second. */
+const BAD_TEXT = /\0|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+function plainText(op: string, name: string, v: string): void {
+  if (BAD_TEXT.test(v)) bad(op, `${name} must not contain U+0000 or an unpaired surrogate`);
+}
+
 /** A plain object whose keys are all in `allowed`; a key set to `undefined` counts as absent. */
 export function fields(op: string, what: string, v: unknown, allowed: readonly string[]): asserts v is Fields {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) bad(op, `${what} must be an object`);
@@ -55,19 +62,22 @@ export function optional(v: unknown, check: () => void): void {
 
 function optionalString(op: string, name: string, v: unknown): void {
   if (v !== undefined && v !== null && typeof v !== 'string') bad(op, `${name} must be a string or null`);
+  if (typeof v === 'string') plainText(op, name, v);
 }
 
 function stringList(op: string, name: string, v: unknown): void {
   if (v !== null && (!Array.isArray(v) || !v.every((x) => typeof x === 'string'))) bad(op, `${name} must be an array of strings or null`);
+  if (v !== null) for (const x of v as string[]) plainText(op, name, x);
 }
 
 export function isJson(v: unknown, depth = 0): boolean {
   if (depth > 64) return false;
-  if (v === null || typeof v === 'string' || typeof v === 'boolean') return true;
+  if (typeof v === 'string') return !BAD_TEXT.test(v);
+  if (v === null || typeof v === 'boolean') return true;
   if (typeof v === 'number') return Number.isFinite(v);
   if (Array.isArray(v)) return v.every((x) => isJson(x, depth + 1));
   if (typeof v !== 'object' || Object.getPrototypeOf(v) !== Object.prototype) return false;
-  return Object.values(v).every((x) => isJson(x, depth + 1));
+  return Object.entries(v).every(([k, x]) => !BAD_TEXT.test(k) && isJson(x, depth + 1));
 }
 
 export function checkScope(op: string, scope: unknown): asserts scope is Scope {
@@ -81,6 +91,7 @@ export function checkScope(op: string, scope: unknown): asserts scope is Scope {
 export function checkId(op: string, id: unknown, maxIdBytes?: number, name = 'id'): asserts id is string {
   if (typeof id !== 'string' || id === '') bad(op, `${name} must be a non-empty string`);
   if (maxIdBytes !== undefined && encoder.encode(id).length > maxIdBytes) bad(op, `${name} must be at most ${maxIdBytes} UTF-8 bytes`);
+  plainText(op, name, id);
 }
 
 /** The reserved fields: shapes only, the store never reads them; `ext` is also capped in bytes. */
@@ -98,7 +109,7 @@ function checkReserved(op: string, job: Fields): void {
 /** `ext`: left out, null, or a JSON object of at most `EXT_MAX_BYTES` UTF-8 bytes. */
 export function checkExt(op: string, ext: unknown): void {
   if (ext === undefined || ext === null) return;
-  if (typeof ext !== 'object' || Array.isArray(ext) || !isJson(ext)) bad(op, 'ext must be a JSON object or null');
+  if (typeof ext !== 'object' || Array.isArray(ext) || !isJson(ext)) bad(op, 'ext must be a JSON object or null, with no U+0000 or unpaired surrogate in its text');
   if (encoder.encode(JSON.stringify(ext)).length > EXT_MAX_BYTES) bad(op, `ext must be at most ${EXT_MAX_BYTES} UTF-8 bytes of JSON`);
 }
 

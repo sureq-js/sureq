@@ -17,7 +17,7 @@ const ENSURE_META_KEYS = ['current', 'minReadable', 'maxReadable', 'sureqVersion
 const SCHEDULE_KEYS = [
   'formatVersion', 'key', 'kind', 'cron', 'tz', 'everyMs', 'anchorAt', 'template', 'overlap', 'maxQueued', 'paused', 'nextRunAt',
   'lastFiredFor', 'lastJobId', 'queuedTicks', 'runCount', 'definitionHash', 'definitionVersion',
-  'missed', 'tolerance', 'catchUp', 'startAt', 'endAt', 'limit', 'endedReason', 'ext',
+  'missed', 'toleranceMs', 'catchUp', 'startAt', 'endAt', 'limit', 'endedReason', 'ext',
 ];
 const REGISTER_WORKER_KEYS = [
   'workerId', 'queues', 'names', 'concurrency', 'sureqVersion', 'formatVersion', 'heartbeatIntervalMs', 'host', 'pid', 'labels', 'scheduler',
@@ -94,12 +94,12 @@ export function checkPutSchedule(scope: unknown, req: unknown, maxIdBytes: numbe
 function checkScheduleReserved(op: string, s: Fields): void {
   const opt = (name: string, check: () => void): void => optional(s[name], () => nullable(s[name], check));
   opt('missed', () => oneOf(op, 'missed', s['missed'], ['skip', 'runOnce', 'catchUp']));
-  opt('tolerance', () => int(op, 'tolerance', s['tolerance'], 0));
+  opt('toleranceMs', () => int(op, 'toleranceMs', s['toleranceMs'], 0));
   opt('catchUp', () => {
-    fields(op, 'catchUp', s['catchUp'], ['max', 'window']);
+    fields(op, 'catchUp', s['catchUp'], ['max', 'windowMs']);
     const c = s['catchUp'] as Fields;
     optional(c['max'], () => int(op, 'catchUp.max', c['max'], 0));
-    optional(c['window'], () => int(op, 'catchUp.window', c['window'], 0));
+    optional(c['windowMs'], () => int(op, 'catchUp.windowMs', c['windowMs'], 0));
   });
   opt('startAt', () => int(op, 'startAt', s['startAt'], 0));
   opt('endAt', () => int(op, 'endAt', s['endAt'], 0));
