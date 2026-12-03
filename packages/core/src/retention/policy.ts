@@ -160,9 +160,11 @@ const settingsSchema: Schema<{ retention: Record<string, unknown> }> = {
 
 /**
  * The queue's `retention` option with every default. Issues carry the `retention.` path. A queue `failed` of keep none
- * conflicts with dead letters on; a `failed` set while they are on yields `value.warning`.
+ * conflicts with dead letters on; a `failed` set while they are on with no `keep` of their own yields `value.warning`.
+ * `deadLetter` is the queue's `deadLetter` option.
  */
-export function resolveRetention(input: unknown, deadLetterOn: boolean): { value: ResolvedRetention; issues: ConfigIssue[] } {
+export function resolveRetention(input: unknown, deadLetter: unknown): { value: ResolvedRetention; issues: ConfigIssue[] } {
+  const deadLetterOn = deadLetter !== false;
   const issues: ConfigIssue[] = [];
   const add: Add = (i) => issues.push(i);
   let raw: Record<string, unknown> = {};
@@ -194,7 +196,7 @@ export function resolveRetention(input: unknown, deadLetterOn: boolean): { value
     resultGraceMs: (raw['resultGrace'] as number | undefined) ?? 30_000, retainedAgeMs: (raw['retainedAge'] as number | undefined) ?? 7 * DAY,
   };
   // failed jobs kept forever are bounded by nothing, so there is nothing for dead letters to escape
-  const warn = deadLetterOn && own.failed !== undefined && own.failed !== 'forever'
+  const warn = deadLetterOn && (deadLetter as { keep?: unknown } | undefined)?.keep === undefined && own.failed !== undefined && own.failed !== 'forever'
     ? 'retention.failed bounds only failed jobs that are not dead letters; dead letters are kept until redriven or removed unless deadLetter.keep is set'
     : undefined;
   if (warn !== undefined) value.warning = warn;

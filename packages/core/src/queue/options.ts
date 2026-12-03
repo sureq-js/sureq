@@ -1114,7 +1114,7 @@ export function resolveQueueOptions(name: string, opts: unknown): ResolvedQueueO
   let resolved: ResolvedQueueOptions | undefined;
   // resolved once: its issues join the others, its warning goes with the value
   const raw = typeof opts === 'object' && opts !== null ? (opts as { retention?: unknown; deadLetter?: unknown }) : {};
-  const retention = resolveRetention(raw.retention, raw.deadLetter !== false);
+  const retention = resolveRetention(raw.retention, raw.deadLetter);
   issues.push(...retention.issues);
   let input = opts;
   const defaults = (opts as { defaultJobOptions?: unknown } | undefined)?.defaultJobOptions;
