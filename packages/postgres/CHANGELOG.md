@@ -15,6 +15,8 @@ First release of the Postgres store.
 - The errors Postgres sends while it restarts, fails over, recovers from a crash or runs out of connection slots (`57P02`, `57P03`, `53300`, like `57P01`) are a retryable `StoreUnavailableError`, so a worker repeats its finishing write when the server is back instead of leaving the job to its lease.
 - A stored value with an unknown kind byte (a damaged or hand-edited row) is read back as bytes instead of failing the read, so core fails only that job, for good with `DESERIALIZATION_FAILED`. Before, it failed every claim that picked it up, and the jobs claimed with it became poison pills without running.
 - Docs: the "Run a queue" example waits for its job before it closes, so it prints the job's line.
+- A pooler that refuses the store's connection settings (PgBouncer's `unsupported startup parameter`, `08P01`) fails `open()` at once with a non-retryable `StoreError` that says to pass your own `pool`. Before, it read as an outage, and `ready()` gave up after 30 s without saying why.
+- Docs: a "Behind PgBouncer" section, checked against PgBouncer 1.26 in transaction and session mode: your own `pool`, timeouts on the runtime role, `listen` on a direct URL, `migrate` on a direct URL, and pool size in session mode. The migrations page says to give `--url` a direct connection.
 - The `sureq-postgres` bin: `migrate` (with `--dry-run`), `status` and `print`.
 - Docs: a getting-started page, a migrations and permissions page with the runtime role's exact `GRANT` script
   (a test runs the store under a role granted exactly that script), and the README links to them. The README now says

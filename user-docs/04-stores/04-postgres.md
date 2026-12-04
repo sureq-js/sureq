@@ -101,16 +101,45 @@ Your pool's transactions must run at `read committed`, the Postgres default. If 
 
 With `listen` on, the store keeps one connection open for LISTEN/NOTIFY. An idle worker hears about a new job at once instead of at its next poll, and `queue.cluster` gets events by push.
 
-A pooler in transaction mode (PgBouncer, or the pooled URL of Supabase or Neon) does not keep a session, so it drops notifications. If your app goes through one:
+A pooler in transaction mode (PgBouncer, or the pooled URL of Supabase or Neon) does not keep a session, so it drops notifications. The store still reports `notify` mode, but nothing arrives: idle workers wait for their next poll, `job.finished()` settles only at its fallback read, and cluster events are lost. If your app goes through one:
 
-- give the listener a direct URL with `listen: { connectionString: directUrl }`, while queries still go through `connectionString` or `pool`; or
+- give the listener a direct URL with `listen: { connectionString: directUrl }`, while queries still go through the pooler; or
 - set `listen: false`.
+
+See [Behind PgBouncer](#behind-pgbouncer) for the rest of a pooled setup.
 
 `listen: false` turns off only this store's listening:
 
 - its workers find new jobs by polling, so a job can wait up to the worker's poll interval before it starts;
 - its queues get cluster events by polling the change feed every `events.pollIntervalMs`, with the polling limits of [Cluster events](../02-guides/17-cluster-events.md#push-and-polling);
 - it still sends wake-ups and publishes events when it writes, so pods that do listen still hear about its jobs.
+
+## Behind PgBouncer
+
+Through PgBouncer, or a host's pooled URL that runs it, set the store up like this:
+
+```ts
+import pg from 'pg'
+import { PostgresStore } from '@sureq/postgres'
+
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL }) // the pooled URL, no `options`
+const store = new PostgresStore({ pool, listen: { connectionString: process.env.DATABASE_DIRECT_URL } })
+```
+
+- **Pass your own `pool`, not `connectionString`.** With `connectionString` the store sends its timeouts and search path when each connection starts, and PgBouncer refuses settings it does not know. `open()` then fails with a `StoreError` (`08P01`) that names `pool`. For the same reason, leave `options` off the pool.
+- **Set the timeouts on the runtime role.** Postgres applies them to every new server connection PgBouncer opens for that role:
+
+  ```sql
+  ALTER ROLE sureq_app SET statement_timeout = '30s';
+  ALTER ROLE sureq_app SET idle_in_transaction_session_timeout = '30s';
+  ```
+
+  Server connections PgBouncer already holds keep their old settings until they close.
+- **Listen on a direct URL, or set `listen: false`**, in transaction mode. See [Listening](#listening-and-listen-false). In session mode, `listen` works through the pooler.
+- **Run `migrate` on a direct URL**, or through session mode. The migration lock belongs to one session. In transaction mode, runs started together can apply a migration at the same time and leave the lock held, and later runs fail with `MigrationLockTimeoutError` until PgBouncer closes that server connection.
+- **In session mode, size the pool for every client connection.** Each client connection holds a server connection, so `default_pool_size` must cover each store pool's `max`, one listener connection per store, and your app's own pools, on every pod. When it is too small, a new pod's `ready()` times out, and lease renewals wait for a connection, so jobs can run twice.
+
+Adding jobs with `transaction` works through the pooler in both modes: the add runs inside your own transaction.
 
 ## What the store adds
 

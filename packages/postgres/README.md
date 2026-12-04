@@ -106,13 +106,18 @@ const store = new PostgresStore({ pool })
 
 ## Wake-ups, `listen` and PgBouncer
 
+Behind PgBouncer, pass your own `pool` instead of `connectionString`: the store sends its timeouts and search path
+when each connection starts, and PgBouncer refuses them (`open()` fails with a `StoreError` that names `pool`). Set
+the timeouts on the runtime role with `ALTER ROLE ... SET statement_timeout`, and run `migrate` on a direct URL. The
+Postgres page of the docs has the full setup.
+
 With `listen` on, an idle worker hears about a new job through LISTEN/NOTIFY at once instead of at its next poll.
 Listening keeps one connection per store open for as long as the store runs, so it needs a direct connection to
 Postgres: a pooler in transaction mode (PgBouncer, Supabase's or Neon's pooled URL) does not keep a session and drops
 notifications. If your app goes through such a pooler:
 
 - give the listener a direct URL: `listen: { connectionString: process.env.DATABASE_DIRECT_URL }`, while queries
-  still use `connectionString` or `pool`; or
+  still go through the pooler; or
 - turn listening off with `listen: false`: workers then find new jobs by polling.
 
 `listen: false` only stops this store from listening; it still sends wake-ups when it adds jobs, so pods that do

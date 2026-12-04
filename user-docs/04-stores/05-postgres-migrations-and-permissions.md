@@ -14,6 +14,8 @@ npx sureq-postgres status --url "$DATABASE_URL"             # current and latest
 npx sureq-postgres print > sureq.sql                        # the SQL of every migration, for a DBA; needs no database
 ```
 
+Give `--url` a direct connection to Postgres, or a pooler in session mode. The migration lock belongs to one session, so a pooler in transaction mode (PgBouncer, or a host's pooled URL) can let two runs apply a migration together and leave the lock held. See [Behind PgBouncer](04-postgres.md#behind-pgbouncer).
+
 | Command | What it does | Exit code |
 |---|---|---|
 | `migrate` | Applies the pending migrations, in order, under a lock. Prints the versions it applied and skipped, and the current version. | `0` when done, `1` on an error. |

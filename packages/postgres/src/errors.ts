@@ -22,6 +22,10 @@ const CONNECTION_LOSS_MESSAGES = new Set([
 // (the second phase of an operation that was still running): nothing of that call was sent.
 const POOL_ENDED_MESSAGE = 'Cannot use a pool after calling end on the pool';
 
+// PgBouncer refuses a startup parameter it does not track (the store sends its timeouts and `options` that way), top
+// level or inside `options`. It is a setting, not an outage, so waiting would never help.
+const POOLER_REFUSED_PREFIX = 'unsupported startup parameter';
+
 function isConnectionLoss(err: unknown): boolean {
   return err instanceof globalThis.Error && CONNECTION_LOSS_MESSAGES.has(err.message);
 }
@@ -74,6 +78,12 @@ export function mapPgError(err: unknown, operation: string, sent: boolean, detai
       cause: err,
       ...extra,
     });
+  }
+  if (code === '08P01' && err instanceof globalThis.Error && err.message.startsWith(POOLER_REFUSED_PREFIX)) {
+    return new StoreError(
+      `A connection pooler refused the store's connection settings during ${operation} (${code}): behind PgBouncer, pass your own \`pool\` instead of \`connectionString\``,
+      { operation, retryable: false, outcomeUnknown: false, cause: err, ...extra },
+    );
   }
   if ((code !== undefined && (SERVER_DOWN_CODES.has(code) || code.startsWith('08') || SOCKET_CODES.has(code))) || isConnectionLoss(err)) {
     return new StoreUnavailableError(`The store is unavailable during ${operation}${code ? ` (${code})` : ''}`, {

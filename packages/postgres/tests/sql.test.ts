@@ -42,6 +42,19 @@ describe('mapPgError', () => {
     }
     expect(mapPgError(pgError('57014'), 'fail', true)).not.toBeInstanceOf(StoreUnavailableError);
   });
+  it('maps a pooler refusing the connection settings to a non-retryable StoreError that names the pool option', () => {
+    // PgBouncer's two messages for a startup parameter it does not know, top-level or inside `options`
+    for (const message of ['unsupported startup parameter: statement_timeout', 'unsupported startup parameter in options: default_transaction_isolation']) {
+      const e = mapPgError(Object.assign(new globalThis.Error(message), { code: '08P01' }), 'open', false);
+      expect(e).not.toBeInstanceOf(StoreUnavailableError);
+      expect(e).toBeInstanceOf(StoreError);
+      expect((e as StoreError).retryable).toBe(false);
+      expect(e.message).toMatch(/`pool`/);
+      expect(e.message).not.toMatch(/statement_timeout|default_transaction_isolation/);
+    }
+    // the same code for a lost server stays retryable
+    expect(mapPgError(Object.assign(new globalThis.Error('server conn crashed?'), { code: '08P01' }), 'open', false)).toBeInstanceOf(StoreUnavailableError);
+  });
   it('maps node-pg codeless connection-loss errors to StoreUnavailableError', () => {
     const messages = [
       'Connection terminated',

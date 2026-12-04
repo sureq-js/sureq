@@ -139,6 +139,8 @@ The Postgres store pushes events through LISTEN/NOTIFY, over the same listener c
 
 A store with `listen: false` still publishes its changes, so pods that do listen hear them by push.
 
+The store needs more than this behind a pooler; see [Behind PgBouncer](../04-stores/04-postgres.md#behind-pgbouncer).
+
 ## Common questions
 
 **Can I use cluster events to run work exactly once?** No. Events are hints and can be missed or repeated. Use a worker for work that must run. Use cluster events to update a screen, a cache or a log.
