@@ -97,11 +97,25 @@ describe('memstore (changefeed)', () => {
     const { store } = await opened();
     await store.add(SCOPE, [newJob({ id: 'a' })]);
     const r = live(await store.changedSince(SCOPE, { cursor: null, limit: 10, lookbackMs: 1000 }));
-    const jobs = Array.from({ length: 10_000 }, (_, i) => newJob({ id: `x${i}` }));
+    // one change past the cap after the one the cursor covered: a change after the cursor is lost
+    const jobs = Array.from({ length: 10_001 }, (_, i) => newJob({ id: `x${i}` }));
     for (let i = 0; i < jobs.length; i += 500) await store.add(SCOPE, jobs.slice(i, i + 500));
     expect(await store.changedSince(SCOPE, { cursor: r.cursor, limit: 10, lookbackMs: 0 })).toEqual({ expired: true });
     const fresh = live(await store.changedSince(SCOPE, { cursor: null, limit: 1000, lookbackMs: 1000 }));
     expect(fresh.changes).toHaveLength(1000);
+  });
+
+  it('memstore changefeed: a cursor on the change just dropped resumes without lookback, and expires with one', async () => {
+    const { store } = await opened();
+    await store.add(SCOPE, [newJob({ id: 'a' })]);
+    const r = live(await store.changedSince(SCOPE, { cursor: null, limit: 10, lookbackMs: 1000 }));
+    const jobs = Array.from({ length: 10_000 }, (_, i) => newJob({ id: `x${i}` }));
+    for (let i = 0; i < jobs.length; i += 500) await store.add(SCOPE, jobs.slice(i, i + 500));
+    // every change after the cursor is still kept, so nothing was lost
+    const next = live(await store.changedSince(SCOPE, { cursor: r.cursor, limit: 10, lookbackMs: 0 }));
+    expect(next.changes.map((ch) => ch.jobId)).toEqual(jobs.slice(0, 10).map((j) => j.id));
+    // a lookback needs the dropped change's time, which is gone
+    expect(await store.changedSince(SCOPE, { cursor: r.cursor, limit: 10, lookbackMs: 1000 })).toEqual({ expired: true });
   });
 
   it('memstore changefeed: a malformed cursor and a limit of 0 or 1001 are refused', async () => {

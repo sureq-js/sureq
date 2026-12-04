@@ -110,6 +110,11 @@ export class ProgressChannel {
           this.#send();
           continue;
         }
+        // No lease left to announce it: the last value is written, only its event is lost, so nothing was dropped.
+        if (!this.#pending) {
+          this.#unpublished = undefined;
+          return;
+        }
       } else return;
       // The write's outcome is unknown and nothing will retry it: the same meaning as a store call that timed out.
       const err = reason ?? new StoreUnavailableError('progress write dropped at the lease deadline', {

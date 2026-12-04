@@ -128,8 +128,12 @@ export class MemoryChangeLog {
       const first = entries[0];
       if (seq > head || (first !== undefined && seq < first.seq - 1) || (first === undefined && seq > 0)) return { expired: true };
       if (seq === 0) from = Number.NEGATIVE_INFINITY;
-      else if (first !== undefined && seq === first.seq - 1) return { expired: true };
-      else {
+      else if (first !== undefined && seq === first.seq - 1) {
+        // the cursor's own change was dropped: every later one is kept, but a lookback needs the dropped one's time
+        if (req.lookbackMs > 0) return { expired: true };
+        from = Number.NEGATIVE_INFINITY;
+        after = seq;
+      } else {
         from = entries[seq - first!.seq]!.change.updatedAt - req.lookbackMs;
         // no lookback: resume strictly after the cursor, so same-millisecond writes never repeat or stall paging
         if (req.lookbackMs === 0) after = seq;

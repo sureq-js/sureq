@@ -106,7 +106,10 @@ export class ClusterHub {
   /** One reason fewer; the last one closes the subscription. */
   release(): void {
     if (this.#retains === 0) return;
-    if (--this.#retains === 0) this.#sync();
+    if (--this.#retains > 0) return;
+    // The hub lives as long as its store client: without a listener it must not keep up to DEDUPE_CAP ids.
+    this.#seen.clear();
+    this.#sync();
   }
 
   /** How many event ids dedupe remembers now. */

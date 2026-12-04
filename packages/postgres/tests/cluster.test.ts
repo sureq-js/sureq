@@ -161,6 +161,24 @@ describe('cluster events on postgres', () => {
     expect(heardA.find((e) => e.jobId === fromB.id && e.event === 'added')!.origin.podId).not.toBe('');
   });
 
+  it('events: a polling pod hears one active per claim while the job reports progress', async () => {
+    const ns = `ns-${randomUUID()}`;
+    const b = pod(ns, { listen: false });
+    const heard = hear(b);
+    expect(await eventually(() => b.cluster.status().connected)).toBe(true);
+    // each progress write raises the row's rev but not its updated_at, and the polls between them read it again
+    b.process(async (_job, ctx) => {
+      for (let i = 1; i <= 4; i++) {
+        await sleep(600);
+        await ctx.progress(i, 4);
+      }
+    });
+    const { job } = await b.add({ n: 1 });
+    expect(await eventually(() => heard.some((e) => e.jobId === job.id && e.event === 'completed'))).toBe(true);
+    await sleep(500);
+    expect(heard.filter((e) => e.jobId === job.id && e.event === 'active')).toHaveLength(1);
+  });
+
   it('events: payloads never contain job data or result', async () => {
     const ns = `ns-${randomUUID()}`;
     const marker = `marker-${randomUUID()}`;

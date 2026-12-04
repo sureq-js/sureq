@@ -1049,12 +1049,15 @@ export class MemoryStore implements Store {
     rec.error = structuredClone(req.error);
     rec.rev += 1;
     if (retry) {
-      this.#moveTo(data, rec, 'delayed');
+      // due at once: stored waiting, as a release does and as Postgres stores it; the result still says delayed
+      const stored = req.retryInMs! > 0 ? 'delayed' : 'waiting';
+      this.#moveTo(data, rec, stored);
       rec.runAt = now + req.retryInMs!;
       this.#index(data, rec);
       takeOrSkipHold(data, rec);
+      if (stored === 'waiting') this.#wake(data);
       rec.lastFinal = { token: req.token, kind: 'fail', state: 'delayed', runAt: rec.runAt };
-      this.#emitJob(scope, now, rec, 'fail', 'active', 'delayed', { workerId: rec.workerId ?? undefined });
+      this.#emitJob(scope, now, rec, 'fail', 'active', stored, { workerId: rec.workerId ?? undefined });
       return { ok: true, state: 'delayed', runAt: rec.runAt, now };
     }
     markDeadLetter(rec, now, req.deadLetter, req.deadLetter ? req.deadLetter.reason ?? 'exhausted' : 'exhausted');

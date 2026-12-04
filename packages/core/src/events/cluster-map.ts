@@ -3,11 +3,12 @@ import { deriveProgress } from '../job/progress.js';
 import type { ClusterEvent, ClusterEventName } from './cluster-types.js';
 
 /**
- * The id shared by a pushed and a polled observation of one write. It holds the write's store time (whole
- * milliseconds) as well as its `rev`, since a job id removed and added again starts its `rev` over.
+ * The id shared by a pushed and a polled observation of one write: the job's attempt, the write's store time (whole
+ * milliseconds) and the event. Not `rev`: lease renewals and progress raise it without a new state, and polling reads
+ * the row's current one.
  */
-export function eventIdOf(namespace: string, queue: string, jobId: string | undefined, rev: number, at: number, event: string): string {
-  return `${namespace}:${queue}:${jobId ?? '-'}:${rev}:${Math.floor(at)}:${event}`;
+export function eventIdOf(namespace: string, queue: string, jobId: string | undefined, attempt: number, at: number, event: string): string {
+  return `${namespace}:${queue}:${jobId ?? '-'}:${attempt}:${Math.floor(at)}:${event}`;
 }
 
 const retries = (to: string | undefined): boolean => to === 'waiting' || to === 'delayed';
@@ -15,7 +16,8 @@ const retries = (to: string | undefined): boolean => to === 'waiting' || to === 
 /** The cluster events one store event record stands for, in order. Unknown or silent ops give none. */
 export function clusterEventsOf(namespace: string, r: StoreEvent): ClusterEvent[] {
   const make = (event: ClusterEventName, extra: Partial<ClusterEvent> = {}): ClusterEvent => ({
-    eventId: eventIdOf(namespace, r.queue, r.jobId, r.rev, r.at, event),
+    // progress and pause are pushed only and can repeat within one millisecond: their `rev` tells them apart
+    eventId: eventIdOf(namespace, r.queue, r.jobId, r.attempt ?? 0, r.at, event) + (event === 'progress' || r.op === 'setPaused' ? `:${r.rev}` : ''),
     event,
     queue: r.queue,
     ...(r.jobId !== undefined && { jobId: r.jobId }),
@@ -62,7 +64,7 @@ export function polledEventOf(namespace: string, queue: string, c: JobChange): C
     default: return undefined;
   }
   return {
-    eventId: eventIdOf(namespace, queue, c.jobId, c.rev, c.updatedAt, event),
+    eventId: eventIdOf(namespace, queue, c.jobId, c.attempt, c.updatedAt, event),
     event, queue, jobId: c.jobId, state: c.state, attempt: c.attempt, at: c.updatedAt, origin: { podId: '' },
   };
 }

@@ -145,6 +145,8 @@ describe('memstore (events)', () => {
     const stored = store.dump().jobs.find((j) => j.id === 'a')!;
     await tick();
     expect(events.at(-1)).toMatchObject({ op: 'fail', from: 'active', to: stored.state, rev: stored.rev });
+    // due at once, so stored waiting, as on Postgres: a listener reads one state on both stores
+    expect(stored.state).toBe('waiting');
   });
 
   it('memstore events: every other write publishes its record', async () => {

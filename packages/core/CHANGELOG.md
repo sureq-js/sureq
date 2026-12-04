@@ -52,6 +52,7 @@ The store contract grows with fields and rules that later features and database 
 
 - `getJobs` and `getDeadLetters` list a job whose stored data, result or error cannot be deserialized with that field empty (`data: null`) instead of failing the whole page. Such a job is dead-lettered with a `DESERIALIZATION_FAILED` error, so it can now be listed and removed. `getJob` still throws `DeserializationError` for it.
 - A queue that sets both `retention.failed` and `deadLetter.keep` no longer logs the warning that dead letters are kept until `deadLetter.keep` is set.
+- `MemoryStore` stores a job that fails with `retryInMs: 0` as `waiting`, as it does for a release that is due at once, so its store event's `to` and its change-feed state match a database store's.
 
 **Docs**
 - `FinishedTimeoutError.state` is the state the call last read, up to one `finishedPollMs` period old; the guide says to read the job when the current state matters.

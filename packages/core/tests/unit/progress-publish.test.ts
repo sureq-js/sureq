@@ -138,6 +138,19 @@ describe('events: progress channel publish flags', () => {
     expect(writes).toEqual([['a', undefined], ['b', undefined]]);
   });
 
+  it('events: a flush with no lease left does not call a written but unannounced value dropped', async () => {
+    const { ch, writes } = channel(1000);
+    void ch.push('a');
+    void ch.push('b');
+    await vi.advanceTimersByTimeAsync(250);
+    expect(writes).toEqual([['a', true], ['b', false]]);
+    await ch.flush(undefined);
+    // 'b' is written; only its event is lost. The channel closes as after any attempt, not with a dropped write.
+    expect(writes).toHaveLength(2);
+    ch.close();
+    await expect(ch.push('c')).rejects.toThrow(/handler has returned/);
+  });
+
   it('events: flush never sends an older value than a later write that failed', async () => {
     const { ch, writes } = channel(1000, (n) => n === 3);
     void ch.push('a');

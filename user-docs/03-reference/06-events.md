@@ -257,7 +257,7 @@ stop()
 
 | Field | Type | Meaning |
 |---|---|---|
-| `eventId` | `string` | The same for the pushed and the polled observation of one write when both report the same event. Its form is `namespace:queue:jobId:rev:at:event` (`-` for no job; `at` is the write's store time in whole milliseconds), so a job id removed and added again gets new ids. Treat it as opaque. Repeats are dropped for 60 s, among the last 100 000 ids. Push and polling can report one write as different events (a swept job is `stalled` pushed, `retrying` polled), so across a switch between them a listener may see both. |
+| `eventId` | `string` | The same for the pushed and the polled observation of one write when both report the same event. Its form is `namespace:queue:jobId:attempt:at:event` (`-` for no job; `at` is the write's store time in whole milliseconds; `progress`, `paused` and `resumed` add `:rev`), so a job id removed and added again gets new ids. Treat it as opaque. Repeats are dropped for 60 s, among the last 100 000 ids. Push and polling can report one write as different events (a swept job is `stalled` pushed, `retrying` polled), so across a switch between them a listener may see both. |
 | `event` | `ClusterEventName` | What happened. |
 | `queue` | `string` | The queue name. |
 | `jobId` | `string`, optional | The job, when the event is about one. |

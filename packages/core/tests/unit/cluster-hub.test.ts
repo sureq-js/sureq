@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ClusterHub, DEDUPE_CAP, DEDUPE_WINDOW_MS } from '../../src/events/cluster-hub.js';
+import { ClusterHub, DEDUPE_CAP, DEDUPE_WINDOW_MS, hubFor } from '../../src/events/cluster-hub.js';
 import type { ClusterEvent } from '../../src/events/cluster-types.js';
 import type { StoreClient } from '../../src/store/client.js';
 import type { ErrorEvent } from '../../src/events/types.js';
@@ -122,6 +122,22 @@ describe('cluster hub', () => {
     await hub.settle();
     expect(got).toEqual(['id-0']);
     expect(hub.dedupeSize).toBe(DEDUPE_CAP);
+  });
+
+  it('events: the last release forgets the ids dedupe remembers', async () => {
+    // the hub of a scope lives as long as its store client: a queue name used once must not keep its ids
+    const d = driven();
+    const got: ClusterEvent[] = [];
+    const stop = d.q.cluster.on('*', (e) => void got.push(e));
+    await vi.waitFor(() => expect(d.handlers).toHaveLength(1));
+    d.status({ connected: true, gap: false });
+    d.push(rec({ jobId: 'a' }), rec({ jobId: 'b' }));
+    await vi.waitFor(() => expect(got).toHaveLength(2));
+    const hub = hubFor(d.q.internals.client, { namespace: 'default', queue: 'ev' });
+    expect(hub.dedupeSize).toBe(2);
+    stop();
+    await settle();
+    expect(hub.dedupeSize).toBe(0);
   });
 
   it('events: an id seen longer than the dedupe window ago is delivered again', async () => {
