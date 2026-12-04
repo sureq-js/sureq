@@ -10,6 +10,7 @@ import { checkReadable, type FormatSupport } from '../format/support.js';
 import { deriveProgress, type JobProgress } from './progress.js';
 import { effectiveState, type JobState } from './states.js';
 import type { JobEvent, JobEventName } from './watchers.js';
+import { POISON_PILL } from '../errors/codes.js';
 
 /** Options of `job.finished()`. */
 export interface FinishedOptions {
@@ -162,7 +163,7 @@ function parseStoredError(rec: JobRecord, field: 'error' | 'lastError'): Seriali
  */
 export function storedError(rec: JobRecord): SerializedError | null {
   const error = parseStoredError(rec, 'error');
-  if (error?.code !== 'POISON_PILL') return error;
+  if (error?.code !== POISON_PILL) return error;
   return { ...error, props: { ...error.props, jobId: rec.id, crashCount: rec.crashCount } };
 }
 

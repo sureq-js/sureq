@@ -1,10 +1,12 @@
 import { InvalidTransactionError, StoreError, StoreUnavailableError, isSureQError } from '@sureq/core';
+import { SQLSTATE, SQLSTATE_CLASS } from './sql/codes.js';
+import { isConflict } from './sql/query.js';
 
 const SOCKET_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'ENOTFOUND', 'EAI_AGAIN', 'ECONNABORTED']);
 
 // The server is shutting down (57P01), crash-restarting (57P02), starting up or failing over (57P03), or out of
 // connection slots (53300): it comes back by itself, so the call is worth repeating.
-const SERVER_DOWN_CODES = new Set(['57P01', '57P02', '57P03', '53300']);
+const SERVER_DOWN_CODES = new Set<string>([SQLSTATE.ADMIN_SHUTDOWN, SQLSTATE.CRASH_SHUTDOWN, SQLSTATE.CANNOT_CONNECT_NOW, SQLSTATE.TOO_MANY_CONNECTIONS]);
 
 // node-pg raises these without a `code`: lost connections and connection timeouts. Matched by exact message only to
 // choose the error class; the text is never copied into the SureQ error.
@@ -49,8 +51,8 @@ export function mapPgError(err: unknown, operation: string, sent: boolean, detai
   const code = field(err, 'code');
   const extra = details ? { details } : {};
   if (transactional) {
-    if (code === '25P01') return new InvalidTransactionError({ reason: 'no-transaction' });
-    if (code === '25P02') {
+    if (code === SQLSTATE.NO_ACTIVE_TRANSACTION) return new InvalidTransactionError({ reason: 'no-transaction' });
+    if (code === SQLSTATE.IN_FAILED_TRANSACTION) {
       return new StoreError(`The caller's transaction is already aborted during ${operation} (${code})`, {
         operation,
         retryable: false,
@@ -59,7 +61,7 @@ export function mapPgError(err: unknown, operation: string, sent: boolean, detai
         ...extra,
       });
     }
-    if (code === '57014' || code === '55P03') {
+    if (code === SQLSTATE.QUERY_CANCELED || code === SQLSTATE.LOCK_NOT_AVAILABLE) {
       return new StoreUnavailableError(`A timeout of the caller's transaction ended ${operation} (${code}); it can be retried`, {
         operation,
         retryable: true,
@@ -79,13 +81,13 @@ export function mapPgError(err: unknown, operation: string, sent: boolean, detai
       ...extra,
     });
   }
-  if (code === '08P01' && err instanceof globalThis.Error && err.message.startsWith(POOLER_REFUSED_PREFIX)) {
+  if (code === SQLSTATE.PROTOCOL_VIOLATION && err instanceof globalThis.Error && err.message.startsWith(POOLER_REFUSED_PREFIX)) {
     return new StoreError(
       `A connection pooler refused the store's connection settings during ${operation} (${code}): behind PgBouncer, pass your own \`pool\` instead of \`connectionString\``,
       { operation, retryable: false, outcomeUnknown: false, cause: err, ...extra },
     );
   }
-  if ((code !== undefined && (SERVER_DOWN_CODES.has(code) || code.startsWith('08') || SOCKET_CODES.has(code))) || isConnectionLoss(err)) {
+  if ((code !== undefined && (SERVER_DOWN_CODES.has(code) || code.startsWith(SQLSTATE_CLASS.CONNECTION_EXCEPTION) || SOCKET_CODES.has(code))) || isConnectionLoss(err)) {
     return new StoreUnavailableError(`The store is unavailable during ${operation}${code ? ` (${code})` : ''}`, {
       operation,
       retryable: true,
@@ -94,7 +96,7 @@ export function mapPgError(err: unknown, operation: string, sent: boolean, detai
       ...extra,
     });
   }
-  if (code === '40001' || code === '40P01') {
+  if (isConflict(err)) {
     // The statement or transaction was rolled back whole, and already tried twice (see sql/query.ts): transient.
     return new StoreUnavailableError(`Transaction conflict during ${operation} (${code}); it can be retried`, {
       operation,
@@ -104,7 +106,7 @@ export function mapPgError(err: unknown, operation: string, sent: boolean, detai
       ...extra,
     });
   }
-  if (code !== undefined && code.startsWith('23')) {
+  if (code !== undefined && code.startsWith(SQLSTATE_CLASS.INTEGRITY_CONSTRAINT_VIOLATION)) {
     const constraint = field(err, 'constraint');
     return new StoreError(
       `Constraint${constraint ? ` "${constraint}"` : ''} was violated during ${operation} (${code})`,

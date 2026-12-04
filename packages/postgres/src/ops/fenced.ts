@@ -10,6 +10,7 @@ import { paramsOf } from './admin.js';
 import type { ReadContext } from './read.js';
 import { encodePayload } from './rows.js';
 import { checkRenew, checkSetProgress } from './validate.js';
+import { CONSTRAINT, SQLSTATE } from '../sql/codes.js';
 
 // The fenced writes share one statement shape, in autocommit:
 //   cur  locks the job's live row (the latest under its id that is not superseded);
@@ -118,7 +119,7 @@ export function judge(op: string, scope: Scope, row: Row, ranges: readonly Range
 /** True for a unique violation of the singleton key index: a concurrent write took the key this statement re-took. */
 function lostKeyRace(error: unknown): boolean {
   const e = error as { code?: unknown; constraint?: unknown } | null;
-  return e?.code === '23505' && e.constraint === 'jobs_singleton';
+  return e?.code === SQLSTATE.UNIQUE_VIOLATION && e.constraint === CONSTRAINT.SINGLETON;
 }
 
 /**

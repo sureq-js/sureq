@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import { SQLSTATE } from './codes.js';
 
 // Every store operation sends its SQL through here. A serialization failure (40001) or a deadlock (40P01) rolls the
 // statement or transaction back whole, so nothing it did is kept and it can be tried again. It is tried once more;
@@ -10,7 +11,7 @@ export type Queryable = Pick<pg.Pool, 'query'> | pg.ClientBase;
 /** A serialization failure or a deadlock: the work was rolled back whole. */
 export function isConflict(error: unknown): boolean {
   const code = (error as { code?: unknown } | null)?.code;
-  return code === '40001' || code === '40P01';
+  return code === SQLSTATE.SERIALIZATION_FAILURE || code === SQLSTATE.DEADLOCK_DETECTED;
 }
 
 /**

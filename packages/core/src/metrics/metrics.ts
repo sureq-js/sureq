@@ -1,11 +1,11 @@
 import type { JobRecord, StatsResult } from '../store/contract.js';
 import { Counter, labelKey, type MetricSample, type NameLabels } from './catalogue.js';
 import { platform } from '../platform/index.js';
+import { MINUTE_MS } from '../util/time.js';
 
 /** How an attempt ended, as the metrics count it (not the store's attempt outcome). */
 export type ObservedOutcome = 'completed' | 'failed' | 'retried' | 'cancelled' | 'crashed';
 
-const MINUTE_MS = 60_000;
 
 /** Observations per label set, with cumulative bucket counts on read. */
 class Histogram {

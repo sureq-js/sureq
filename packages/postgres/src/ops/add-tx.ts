@@ -11,6 +11,7 @@ import {
   type AddContext, type Planned,
 } from './add.js';
 import { ts } from './add-sql.js';
+import { SQLSTATE } from '../sql/codes.js';
 
 const OP = 'add';
 // The only transaction-control statements SureQ sends on a caller's handle.
@@ -23,7 +24,6 @@ const ROLLBACK_TO = 'ROLLBACK TO SAVEPOINT sureq_add';
  * insert's own wait on a lock is bounded the same.
  */
 export const QUEUE_ROW_ACQUIRE_MS = 1000;
-const LOCK_TIMEOUT = '55P03';
 
 /**
  * The last add queued on each handle. Two adds on one connection would interleave their savepoint statements, and the
@@ -210,7 +210,7 @@ async function ensureQueueRow(ctx: AddContext, scope: Scope): Promise<boolean> {
     await retryConflict(insert);
     return true;
   } catch (error) {
-    if (!broken && (error as { code?: unknown }).code === LOCK_TIMEOUT) return false;
+    if (!broken && (error as { code?: unknown }).code === SQLSTATE.LOCK_NOT_AVAILABLE) return false;
     throw mapPgError(error, OP, false);
   } finally {
     c.release(broken);

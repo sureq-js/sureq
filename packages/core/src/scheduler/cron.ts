@@ -1,5 +1,6 @@
 import { InternalError, InvalidOptionError, type ConfigIssue } from '../errors/catalog.js';
 import { offsetsBetween, resolveNaive, tzIssue, wallClock } from './zone.js';
+import { DAY_MS, HOUR_MS, MINUTE_MS } from '../util/time.js';
 
 /** A parsed 5-field cron expression. `dow` holds 0-6 (Sunday is 0). */
 export interface CronSpec {
@@ -100,11 +101,8 @@ export function parseCron(expr: string): CronSpec {
   }
 }
 
-const MIN = 60_000;
-const HOUR = 3_600_000;
-const DAY = 86_400_000;
 /** The widest offset from UTC any zone uses; no instant of local date D is before `Date.UTC(D) - MAX_OFFSET`. */
-const MAX_OFFSET = 14 * HOUR;
+const MAX_OFFSET = 14 * HOUR_MS;
 /** Local years searched after the year of the start instant. */
 const SEARCH_YEARS = 9;
 
@@ -126,7 +124,7 @@ export function nextCronMatch(spec: CronSpec, tz: string, afterMs: number): numb
   const start = wallClock(tz, afterMs);
   const lastYear = start.year + SEARCH_YEARS;
   // One day early: a fall-back across midnight repeats times of the previous local date.
-  let day0 = Date.UTC(start.year, start.month - 1, start.day) - DAY;
+  let day0 = Date.UTC(start.year, start.month - 1, start.day) - DAY_MS;
   let best: number | undefined;
   for (;;) {
     if (best !== undefined && day0 - MAX_OFFSET > best) break;
@@ -140,14 +138,14 @@ export function nextCronMatch(spec: CronSpec, tz: string, afterMs: number): numb
     }
     if (dayMatches(spec, day0, date.getUTCDate())) {
       // Assumes the zone changes its offset at most once in this 3-day window (true of every IANA rule).
-      const o = offsetsBetween(tz, day0 - DAY, day0 + 2 * DAY);
+      const o = offsetsBetween(tz, day0 - DAY_MS, day0 + 2 * DAY_MS);
       const lo = Math.min(o.before, o.after);
       const hi = Math.max(o.before, o.after);
       hours: for (let h = 0; h < 24; h++) {
         if (!spec.hour.has(h)) continue;
         for (let m = 0; m < 60; m++) {
           if (!spec.minute.has(m)) continue;
-          const g = day0 + h * HOUR + m * MIN;
+          const g = day0 + h * HOUR_MS + m * MINUTE_MS;
           if (g - lo <= afterMs) continue;
           if (best !== undefined && g - hi > best) break hours;
           const r = resolveNaive(g, o);
@@ -156,7 +154,7 @@ export function nextCronMatch(spec: CronSpec, tz: string, afterMs: number): numb
         }
       }
     }
-    day0 += DAY;
+    day0 += DAY_MS;
   }
   return best ?? null;
 }

@@ -8,6 +8,7 @@ import type { SqlExecutor } from './sql-executor.js';
 import { SUPPORTED_CONTRACT_VERSIONS, type AddOutcome, type ChangedSinceRequest, type ChangedSinceResult, type JobRecord, MAX_LIST_IDS, type NewJob, type Scope, type Store, type StoreEventHandlers } from './contract.js';
 import { uuidv7 } from '../util/uuidv7.js';
 import { MAX_TIMER_MS, platform, type Timer } from '../platform/index.js';
+import { STORE_UNAVAILABLE } from '../errors/codes.js';
 
 /** The store operations a client forwards with error wrapping. */
 export type CallOp = Exclude<keyof Store, 'open' | 'close' | 'subscribe' | 'subscribeEvents' | 'changedSince' | 'contractVersion' | 'capabilities'>;
@@ -44,7 +45,7 @@ function knownOutcome(err: SureQError): SureQError {
 
 /** A connection error: the store could not be reached (any foreign error is wrapped as one). */
 export function isUnavailable(e: unknown): e is StoreUnavailableError {
-  return typeof e === 'object' && e !== null && (e as { code?: unknown }).code === 'STORE_UNAVAILABLE';
+  return typeof e === 'object' && e !== null && (e as { code?: unknown }).code === STORE_UNAVAILABLE;
 }
 
 /** The job id a request names, so a wrapped error can carry it. */

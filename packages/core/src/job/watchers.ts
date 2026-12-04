@@ -8,6 +8,7 @@ import type { StoreClient } from '../store/client.js';
 import type { JobRecord, Scope } from '../store/contract.js';
 import type { JobProgress } from './progress.js';
 import { isTerminal } from './states.js';
+import { CLUSTER_EVENTS_UNAVAILABLE } from '../errors/codes.js';
 
 /** The events `job.on` delivers. */
 export type JobEventName = 'active' | 'progress' | 'completed' | 'failed';
@@ -126,13 +127,13 @@ export class JobWatchers {
     if (!hub) {
       if (!this.#warned) {
         this.#warned = true;
-        logger.warn('the queue does not subscribe to events; job.on handlers receive nothing', { queue, code: 'CLUSTER_EVENTS_UNAVAILABLE' });
+        logger.warn('the queue does not subscribe to events; job.on handlers receive nothing', { queue, code: CLUSTER_EVENTS_UNAVAILABLE });
       }
       return;
     }
     if (hub.status().mode === 'off' && !this.#warned) {
       this.#warned = true;
-      logger.warn('the store has neither live events nor a change feed; job.on handlers receive nothing', { queue, code: 'CLUSTER_EVENTS_UNAVAILABLE' });
+      logger.warn('the store has neither live events nor a change feed; job.on handlers receive nothing', { queue, code: CLUSTER_EVENTS_UNAVAILABLE });
     }
     hub.retain();
     this.#unsubscribe = hub.onEvent((e) => this.#onEvent(e));

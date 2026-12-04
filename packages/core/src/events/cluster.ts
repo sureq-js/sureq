@@ -4,6 +4,7 @@ import type { Logger } from '../logger/logger.js';
 import type { ClusterHub } from './cluster-hub.js';
 import type { ClusterEvent, ClusterEventName, ClusterStatus } from './cluster-types.js';
 import type { ErrorEvent, Unsubscribe } from './types.js';
+import { CLUSTER_EVENTS_UNAVAILABLE } from '../errors/codes.js';
 
 /** A cluster listener: gets every event of its name, or every event for `'*'`. */
 export type ClusterListener = (e: ClusterEvent) => unknown;
@@ -125,7 +126,7 @@ export class ClusterListeners {
     if (subscribe !== false && hub.status().mode === 'off' && !this.#warned) {
       this.#warned = true;
       logger.warn('the store has neither live events nor a change feed; queue.cluster listeners receive nothing', {
-        queue, code: 'CLUSTER_EVENTS_UNAVAILABLE',
+        queue, code: CLUSTER_EVENTS_UNAVAILABLE,
       });
     }
     if (subscribe === 'auto' && !this.#closed) {

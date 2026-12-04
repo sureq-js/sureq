@@ -2,6 +2,7 @@ import { InvalidOptionError, type ConfigIssue } from '../errors/catalog.js';
 import type { CompleteRequest, JobRecord } from '../store/contract.js';
 import { tryParseDuration, type Duration } from '../util/duration.js';
 import { closest, validate, type Schema } from '../util/validate.js';
+import { DAY_MS, MINUTE_MS, SECOND_MS } from '../util/time.js';
 
 /**
  * How long finished jobs of one outcome are kept: `true` forever, `false` or `0` none, a number keeps the newest N,
@@ -51,9 +52,13 @@ export interface ResolvedRetention {
 }
 
 const OUTCOMES: readonly Outcome[] = ['completed', 'failed', 'cancelled'];
-const DAY = 86_400_000;
+const DEFAULT_INTERVAL_MS = MINUTE_MS;
+const DEFAULT_PAGE_SIZE = 500;
+const MAX_PAGE_SIZE = 5000;
+const DEFAULT_RESULT_GRACE_MS = 30 * SECOND_MS;
+const DEFAULT_RETAINED_AGE_MS = 7 * DAY_MS;
 export const DEFAULT_COMPLETED: Policy = Object.freeze({ count: 1000 });
-export const DEFAULT_FAILED: Policy = Object.freeze({ ageMs: 14 * DAY });
+export const DEFAULT_FAILED: Policy = Object.freeze({ ageMs: 14 * DAY_MS });
 const KEEP_RULE = 'expected true, false, a count >= 0 or { count?, age? }';
 const JOB_KEEP_RULE = 'expected true, false, 0, a duration or { age }';
 /** A bare number on a job is milliseconds, but on the queue retention it is a count: refuse it on the job. */
@@ -148,10 +153,10 @@ const settingsSchema: Schema<{ retention: Record<string, unknown> }> = {
       schema: {
         fields: {
           completed: { kind: 'unknown' }, failed: { kind: 'unknown' }, cancelled: { kind: 'unknown' }, byName: { kind: 'unknown' },
-          interval: { kind: 'duration', default: 60_000 },
-          pageSize: { kind: 'integer', min: 1, max: 5000, default: 500 },
-          resultGrace: { kind: 'duration', default: 30_000 },
-          retainedAge: { kind: 'duration', default: 7 * DAY },
+          interval: { kind: 'duration', default: DEFAULT_INTERVAL_MS },
+          pageSize: { kind: 'integer', min: 1, max: MAX_PAGE_SIZE, default: DEFAULT_PAGE_SIZE },
+          resultGrace: { kind: 'duration', default: DEFAULT_RESULT_GRACE_MS },
+          retainedAge: { kind: 'duration', default: DEFAULT_RETAINED_AGE_MS },
         },
       },
     },
@@ -192,8 +197,8 @@ export function resolveRetention(input: unknown, deadLetter: unknown): { value: 
   const failed = own.failed ?? DEFAULT_FAILED;
   const value: ResolvedRetention = {
     completed: own.completed ?? DEFAULT_COMPLETED, failed, cancelled: own.cancelled ?? failed, byName,
-    intervalMs: (raw['interval'] as number | undefined) ?? 60_000, pageSize: (raw['pageSize'] as number | undefined) ?? 500,
-    resultGraceMs: (raw['resultGrace'] as number | undefined) ?? 30_000, retainedAgeMs: (raw['retainedAge'] as number | undefined) ?? 7 * DAY,
+    intervalMs: (raw['interval'] as number | undefined) ?? DEFAULT_INTERVAL_MS, pageSize: (raw['pageSize'] as number | undefined) ?? DEFAULT_PAGE_SIZE,
+    resultGraceMs: (raw['resultGrace'] as number | undefined) ?? DEFAULT_RESULT_GRACE_MS, retainedAgeMs: (raw['retainedAge'] as number | undefined) ?? DEFAULT_RETAINED_AGE_MS,
   };
   // failed jobs kept forever are bounded by nothing, so there is nothing for dead letters to escape
   const warn = deadLetterOn && (deadLetter as { keep?: unknown } | undefined)?.keep === undefined && own.failed !== undefined && own.failed !== 'forever'

@@ -15,6 +15,7 @@ import type { AlertRules, ResolvedAlerts } from '../metrics/alerts.js';
 import { deadLetterKeepMs, parseJobKeep, resolveRetention, type JobKeep, type Keep, type ResolvedRetention, type RetentionOptions } from '../retention/policy.js';
 import { MAX_TIMER_MS, platform } from '../platform/index.js';
 import { INT32_MAX, INT32_MIN } from '../util/int32.js';
+import { DAY_MS, MINUTE_MS } from '../util/time.js';
 
 export const QUEUE_NAME_RE = /^[A-Za-z0-9_.-]{1,100}$/;
 export const NAMESPACE_RE = /^[A-Za-z0-9_.-]{1,64}$/;
@@ -147,8 +148,6 @@ export interface MetricsOptions {
   /** Most distinct `name` label values; more are reported as `__other__`. Default 100. */
   maxNameLabels?: number | undefined;
 }
-const MINUTE_MS = 60_000;
-const DAY_MS = 86_400_000;
 const metricsSchema: Schema<{ window: number; buckets: unknown; maxNameLabels: number }> = {
   fields: {
     window: { kind: 'duration', default: 300_000 },
@@ -258,7 +257,7 @@ type ResolvedScheduler = { enabled: boolean; tickMs: number; batchSize: number }
 const schedulerSchema: Schema<ResolvedScheduler> = {
   fields: {
     enabled: { kind: 'boolean', default: true },
-    tickMs: { kind: 'integer', min: 100, max: 2_147_483_647, default: 1000 },
+    tickMs: { kind: 'integer', min: 100, max: MAX_TIMER_MS, default: 1000 },
     batchSize: { kind: 'integer', min: 1, max: 1000, default: 50 },
   },
 };
@@ -342,7 +341,7 @@ export interface LeaseOptions {
 type ResolvedLeaseInput = { leaseDuration?: number; leaseDurationByName?: Readonly<Record<string, Duration>> };
 export const DEFAULT_LEASE_MS = 30_000;
 const MIN_LEASE_MS = 1000;
-const MAX_LEASE_MS = 86_400_000;
+const MAX_LEASE_MS = DAY_MS;
 const LEASE_RULE = `expected a duration from ${MIN_LEASE_MS} ms to ${MAX_LEASE_MS} ms (1 d)`;
 const leaseFields = { leaseDuration: { kind: 'duration' }, leaseDurationByName: { kind: 'unknown' } } as const;
 
@@ -861,12 +860,12 @@ export const workerOptionsSchema: Schema<ResolvedWorkerOptions> = {
     leaseIssues(v, add);
     timeoutIssues(v, add);
     shutdownIssues(v, add);
-    if (v.sweepInterval < 500 || v.sweepInterval > 86_400_000) add({ path: 'sweepInterval', code: 'out_of_range', message: 'expected 500 ms to 1 d' });
+    if (v.sweepInterval < 500 || v.sweepInterval > DAY_MS) add({ path: 'sweepInterval', code: 'out_of_range', message: 'expected 500 ms to 1 d' });
     if (v.progressInterval > MAX_TIMER_MS) add({ path: 'progressInterval', code: 'out_of_range', message: `expected 0 to ${MAX_TIMER_MS} ms` });
     if (v.workerId === '') add({ path: 'workerId', code: 'invalid_value', message: 'expected a non-empty string' });
     if (v.host === '') add({ path: 'host', code: 'invalid_value', message: 'expected a non-empty string' });
     labelIssues(v.labels, add);
-    if (v.heartbeatInterval < 1000 || v.heartbeatInterval > 86_400_000) add({ path: 'heartbeatInterval', code: 'out_of_range', message: 'expected 1 s to 1 d' });
+    if (v.heartbeatInterval < 1000 || v.heartbeatInterval > DAY_MS) add({ path: 'heartbeatInterval', code: 'out_of_range', message: 'expected 1 s to 1 d' });
     for (const issue of backoffStrategyIssues(v.backoffStrategies)) add(issue);
   },
 };
@@ -1039,7 +1038,7 @@ export const queueSchema: Schema<Omit<ResolvedQueueOptions, 'store' | 'logger'> 
     id: { kind: 'function' },
     onDuplicate: { kind: 'unknown', default: 'ignore' },
     filter: { kind: 'function' },
-    filterTimeoutMs: { kind: 'integer', min: 1, max: 2_147_483_647, default: 5000 },
+    filterTimeoutMs: { kind: 'integer', min: 1, max: MAX_TIMER_MS, default: 5000 },
     uniqueWhile: { kind: 'enum', values: ['pending', 'retained'], default: 'pending' },
     namespace: { kind: 'string', default: 'default' },
     defaultJobOptions: { kind: 'object', schema: jobDefaultsSchema as unknown as Schema<Record<string, unknown>> },

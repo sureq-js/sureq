@@ -6,6 +6,7 @@ import { lease, withLease, checkConnectionOptions } from '../connection.js';
 import { mapPgError } from '../errors.js';
 import { quoteIdent } from '../sql/ident.js';
 import { SHIPPED, type Migration } from './files.js';
+import { SQLSTATE } from '../sql/codes.js';
 
 /** Options of `migrate`. Give exactly one of `pool` and `connectionString`. */
 export interface MigrateOptions {
@@ -228,7 +229,7 @@ export async function migrate(opts: MigrateOptions & InternalMigrationOptions): 
         await client.query(`SELECT pg_advisory_lock(hashtextextended('sureq_migrate:' || $1::text, 0))`, [schema]);
         locked = true;
       } catch (error) {
-        if ((error as { code?: string }).code === '55P03') throw new MigrationLockTimeoutError({ waitedMs: lockTimeoutMs });
+        if ((error as { code?: string }).code === SQLSTATE.LOCK_NOT_AVAILABLE) throw new MigrationLockTimeoutError({ waitedMs: lockTimeoutMs });
         throw error;
       }
       await client.query(`RESET lock_timeout`);
@@ -346,7 +347,7 @@ export async function verify(opts: VerifyOptions): Promise<void> {
       : await withLease(opts, async (client) => (await client.query<{ current: number | null; min_reader: number | null }>(sql)).rows[0]);
   } catch (error) {
     const code = (error as { code?: string }).code;
-    if (code === '42P01' || code === '3F000') {
+    if (code === SQLSTATE.UNDEFINED_TABLE || code === SQLSTATE.INVALID_SCHEMA_NAME) {
       throw new StoreFormatError({ reason: 'missing', found: null, supported: schemaCompat.required, recordKind: 'schema' });
     }
     throw mapPgError(error, 'verify', false);

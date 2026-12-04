@@ -2,6 +2,7 @@ import type { ConnectionState, StoreClient } from '../store/client.js';
 import type { WorkerState } from '../worker/lifecycle.js';
 import type { AlertEvent } from '../metrics/alerts.js';
 import { platform, type Timer } from '../platform/index.js';
+import { CLUSTER_EVENTS_UNAVAILABLE } from '../errors/codes.js';
 
 /** An advisory finding in a health report. */
 export interface HealthWarning {
@@ -201,7 +202,7 @@ function report(host: HealthHost, store: HealthReport['store']): HealthReport {
     warnings.push({ code: 'DEAD_LETTERS_HIGH', message: `${dl.count} dead letters, above deadLetter.warnAbove (${dl.warnAbove})` });
   }
   if (host.clusterUnavailable()) {
-    warnings.push({ code: 'CLUSTER_EVENTS_UNAVAILABLE', message: 'queue.cluster listeners receive nothing: the store has neither events nor a change feed' });
+    warnings.push({ code: CLUSTER_EVENTS_UNAVAILABLE, message: 'queue.cluster listeners receive nothing: the store has neither events nor a change feed' });
   }
   const alerts = host.alerts();
   const status = !live ? 'down' : !ready || lateJobs > 0 || paused || warnings.length > 0 || alerts.length > 0 ? 'degraded' : 'ok';

@@ -2,6 +2,7 @@ import { BackoffStrategyError, InvalidOptionError, type ConfigIssue } from '../e
 import type { Job } from '../job/job.js';
 import { MAX_DELAY_MS, tryParseDuration, type Duration } from '../util/duration.js';
 import { validate, type Schema } from '../util/validate.js';
+import { HOUR_MS, SECOND_MS } from '../util/time.js';
 
 /** Random spread applied to a computed backoff delay. */
 export type Jitter = 'none' | 'full' | 'equal';
@@ -26,7 +27,9 @@ export type BackoffFn = (attempt: number, error: Error, job: Job, spec: StoredBa
 /** The spec as stored on the job: numbers only, every default filled in. */
 export type StoredBackoff = { type: string; delay: number; factor?: number; maxDelay?: number; jitter: Jitter };
 
-export const DEFAULT_BACKOFF: Readonly<StoredBackoff> = Object.freeze({ type: 'exponential', delay: 1000, factor: 2, maxDelay: 3_600_000, jitter: 'full' });
+const DEFAULT_FACTOR = 2;
+const DEFAULT_MAX_DELAY_MS = HOUR_MS;
+export const DEFAULT_BACKOFF: Readonly<StoredBackoff> = Object.freeze({ type: 'exponential', delay: SECOND_MS, factor: DEFAULT_FACTOR, maxDelay: DEFAULT_MAX_DELAY_MS, jitter: 'full' });
 
 const BUILT_IN = new Set(['fixed', 'exponential']);
 const MAX_TYPE_LENGTH = 64;
@@ -74,8 +77,8 @@ export function normalizeBackoff(spec: BackoffSpec | undefined, path: string): S
     if (!(e instanceof InvalidOptionError)) throw e;
     throw new InvalidOptionError('backoff', e.issues.map((i: ConfigIssue) => ({ ...i, path: `${path}.${i.path}` })));
   }
-  const delay = v.delay ?? 1000;
-  if (v.type === 'exponential') return { type: v.type, delay, factor: v.factor ?? 2, maxDelay: v.maxDelay ?? 3_600_000, jitter: v.jitter ?? 'full' };
+  const delay = v.delay ?? DEFAULT_BACKOFF.delay;
+  if (v.type === 'exponential') return { type: v.type, delay, factor: v.factor ?? DEFAULT_FACTOR, maxDelay: v.maxDelay ?? DEFAULT_MAX_DELAY_MS, jitter: v.jitter ?? DEFAULT_BACKOFF.jitter };
   if (v.type === 'fixed') return { type: v.type, delay, jitter: v.jitter ?? 'none' };
   // A custom strategy's value is used as returned unless the user asks for jitter or a cap.
   return { type: v.type, delay, ...(v.factor !== undefined && { factor: v.factor }), ...(v.maxDelay !== undefined && { maxDelay: v.maxDelay }), jitter: v.jitter ?? 'none' };

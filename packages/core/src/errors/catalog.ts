@@ -2,6 +2,7 @@ import { SureQError, isSureQError, registerError, type SureQErrorClass } from '.
 import { formatIssues } from './format-issues.js';
 import type { JobState } from '../job/states.js';
 import { deserializeError, type SerializedError } from '../serialize/error.js';
+import { POISON_PILL, STORE_UNAVAILABLE } from './codes.js';
 
 /** What kind of problem a `ConfigIssue` reports. */
 export type ConfigIssueCode =
@@ -198,7 +199,7 @@ export class StoreError extends SureQError {
 /** The store could not be reached; always retryable. */
 export class StoreUnavailableError extends StoreError {
   /** Always `'STORE_UNAVAILABLE'`. */
-  override readonly code = 'STORE_UNAVAILABLE';
+  override readonly code = STORE_UNAVAILABLE;
   constructor(message: string, opts: StoreErrorOptions) {
     super(message, { ...opts, retryable: true });
   }
@@ -515,7 +516,7 @@ export class StalledJobError extends SureQError {
 /** A job kept crashing its worker and is failed without further retries. */
 export class PoisonPillError extends UnrecoverableError {
   /** Always `'POISON_PILL'`. */
-  override readonly code = 'POISON_PILL';
+  override readonly code = POISON_PILL;
   /** The job that kept crashing its worker. */
   readonly jobId: string;
   /** How many times its lease expired while running. */

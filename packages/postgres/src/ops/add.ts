@@ -13,6 +13,7 @@ import { addInTransaction } from './add-tx.js';
 import { fromMs, inputCte, inputRow, insertCte, json, jsonList, supersedeCtes, ts } from './add-sql.js';
 import { encodePayload, encodePayloadOrNull, jobColumnsAt, toJobRecord } from './rows.js';
 import { checkAdd, checkRunAt } from './validate.js';
+import { CONSTRAINT, SQLSTATE } from '../sql/codes.js';
 
 /** What `add` needs from the store. */
 export interface AddContext {
@@ -141,7 +142,7 @@ type FastResult = { status: 'done'; outcomes: AddOutcome[] } | { status: 'confli
 /** A unique-index conflict with a holder a concurrent add committed: the whole add (or fire) can be tried again. */
 export const isHolderConflict = (error: unknown): boolean => {
   const e = error as { code?: unknown; constraint?: unknown };
-  return e.code === '23505' && (e.constraint === 'jobs_id_holding' || e.constraint === 'jobs_singleton');
+  return e.code === SQLSTATE.UNIQUE_VIOLATION && (e.constraint === CONSTRAINT.ID_HOLDING || e.constraint === CONSTRAINT.SINGLETON);
 };
 
 /**
