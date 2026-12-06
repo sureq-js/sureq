@@ -47,6 +47,7 @@ The store contract grows with fields and rules that later features and database 
 - The sweeper refreshes the cached `stats` that `health()` reads at most every 15 s, not on every tick, so a large queue on a database store is not counted every few seconds by every pod. The `DEAD_LETTERS_HIGH` count can be up to 15 s older than the last sweep.
 
 **Fixed**
+- `MemoryStore` and the store kit refuse a redrive request that repeats an id with `StoreRequestError`. `queue.redrive` still answers one outcome per id given, and sends each id to the store once.
 - A fire request with `jobs: undefined` is now the single form, like a request that leaves `jobs` out.
 - `MemoryStore.registerWorker` keeps an existing record's `startedAt` when a worker registers again under the same id, as the contract's upsert says; everything else is still replaced. A worker whose record was purged still starts over with a new `startedAt`.
 

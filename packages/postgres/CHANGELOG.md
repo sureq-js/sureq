@@ -64,3 +64,4 @@ First release of the Postgres store.
   again. A job's change order is set at insert, so a transaction that commits late can be missed by the
   change-feed polling fallback after its lookback window; NOTIFY delivery and claiming are not affected.
 - `obliterate` counts the superseded records it deletes, so a queue that reused one id more times than the page size can be obliterated. Before, a page that removed only superseded records threw "obliterate removed nothing and is not done". The `removed` total now includes those records.
+- A redrive request that repeats an id, and schedule template options that are not JSON (a BigInt, a circular object), are refused with `StoreRequestError`. Before, the repeat got a `not-failed` outcome and the options a raw driver error.

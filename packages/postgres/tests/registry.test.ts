@@ -171,6 +171,16 @@ describe('workers, namespace meta and schedules', () => {
     expect(await timed.deleteSchedule(sc, { key: 'b' })).toEqual({ deleted: false, reason: 'not-found' });
   });
 
+  it('schedules: template options that are not JSON are refused', async () => {
+    const sc = scope();
+    const circular: Record<string, unknown> = {};
+    circular['self'] = circular;
+    for (const opts of [{ x: 10n }, circular]) {
+      const bad = sched('o', { template: { name: 't', data: 'payload', opts: opts as never } });
+      await expect(store.putSchedule(sc, { schedule: bad, expectedRev: null })).rejects.toMatchObject({ name: 'StoreRequestError' });
+    }
+  });
+
   it('pg: concurrent fires of one tick insert one job and the losers see conflict', async () => {
     const sc = scope();
     const now = await store.now();

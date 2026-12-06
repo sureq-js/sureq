@@ -416,6 +416,7 @@ export function checkRedrive(scope: unknown, req: unknown): asserts req is Redri
   if (ids !== undefined) {
     if (!Array.isArray(ids)) bad(op, 'ids must be an array');
     for (const id of ids) checkId(op, id);
+    if (new Set(ids).size !== ids.length) bad(op, 'ids must not repeat an id');
     if (ids.length > (req['limit'] as number)) bad(op, 'ids must have at most limit entries');
   } else {
     fields(op, 'filter', filter, ['reason', 'olderThanMs']);

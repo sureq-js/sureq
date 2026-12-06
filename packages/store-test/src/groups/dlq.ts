@@ -164,10 +164,10 @@ export const dlqGroup: ConformanceGroup = {
       assert.deepEqual(await redrive(env, s, { ids: ['unknown'], limit: 1 }), [{ id: 'unknown', status: 'skipped', reason: 'not-found' }]);
       const f = env.scope();
       const { job } = await deadLetter(env, f);
-      assert.deepEqual(await redrive(env, f, { ids: [job.id, job.id], limit: 2 }), [
+      assert.deepEqual(await redrive(env, f, { ids: [job.id], limit: 1 }), [
         { id: job.id, status: 'redriven', state: 'waiting', viaDeadLetter: true },
-        { id: job.id, status: 'skipped', reason: 'not-failed' },
       ]);
+      assert.deepEqual(await redrive(env, f, { ids: [job.id], limit: 1 }), [{ id: job.id, status: 'skipped', reason: 'not-failed' }]);
       assert.equal((await get(env, f, job.id)).redriveCount, 1);
     });
 

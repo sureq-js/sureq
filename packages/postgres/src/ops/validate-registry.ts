@@ -3,7 +3,7 @@ import type {
   ListSchedulesRequest, NamespaceScope, PutScheduleRequest, RegisterWorkerRequest,
 } from '@sureq/core';
 import {
-  INT32_MAX, MAX_NAME_BYTES, bad, checkExt, checkId, checkNewJob, checkScope, fields, int, oneOf, optional, payload,
+  INT32_MAX, MAX_NAME_BYTES, bad, checkExt, checkId, checkNewJob, checkScope, fields, int, isJson, oneOf, optional, payload,
 } from './validate.js';
 
 // Request checks of the worker registry, the namespace format record and schedules, as the memory store applies them.
@@ -76,6 +76,7 @@ export function checkPutSchedule(scope: unknown, req: unknown, maxIdBytes: numbe
   nullable(t['name'], () => checkId(op, t['name'], undefined, 'template.name'));
   payload(op, 'template.data', t['data'], false);
   fields(op, 'template.opts', t['opts'], Object.keys(t['opts'] ?? {}));
+  if (!isJson(t['opts'])) bad(op, 'template.opts must be JSON, with no U+0000 or unpaired surrogate in its text');
   oneOf(op, 'overlap', s['overlap'], ['skip', 'queue', 'allow']);
   int(op, 'maxQueued', s['maxQueued'], 1, 1000);
   oneOf(op, 'paused', s['paused'], [true, false]);

@@ -135,6 +135,13 @@ export const adminGroup: ConformanceGroup = {
       await env.addJobs(s, 1);
     });
 
+    t.test('admin: redrive refuses a repeated id', async (env) => {
+      const s = env.scope();
+      const f = await claimed(env, s, { maxAttempts: 1 });
+      assert.ok((await env.store.fail(s, { id: f.job.id, token: f.token, error: 'e', deadLetter: {} })).ok);
+      await rejectsRequest(env.store.redrive(s, { ids: [f.job.id, f.job.id], limit: 2 }));
+    });
+
     t.test('admin: obliterate marker blocks every other write path', async (env) => {
       const s = env.scope();
       const now = await env.store.now();
