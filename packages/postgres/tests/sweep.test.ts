@@ -23,7 +23,7 @@ beforeAll(async () => {
   schema = freshSchema('sweep');
   s = `"${schema}"`;
   await migrate({ pool, schema });
-  store = new PostgresStore({ connectionString: url, schema, listen: false, clock: () => time, finalsTtlMs: 60_000 });
+  store = new PostgresStore({ connectionString: url, schema, listen: false, finalsTtlMs: 60_000, ...({ clock: () => time } as object) });
   await store.open();
 });
 
@@ -263,7 +263,7 @@ describe('sweep', () => {
       if (typeof args[0] === 'string') statements.push(args[0]);
       return original(...args);
     };
-    const own = new PostgresStore({ pool: spied, schema, listen: false, clock: () => time });
+    const own = new PostgresStore({ pool: spied, schema, listen: false, ...({ clock: () => time } as object) });
     await own.open();
     try {
       const sc = scope();

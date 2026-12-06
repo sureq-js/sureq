@@ -26,7 +26,7 @@ beforeAll(async () => {
   schema = freshSchema('add');
   s = `"${schema}"`;
   await migrate({ pool, schema });
-  store = new PostgresStore({ connectionString: url, schema, listen: false, wakeCoalesceMs: 0, clock: () => time });
+  store = new PostgresStore({ connectionString: url, schema, listen: false, wakeCoalesceMs: 0, ...({ clock: () => time } as object) });
   await store.open();
 });
 
@@ -40,7 +40,7 @@ afterAll(async () => {
 });
 
 async function another(clock?: () => number): Promise<PostgresStore> {
-  const x = new PostgresStore({ connectionString: url, schema, listen: false, wakeCoalesceMs: 0, ...(clock && { clock }) });
+  const x = new PostgresStore({ connectionString: url, schema, listen: false, wakeCoalesceMs: 0, ...(clock && ({ clock } as object)) });
   extra.push(x);
   await x.open();
   return x;

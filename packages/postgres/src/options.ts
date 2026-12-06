@@ -31,8 +31,6 @@ export interface PostgresStoreOptions {
   finalsTtlMs?: number;
   /** Called for each warning. Default: warnings are dropped. */
   onWarning?: (warning: PostgresStoreWarning) => void;
-  /** @internal Test-only: replaces the database clock. */
-  clock?: () => number;
 }
 
 /** The options with every default filled in. */
@@ -56,6 +54,7 @@ const KEYS = [
 ] as const;
 const LISTEN_KEYS = ['connectionString'] as const;
 const MAX_NAME_BYTES = 63;
+const SCHEMA_NAME = /^[A-Za-z_][A-Za-z0-9_$]*$/;
 
 /** The closest candidate within two edits, for "did you mean". */
 function closest(name: string, candidates: readonly string[]): string | undefined {
@@ -94,8 +93,13 @@ function unknownKeys(input: Record<string, unknown>, known: readonly string[], p
 }
 
 function truncateBytes(text: string, max: number): string {
-  let out = text;
-  while (Buffer.byteLength(out, 'utf8') > max) out = out.slice(0, -1);
+  let out = '';
+  let bytes = 0;
+  for (const ch of text) {
+    bytes += Buffer.byteLength(ch, 'utf8');
+    if (bytes > max) break;
+    out += ch;
+  }
   return out;
 }
 
@@ -120,9 +124,11 @@ export function resolveOptions(input: PostgresStoreOptions): ResolvedOptions {
     add('connectionString', 'invalid_type', 'connectionString must be a non-empty string');
   }
 
-  const schema = o['schema'] ?? 'sureq';
+  const schema = o['schema'] === undefined ? 'sureq' : o['schema'];
   if (typeof schema !== 'string') add('schema', 'invalid_type', 'schema must be a string');
-  else {
+  else if (!SCHEMA_NAME.test(schema)) {
+    add('schema', 'invalid_value', 'schema must be a plain identifier: letters, digits, _ and $, not starting with a digit');
+  } else {
     try {
       quoteIdent(schema);
     } catch (error) {
@@ -141,17 +147,18 @@ export function resolveOptions(input: PostgresStoreOptions): ResolvedOptions {
     listen = typeof cs === 'string' ? { connectionString: cs } : {};
   } else add('listen', 'invalid_type', 'listen must be a boolean or { connectionString }');
 
-  const integer = (key: string, fallback: number, min: number): number => {
-    const v = o[key] ?? fallback;
+  const integer = (key: string, fallback: number, min: number, max = Number.MAX_SAFE_INTEGER): number => {
+    const v = o[key] === undefined ? fallback : o[key];
     if (typeof v !== 'number' || !Number.isSafeInteger(v)) add(key, 'invalid_type', `${key} must be an integer`);
     else if (v < min) add(key, 'out_of_range', `${key} must be at least ${min}`);
+    else if (v > max) add(key, 'out_of_range', `${key} must be at most ${max}`);
     return v as number;
   };
   const statementTimeoutMs = integer('statementTimeoutMs', 30_000, 0);
-  const wakeCoalesceMs = integer('wakeCoalesceMs', 10, 0);
-  const finalsTtlMs = integer('finalsTtlMs', 600_000, 1);
+  const wakeCoalesceMs = integer('wakeCoalesceMs', 10, 0, 60_000);
+  const finalsTtlMs = integer('finalsTtlMs', 600_000, 60_000);
 
-  const applicationName = o['applicationName'] ?? `sureq:${hostname()}:${process.pid}`;
+  const applicationName = o['applicationName'] === undefined ? `sureq:${hostname()}:${process.pid}` : o['applicationName'];
   if (typeof applicationName !== 'string') add('applicationName', 'invalid_type', 'applicationName must be a string');
 
   for (const key of ['onWarning', 'clock'] as const) {

@@ -170,8 +170,6 @@ export class PostgresStore implements Store {
 // @public
 export interface PostgresStoreOptions {
     applicationName?: string;
-    // @internal
-    clock?: () => number;
     connectionString?: string;
     finalsTtlMs?: number;
     listen?: boolean | {

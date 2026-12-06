@@ -89,12 +89,12 @@ Your pool's transactions must run at `read committed`, the Postgres default. If 
 |---|---|---|
 | `connectionString` | | Where to connect. The store creates a pool and ends it on `close()`. |
 | `pool` | | A `pg` pool you own, in place of `connectionString`. |
-| `schema` | `'sureq'` | The schema the migrations created. |
+| `schema` | `'sureq'` | The schema the migrations created. A plain name: letters, digits, `_` and `$`, not starting with a digit, at most 63 bytes. |
 | `listen` | `true` | Wake-ups and cluster events through LISTEN/NOTIFY. `{ connectionString }` listens on a direct connection; `false` turns listening off. |
 | `statementTimeoutMs` | `30000` | Server-side limit of each statement on connections the store creates. `0` turns it off. |
-| `wakeCoalesceMs` | `10` | How long wake notifications are gathered into one. |
-| `applicationName` | `'sureq:<host>:<pid>'` | `application_name` of connections the store creates, as `pg_stat_activity` shows it. |
-| `finalsTtlMs` | `600000` | How long a finishing write stays repeatable after its job was deleted. Must exceed the longest lease. |
+| `wakeCoalesceMs` | `10` | How long wake notifications are gathered into one. `0` to `60000`. |
+| `applicationName` | `'sureq:<host>:<pid>'` | `application_name` of connections the store creates, as `pg_stat_activity` shows it. Cut at 63 bytes. |
+| `finalsTtlMs` | `600000` | How long a finishing write stays repeatable after its job was deleted. Must exceed the longest lease; at least `60000`. |
 | `onWarning` | dropped | Called with `{ code, message }` for something worth knowing that does not stop the store, such as `synchronous_commit = off`. |
 
 ## Listening, and `listen: false`

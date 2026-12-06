@@ -26,7 +26,7 @@ beforeAll(async () => {
   s = `"${schema}"`;
   await migrate({ pool, schema });
   store = new PostgresStore({ pool, schema, listen: false });
-  timed = new PostgresStore({ pool, schema, listen: false, clock: () => clockMs });
+  timed = new PostgresStore({ pool, schema, listen: false, ...({ clock: () => clockMs } as object) });
   await store.open();
   await timed.open();
 });

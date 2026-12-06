@@ -135,9 +135,35 @@ describe('lifecycle', () => {
       { applicationName: 3 },
       { clock: 1 },
       { onWarning: 'log' },
+      { statementTimeoutMs: null },
+      { wakeCoalesceMs: null },
+      { finalsTtlMs: null },
+      { schema: null },
+      { applicationName: null },
+      { schema: 'a"b' },
+      { schema: 'a\nb' },
+      { schema: 'a b' },
+      { wakeCoalesceMs: 60_001 },
+      { finalsTtlMs: 59_999 },
     ]) {
-      expect(() => new PostgresStore({ connectionString: url, ...bad } as never), JSON.stringify(bad)).toThrow(InvalidOptionError);
+      const [key] = Object.keys(bad);
+      const thrown = (() => {
+        try {
+          new PostgresStore({ connectionString: url, ...bad } as never);
+        } catch (e) {
+          return e;
+        }
+        return undefined;
+      })();
+      expect(thrown, JSON.stringify(bad)).toBeInstanceOf(InvalidOptionError);
+      expect((thrown as InvalidOptionError).issues.map((i) => i.path.split('.')[0]), JSON.stringify(bad)).toContain(key);
     }
+  });
+
+  it('options: an application name is cut on a character boundary', () => {
+    const o = resolveOptions({ connectionString: url, applicationName: 'x'.repeat(61) + '😀😀' });
+    expect(o.applicationName).toBe('x'.repeat(61));
+    expect(resolveOptions({ connectionString: url, applicationName: 'x'.repeat(60) + '😀' }).applicationName).toBe('x'.repeat(60));
   });
 
   it('pg: options take the documented defaults', () => {
@@ -172,15 +198,15 @@ describe('lifecycle', () => {
     }
   });
 
-  it('pg: the connection options escape spaces and backslashes in the schema name', () => {
-    expect(connectionParams(resolveOptions({ connectionString: url, schema: 'a b\\c' })).options).toBe(
-      '-c default_transaction_isolation=read\\ committed -c search_path="a\\ b\\\\c"',
+  it('pg: the connection options quote the schema name', () => {
+    expect(connectionParams(resolveOptions({ connectionString: url, schema: 'a_b$c' })).options).toBe(
+      '-c default_transaction_isolation=read\\ committed -c search_path="a_b$c"',
     );
   });
 
   it('pg: now() reads the database clock, or the test clock when one is given', async () => {
     const real = new PostgresStore({ pool, schema, listen: false });
-    const fake = new PostgresStore({ pool, schema, listen: false, clock: () => 1_700_000_000_123 });
+    const fake = new PostgresStore({ pool, schema, listen: false, ...({ clock: () => 1_700_000_000_123 } as object) });
     await real.open();
     await fake.open();
     try {

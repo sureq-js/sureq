@@ -25,7 +25,7 @@ beforeAll(async () => {
   schema = freshSchema('fenced');
   s = `"${schema}"`;
   await migrate({ pool, schema });
-  store = new PostgresStore({ connectionString: url, schema, listen: false, wakeCoalesceMs: 0, clock: () => time, finalsTtlMs: FINALS_TTL });
+  store = new PostgresStore({ connectionString: url, schema, listen: false, wakeCoalesceMs: 0, finalsTtlMs: FINALS_TTL, ...({ clock: () => time } as object) });
   await store.open();
 });
 
@@ -241,7 +241,7 @@ describe('fenced writes', () => {
 
   it('pg: renew and setProgress do not change updated_at; setProgress is a HOT update', async () => {
     const own = new pg.Pool({ connectionString: url, max: 1 });
-    const st = new PostgresStore({ pool: own, schema, listen: false, clock: () => time });
+    const st = new PostgresStore({ pool: own, schema, listen: false, ...({ clock: () => time } as object) });
     await st.open();
     try {
       const sc = scope();

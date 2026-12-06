@@ -128,7 +128,7 @@ describe('notify', () => {
 
   it('pg: an immediate retry, a release and sweep to waiting, a redrive and a resume each wake; other writes do not', async () => {
     let time = 1_700_000_000_000;
-    const store = await open({ wakeCoalesceMs: 0, clock: () => time });
+    const store = await open({ wakeCoalesceMs: 0, ...({ clock: () => time } as object) });
     const sc = scope();
     const raw = await rawListen(sc);
     const req = (): ClaimRequest => ({ workerId: 'w', limit: 1, leaseMs: 1000, claimId: randomUUID() });

@@ -23,7 +23,7 @@ beforeAll(async () => {
   schema = freshSchema('claim');
   s = `"${schema}"`;
   await migrate({ pool, schema });
-  store = new PostgresStore({ connectionString: url, schema, listen: false, wakeCoalesceMs: 0, clock: () => time });
+  store = new PostgresStore({ connectionString: url, schema, listen: false, wakeCoalesceMs: 0, ...({ clock: () => time } as object) });
   await store.open();
 });
 
