@@ -239,7 +239,7 @@ async function obliteratePage(
       SELECT count(*)::int AS n FROM del`,
     [ctx.finalsTtlMs, req.limit],
   );
-  const removed = Number(page.rows[0]?.['n'] ?? 0);
+  let removed = Number(page.rows[0]?.['n'] ?? 0);
   const more = async (superseded: boolean): Promise<boolean> =>
     (await client.query(
       `SELECT EXISTS (SELECT 1 FROM ${jobs} WHERE namespace = $1 AND queue = $2 AND ${superseded ? '' : 'NOT '}superseded) AS more`,
@@ -248,11 +248,12 @@ async function obliteratePage(
   let done = false;
   if (!(await more(false))) {
     // the superseded records go once no live job is left; their tombstones were written when they were superseded
-    await client.query(
+    const old = await client.query(
       `DELETE FROM ${jobs} WHERE seq IN (
         SELECT seq FROM ${jobs} WHERE namespace = $1 AND queue = $2 AND superseded LIMIT $3::int FOR UPDATE)`,
       [...key, req.limit],
     );
+    removed += old.rowCount ?? 0;
     if (!(await more(true))) {
       await client.query(`DELETE FROM ${ts(ctx.schema, 'schedules')} WHERE namespace = $1 AND queue = $2`, key);
       await client.query(`DELETE FROM ${queues} WHERE namespace = $1 AND queue = $2`, key);

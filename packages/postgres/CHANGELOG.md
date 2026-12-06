@@ -61,3 +61,4 @@ First release of the Postgres store.
   add to a brand-new queue can fail once with a retryable `StoreUnavailableError` (40001); run the transaction
   again. A job's change order is set at insert, so a transaction that commits late can be missed by the
   change-feed polling fallback after its lookback window; NOTIFY delivery and claiming are not affected.
+- `obliterate` counts the superseded records it deletes, so a queue that reused one id more times than the page size can be obliterated. Before, a page that removed only superseded records threw "obliterate removed nothing and is not done". The `removed` total now includes those records.

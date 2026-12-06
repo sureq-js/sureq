@@ -200,7 +200,7 @@ describe('queue-level operations', () => {
       (await pool.query(`SELECT obliterating FROM ${s}.queues WHERE namespace = $1 AND queue = $2`, [sc.namespace, sc.queue])).rows[0]?.obliterating;
     expect(await store.obliterate(sc, { limit: 2 })).toEqual({ removed: 2, done: false });
     expect(await marker()).toBe(true);
-    expect(await store.obliterate(sc, { limit: 2 })).toEqual({ removed: 1, done: true });
+    expect(await store.obliterate(sc, { limit: 2 })).toEqual({ removed: 2, done: true });
     expect(await marker()).toBeUndefined();
     const left = await pool.query(`SELECT count(*)::int AS n FROM ${s}.jobs WHERE namespace = $1 AND queue = $2`, [sc.namespace, sc.queue]);
     expect(left.rows[0].n).toBe(0);
