@@ -1,5 +1,5 @@
 import { InvalidTransactionError, StoreError, StoreUnavailableError, isSureQError } from '@sureq/core';
-import { SQLSTATE, SQLSTATE_CLASS } from './sql/codes.js';
+import { SQLSTATE, SQLSTATE_CLASS, TRANSIENT_CODES } from './sql/codes.js';
 import { isConflict } from './sql/query.js';
 
 const SOCKET_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'ENOTFOUND', 'EAI_AGAIN', 'ECONNABORTED']);
@@ -96,12 +96,13 @@ export function mapPgError(err: unknown, operation: string, sent: boolean, detai
       ...extra,
     });
   }
-  if (isConflict(err)) {
-    // The statement or transaction was rolled back whole, and already tried twice (see sql/query.ts): transient.
-    return new StoreUnavailableError(`Transaction conflict during ${operation} (${code}); it can be retried`, {
+  if (isConflict(err)) return conflictError(err, operation, extra);
+  if (code !== undefined && TRANSIENT_CODES.has(code)) {
+    // The server is up; this call failed, and a later one can get past it. A plain StoreError, so it is no outage.
+    return new StoreError(`The store failed during ${operation} (${code}); it can be retried`, {
       operation,
       retryable: true,
-      outcomeUnknown: false,
+      outcomeUnknown: sent,
       cause: err,
       ...extra,
     });
@@ -116,6 +117,21 @@ export function mapPgError(err: unknown, operation: string, sent: boolean, detai
   return new StoreError(`The store failed during ${operation}${code ? ` (${code})` : ''}`, {
     operation,
     retryable: false,
+    outcomeUnknown: false,
+    cause: err,
+    ...extra,
+  });
+}
+
+/**
+ * A conflict with concurrent writes: the statement or transaction was rolled back whole after its tries (see
+ * sql/query.ts), so nothing was kept. Contention, not an outage: a plain retryable StoreError.
+ */
+export function conflictError(err: unknown, operation: string, extra: { details?: Record<string, unknown> } = {}): StoreError {
+  const code = field(err, 'code');
+  return new StoreError(`Transaction conflict during ${operation}${code ? ` (${code})` : ''}; it can be retried`, {
+    operation,
+    retryable: true,
     outcomeUnknown: false,
     cause: err,
     ...extra,

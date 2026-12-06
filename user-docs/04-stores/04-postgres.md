@@ -141,6 +141,12 @@ const store = new PostgresStore({ pool, listen: { connectionString: process.env.
 
 Adding jobs with `transaction` works through the pooler in both modes: the add runs inside your own transaction.
 
+## Errors
+
+A lost connection, or a server that is restarting, failing over or out of connection slots, is a `StoreUnavailableError`: the queue reconnects. Other passing failures are a retryable `StoreError` (`retryable: true`), and the queue stays connected: a statement that ran past `statementTimeoutMs`, a deadlock or serialization failure the store already tried again, a full disk, or an idle timeout. Workers repeat their finishing writes on these by themselves.
+
+Under heavy contention on one job id, a plain `add()` can reject with a retryable `StoreError`. Add it again; an add with the same id stays safe to repeat.
+
 ## What the store adds
 
 - [Cluster events](../02-guides/17-cluster-events.md): hear what happens to a queue's jobs on every pod.

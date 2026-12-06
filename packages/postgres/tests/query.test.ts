@@ -23,7 +23,7 @@ function fakePool(failures: number, code: string, rows: Record<string, unknown>[
 const scope = { namespace: 'ns', queue: 'q' };
 
 describe('conflict retry', () => {
-  it('pg: a serialization failure or deadlock is tried once more inside the adapter', async () => {
+  it('pg: a serialization failure or deadlock is tried again inside the adapter', async () => {
     for (const code of ['40001', '40P01']) {
       const once = fakePool(1, code, [{ x: 1 }]);
       expect((await query(once.pool, 'SELECT 1')).rows).toEqual([{ x: 1 }]);
@@ -35,21 +35,23 @@ describe('conflict retry', () => {
     }
   });
 
-  it('pg: a second conflict surfaces as a transient StoreUnavailableError without the driver message', async () => {
+  it('pg: the last conflict surfaces as a retryable StoreError without the driver message', async () => {
     for (const code of ['40001', '40P01']) {
       const read = fakePool(5, code);
       const e = await counts({ pool: read.pool, schema: 's' }, scope).catch((x: unknown) => x);
-      expect(read.calls()).toBe(2);
-      expect(e).toBeInstanceOf(StoreUnavailableError);
-      expect((e as StoreUnavailableError).retryable).toBe(true);
-      expect((e as StoreUnavailableError).outcomeUnknown).toBe(false);
+      expect(read.calls()).toBe(4);
+      expect(e).toBeInstanceOf(StoreError);
+      expect(e).not.toBeInstanceOf(StoreUnavailableError);
+      expect((e as StoreError).retryable).toBe(true);
+      expect((e as StoreError).outcomeUnknown).toBe(false);
       expect((e as Error).message).not.toMatch(/secret|SELECT/);
       // a write: rolled back whole, so its outcome is known
       const write = fakePool(5, code);
       const w = await complete({ pool: write.pool, schema: 's', finalsTtlMs: 1000 }, scope, { id: 'a', token: 1, result: null }).catch((x: unknown) => x);
-      expect(write.calls()).toBe(2);
-      expect(w).toBeInstanceOf(StoreUnavailableError);
-      expect((w as StoreUnavailableError).outcomeUnknown).toBe(false);
+      expect(write.calls()).toBe(4);
+      expect(w).toBeInstanceOf(StoreError);
+      expect(w).not.toBeInstanceOf(StoreUnavailableError);
+      expect((w as StoreError).outcomeUnknown).toBe(false);
     }
   });
 

@@ -91,10 +91,10 @@ describe('mapPgError', () => {
     // matched by the exact message only
     expect(mapPgError(new globalThis.Error('Cannot use a pool after calling end on the pool!'), 'complete', true)).not.toBeInstanceOf(StoreUnavailableError);
   });
-  it('maps serialization failures and deadlocks to a transient StoreUnavailableError whose outcome is known', () => {
+  it('maps serialization failures and deadlocks to a retryable StoreError whose outcome is known', () => {
     for (const code of ['40001', '40P01']) {
-      const e = mapPgError(pgError(code), 'complete', true) as StoreUnavailableError;
-      expect(e).toBeInstanceOf(StoreUnavailableError);
+      const e = mapPgError(pgError(code), 'complete', true) as StoreError;
+      expect(e).not.toBeInstanceOf(StoreUnavailableError);
       expect(e.retryable).toBe(true);
       expect(e.outcomeUnknown).toBe(false);
     }

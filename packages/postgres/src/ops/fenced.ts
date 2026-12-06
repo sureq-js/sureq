@@ -1,6 +1,6 @@
 import { QueueObliteratingError, StoreRequestError } from '@sureq/core';
 import type { RenewRequest, RenewResult, Scope, SetProgressRequest, SetProgressResult } from '@sureq/core';
-import { mapPgError } from '../errors.js';
+import { conflictError, mapPgError } from '../errors.js';
 import { EVENTED, eventCte, progressText } from '../events.js';
 import { channelName } from '../sql/ident.js';
 import { query } from '../sql/query.js';
@@ -124,7 +124,8 @@ function lostKeyRace(error: unknown): boolean {
 
 /**
  * Runs a write built by `build` (rebuilt for each try) and returns its rows. A statement that re-takes a singleton key
- * can lose it to a write that committed after its snapshot; that statement wrote nothing, so it is tried again.
+ * can lose it to a write that committed after its snapshot; that statement wrote nothing, so it is tried again, and
+ * after the last try it is reported as a retryable conflict.
  */
 export async function runKeyed(ctx: ReadContext, op: string, build: () => { sql: string; params: unknown[] }): Promise<Row[]> {
   for (let attempt = 1; ; attempt++) {
@@ -132,7 +133,10 @@ export async function runKeyed(ctx: ReadContext, op: string, build: () => { sql:
     try {
       return (await query(ctx.pool, sql, params)).rows;
     } catch (error) {
-      if (attempt < 3 && lostKeyRace(error)) continue;
+      if (lostKeyRace(error)) {
+        if (attempt < 3) continue;
+        throw conflictError(error, op);
+      }
       throw mapPgError(error, op, true);
     }
   }

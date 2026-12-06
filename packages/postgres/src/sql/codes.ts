@@ -14,7 +14,24 @@ export const SQLSTATE = {
   CRASH_SHUTDOWN: '57P02',
   CANNOT_CONNECT_NOW: '57P03',
   TOO_MANY_CONNECTIONS: '53300',
+  IDLE_IN_TRANSACTION_TIMEOUT: '25P03',
+  DISK_FULL: '53100',
+  IDLE_SESSION_TIMEOUT: '57P05',
+  DATABASE_DROPPED: '57P04',
 } as const;
+
+/**
+ * Failures of one call that a later call can get past: a statement timeout (outside a caller's transaction), an idle
+ * timeout of the session or its transaction, a full disk, or a database dropped under the connection. The server is up,
+ * so they are not an outage.
+ */
+export const TRANSIENT_CODES = new Set<string>([
+  SQLSTATE.QUERY_CANCELED,
+  SQLSTATE.IDLE_IN_TRANSACTION_TIMEOUT,
+  SQLSTATE.DISK_FULL,
+  SQLSTATE.IDLE_SESSION_TIMEOUT,
+  SQLSTATE.DATABASE_DROPPED,
+]);
 
 /** SQLSTATE classes: the first two characters of a code. */
 export const SQLSTATE_CLASS = { CONNECTION_EXCEPTION: '08', INTEGRITY_CONSTRAINT_VIOLATION: '23' } as const;

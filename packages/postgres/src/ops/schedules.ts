@@ -32,7 +32,7 @@ const MAX_TRIES = 5;
 
 /**
  * Runs `work` in one `READ COMMITTED` transaction on a pool client that is released on every path. A serialization
- * failure or deadlock is tried once more (`retryConflict`); a unique-index conflict with a concurrent add, a few times.
+ * failure or deadlock is tried again (`retryConflict`); a unique-index conflict with a concurrent add, a few times.
  */
 export async function inTransaction<T>(ctx: ScheduleContext, op: string, work: (client: pg.PoolClient) => Promise<T>): Promise<T> {
   for (let attempt = 1; ; attempt++) {
