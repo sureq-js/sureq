@@ -463,6 +463,7 @@ const workers = await queue.getWorkers({ includeStale: true })
 ```
 
 - `ready` resolves once the store is open and answers. It rejects with `StoreNotReadyError` after `timeoutMs` (default `'30s'`).
+- With cluster listeners (or `events.subscribe: true`), `ready` also waits until they hear events: the subscription is connected, or the queue has fallen back to polling. This counts against the same `timeoutMs`.
 - `health` never rejects. Its store check is bounded by `timeoutMs` (default `2000`).
 - `getWorkers` lists live workers of this queue from every pod; `includeStale` (default `false`) adds the ones not heard from.
 - Details: [Health and metrics](11-health-and-metrics.md).
