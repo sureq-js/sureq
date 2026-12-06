@@ -60,7 +60,7 @@ A job that already started is never replaced or merged. The add then reports `ig
 `uniqueWhile`:
 
 - `'pending'`: the id is held while the job is waiting, delayed or active. Once it finishes, a new job may take the id.
-- `'retained'`: the id is held until the job is deleted, by retention or by `remove`. Such jobs are kept for `retention.retainedAge` (default 7 days) unless a rule gives an age.
+- `'retained'`: the id is held until the job is deleted, by retention or by `remove`. Such jobs are kept for `retention.retainedAge` (default 7 days) unless a rule gives an age. A queue `retention` of keep none or a count is accepted with `uniqueWhile: 'retained'` and skipped for these jobs; keep none on the job itself is refused.
 
 `singletonKey`: while another job holds the key, the add returns that job (`by: 'singletonKey'`). The key is free again once the holder starts.
 
@@ -83,7 +83,7 @@ await queue.add(data, { transaction: client })
 | `delay` | `Duration` | `0` | Wait this long before the job can run. At most 100 years. |
 | `runAt` | `Date \| number` | none | Run at this time (a `Date` or epoch ms). A past time runs now. |
 | `priority` | `number` | `0` | Higher runs first. A whole number from -2147483648 to 2147483647. |
-| `first` | `boolean` | `false` | Put the job at the front of its priority level. |
+| `first` | `boolean` | `false` | Put the job at the front of its priority level. No effect when the queue uses `order: 'lifo'`, where the newest job already runs first. |
 
 ```ts
 await queue.add(data, { delay: '10m' })

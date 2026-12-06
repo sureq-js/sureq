@@ -53,8 +53,11 @@ The store contract grows with fields and rules that later features and database 
 - `getJobs` and `getDeadLetters` list a job whose stored data, result or error cannot be deserialized with that field empty (`data: null`) instead of failing the whole page. Such a job is dead-lettered with a `DESERIALIZATION_FAILED` error, so it can now be listed and removed. `getJob` still throws `DeserializationError` for it.
 - A queue that sets both `retention.failed` and `deadLetter.keep` no longer logs the warning that dead letters are kept until `deadLetter.keep` is set.
 - `MemoryStore` stores a job that fails with `retryInMs: 0` as `waiting`, as it does for a release that is due at once, so its store event's `to` and its change-feed state match a database store's.
+- `new Queue` refuses a `pollMin` above `pollMax` with `InvalidOptionError`, as it does for `reconnect`. Before, the queue was built and every `process()` threw. The default `pollMax` (5 s) counts: a queue `pollMin` above 5 s needs its own `pollMax`.
 
 **Docs**
+- Under `order: 'lifo'`, `first: true` has no effect: the newest job already runs first.
+- A queue `retention` of keep none or a count is accepted with `uniqueWhile: 'retained'`; jobs that hold their id skip those rules and are kept for `retainedAge`.
 - `FinishedTimeoutError.state` is the state the call last read, up to one `finishedPollMs` period old; the guide says to read the job when the current state matters.
 - For a job added with `transaction`, attach `job.on` and call `job.finished()` after the transaction commits. Before the commit, core reads the job through the store's own connections, which cannot see it yet: `job.finished()` may reject `JobNotFoundError` or settle after the commit, depending on timing, and `job.on` handlers may be dropped. The transactional-enqueue guide, the skill's outbox recipe and the TSDoc of `job.on`, `job.finished`, `AddOptions.transaction` and `BulkOptions.transaction` say so.
 - The TSDoc of `StoreCapabilities.externalTransaction` describes what the flag means instead of calling it reserved.

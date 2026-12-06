@@ -125,6 +125,8 @@ export class Queue<D = unknown, R = unknown, Names extends NameMap = Record<stri
 
   constructor(name: string, opts?: QueueOptions<D>) {
     const resolved = resolveQueueOptions(name, opts);
+    // The pair rule on the queue's own values and the defaults, so a queue no worker could use is refused now.
+    resolvePolling(resolved, {}, `Queue "${name}"`);
     super(name, resolved, resolved.store ?? new MemoryStore(), resolved.store === undefined, 'queue');
     const { client, scope, logger } = this.shared;
     const statsCache = new StatsCache(() => client.call('stats', scope, {}));

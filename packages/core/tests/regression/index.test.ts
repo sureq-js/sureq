@@ -87,6 +87,7 @@ const EXTRA: Array<[name: string, file: string]> = [
   ['regression: producer.ready() ends a start-up outage; add() and health() work at once', 'ready-ends-outage.test.ts'],
   ['regression: an unknown option is an InvalidOptionError', 'console-logger-level.test.ts'],
   ['regression: the documented two-argument form keeps name Error', 'serialize-error-unreadable-message.test.ts'],
+  ['regression: a queue whose pollMin exceeds its pollMax is refused at construction', 'queue-poll-range.test.ts'],
 ];
 
 describe('regression index', () => {

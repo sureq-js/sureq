@@ -60,7 +60,7 @@ new Queue('emails', { onDisconnected: 'wait', maxBufferedAdds: 5000 })
 | `id` | `(data: D) => string` | none: a UUIDv7 per job | Makes the job id from the data, for adds without their own `id`. Must be synchronous. |
 | `onDuplicate` | `DuplicateRule<D>` | `'ignore'` | What `add` does when the id is taken. See [Job options](02-job-options.md#duplicates). |
 | `uniqueWhile` | `'pending' \| 'retained'` | `'pending'` | How long a job holds its id. See [Job options](02-job-options.md#duplicates). |
-| `order` | `'fifo' \| 'lifo'` | `'fifo'` | Claim order among jobs of equal priority. |
+| `order` | `'fifo' \| 'lifo'` | `'fifo'` | Claim order among jobs of equal priority. Under `'lifo'` a job's `first` has no effect: the newest job already runs first. |
 | `filter` | `FilterFn<D>` | none | Checks every add before it is stored. A rejection throws `JobRejectedError`. |
 | `filterTimeoutMs` | `number` | `5000` | Longest the filter may take, in ms. Past it the add fails with `FilterError`. |
 | `maxPayloadBytes` | `number` | `1048576` (1 MiB) | Largest job data, in UTF-8 bytes of its JSON. A larger add throws `PayloadTooLargeError`. |
@@ -127,7 +127,7 @@ All polling options are worker defaults. See [Worker options](04-worker-options.
 | Name | Type | Default | Meaning |
 |---|---|---|---|
 | `pollMin` | `Duration` | `100` ms | Shortest wait between claims. |
-| `pollMax` | `Duration` | `'5s'` | Longest wait while idle. |
+| `pollMax` | `Duration` | `'5s'` | Longest wait while idle. At least `pollMin`, the default included: `new Queue` refuses a `pollMin` above it. |
 | `pollFactor` | `number` | `2` | Growth of the wait after each empty claim. Above 1. |
 | `pollJitter` | `number` | `0.2` | Random spread of each wait, 0 to 1. |
 | `notify` | `boolean` | `true` | Wake on the store's change notifications, when the store has them. |
@@ -254,7 +254,7 @@ new Queue('emails', { deadLetter: { keep: { age: '30d' } } })
 | `interval` | `Duration` | `'60s'` | How often the cleanup pass runs, at most once per worker `sweepInterval`. |
 | `pageSize` | `number` | `500` | Jobs deleted per store call, 1 to 5000. |
 | `resultGrace` | `Duration` | `'30s'` | How long a "keep none" job stays readable. `0` deletes it as it finishes. A count (`n` or `{ count }`) also spares jobs finished within it, so a burst can stay above the count for this long. |
-| `retainedAge` | `Duration` | `'7d'` | Age kept for jobs added with `uniqueWhile: 'retained'` when no rule gives one. |
+| `retainedAge` | `Duration` | `'7d'` | Age kept for jobs added with `uniqueWhile: 'retained'` when no rule gives one. Keep none and counts are not ages: such jobs skip those rules and are kept for `retainedAge`. |
 
 ```ts
 new Queue('emails', { retention: { completed: 100 } })
