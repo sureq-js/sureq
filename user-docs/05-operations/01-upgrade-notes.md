@@ -23,6 +23,12 @@ Rolling pods first and migrating afterwards is the wrong order: the new pods ref
 
 To start on Postgres, see [Postgres](../04-stores/04-postgres.md). The store contract is now frozen at `contractVersion` 1, which does not change, so a 1.0 store adapter still loads on 1.1.
 
+The 1.1 option types are stricter, so some TypeScript code that compiled on 1.0 fails to compile. Nothing changes at run time. To fix it:
+
+- `interface X extends AddOptions` becomes `interface X extends AddJobOptions`.
+- A wrapper parameter typed `Omit<AddOptions, …>` or `Pick<AddOptions, 'delay' | 'runAt'>` and passed on to `add` becomes `AddOptions`, or `AddJobOptions & AddTiming`.
+- An options variable whose own type has both an optional `delay` and an optional `runAt` becomes `AddOptions`.
+
 ## Mixed-version pods
 
 During a rolling deploy, old and new pods share one store for a while. That works between adjacent releases: the same major version, and minor versions at most one apart. The patch number does not matter. So 1.0 and 1.1 can share a store, but 1.0 and 1.2 should not.
