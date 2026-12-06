@@ -49,6 +49,7 @@ The store contract grows with fields and rules that later features and database 
 - `logger: null` and `retention: null` are an `InvalidOptionError`. Before, `null` was read as the default.
 - A `backoffStrategies` name must be 1 to 64 characters, the same rule as `backoff.type`; an empty or longer name is an `InvalidOptionError`. Before, it was accepted but could never be used.
 - `retention.byName.<name>.failed` set to keep none while dead letters are on is an `InvalidOptionError`, as the queue-wide `retention.failed` already was.
+- The option types now refuse at compile time what `add` and `upsertSchedule` refuse at run time: a bare number other than `0` in a job's `keep` (`JobKeep` takes `true`, `false`, `0`, a duration string or `{ age }`), `delay` together with `runAt` (`AddOptions` is now `AddJobOptions & AddTiming`), and schedule template data that does not match the queue's data type (`upsertSchedule<T extends D>`). Under `exactOptionalPropertyTypes`, every top-level `QueueOptions` field, `alerts.interval`, the `alerts` rules and each `keep` outcome accept an explicit `undefined`, which the runtime already read as not given.
 
 **Fixed**
 - `InvalidTransactionError` has `retryable: false` and `outcomeUnknown: false`, as the errors reference says. Before, both were `undefined`.

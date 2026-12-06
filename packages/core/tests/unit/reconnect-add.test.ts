@@ -234,6 +234,7 @@ describe('reconnect: add during an outage', () => {
   it('reconnect: an add with invalid options fails with InvalidOptionError at once during an outage', async () => {
     const { q, ctl } = await downQueue({ onDisconnected: 'wait' });
     await expect(q.add(1, { priority: 1.5 })).rejects.toMatchObject({ code: 'INVALID_OPTION' });
+    // @ts-expect-error: the types refuse delay with runAt too
     await expect(q.add(1, { delay: '1s', runAt: 5 })).rejects.toMatchObject({ code: 'INVALID_OPTION' });
     expect(q.internals.addGate.buffered).toBe(0);
     expect(ctl.calls).toEqual([]);

@@ -6,7 +6,7 @@ import type { Jsonify } from '../serialize/jsonify.js';
 import type { Logger } from '../logger/logger.js';
 import { buildNewJob } from '../queue/add.js';
 import type { QueueInternals } from '../queue/queue.js';
-import { jobNameIssue, resolveJobOptions, type AddOptions, type ResolvedQueueOptions } from '../queue/options.js';
+import { jobNameIssue, resolveJobOptions, type AddJobOptions, type ResolvedQueueOptions } from '../queue/options.js';
 import { byteLength, serializeValue } from '../serialize/value.js';
 import type { StoreClient } from '../store/client.js';
 import type { NewJob, NewSchedule, OverlapPolicy, ScheduleRecord, Scope } from '../store/contract.js';
@@ -23,7 +23,7 @@ export interface ScheduleTemplate<D = unknown> {
   /** The job data each tick inserts. */
   data: D;
   /** Any `add` option except those the schedule owns, `singletonKey` and `idempotencyKey` (one per job, not per schedule), and `transaction`. */
-  opts?: Omit<AddOptions<D>, 'id' | 'delay' | 'runAt' | 'onDuplicate' | 'uniqueWhile' | 'singletonKey' | 'idempotencyKey' | 'transaction'>;
+  opts?: Omit<AddJobOptions<D>, 'id' | 'onDuplicate' | 'uniqueWhile' | 'singletonKey' | 'idempotencyKey' | 'transaction'>;
 }
 
 /** A schedule as `upsertSchedule` takes it. */

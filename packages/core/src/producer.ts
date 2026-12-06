@@ -57,7 +57,7 @@ export type { JobState } from './job/states.js';
 export type { JobProgress, ProgressObject } from './job/progress.js';
 export type { AttemptPage, AttemptRecord } from './history/attempts.js';
 export type { RedriveOptions, RedriveSummary } from './admin/redrive.js';
-export type { AddOptions, BulkOptions, DuplicateRule } from './queue/options.js';
+export type { AddJobOptions, AddOptions, AddTiming, BulkOptions, DuplicateRule } from './queue/options.js';
 export type { Keep, JobKeep, RetentionOptions, RetentionPolicies } from './retention/policy.js';
 export type { FilterContext, FilterFn, FilterVerdict } from './queue/filter.js';
 export type { BackoffFn, BackoffSpec, StoredBackoff, Jitter } from './retry/backoff.js';

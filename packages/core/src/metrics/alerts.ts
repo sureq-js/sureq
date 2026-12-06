@@ -25,11 +25,11 @@ export interface AlertEvent {
 /** Threshold rules, each with its own resolve level (default: its fire level). */
 export interface AlertRules {
   /** Waiting jobs. */
-  depth?: { above: number; resolveBelow?: number };
+  depth?: { above: number; resolveBelow?: number } | undefined;
   /** Age of the oldest waiting job that is not blocked, in ms. */
-  age?: { aboveMs: number; resolveBelowMs?: number };
+  age?: { aboveMs: number; resolveBelowMs?: number } | undefined;
   /** `failed / (completed + failed)` over this pod's metrics window, once at least `minJobs` (default 10) finished. */
-  failureRate?: { above: number; resolveBelow?: number; minJobs?: number };
+  failureRate?: { above: number; resolveBelow?: number; minJobs?: number } | undefined;
 }
 export interface ResolvedAlerts {
   intervalMs: number;

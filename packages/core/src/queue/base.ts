@@ -457,7 +457,7 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
    * `unchanged`, or `stale` when a higher `version` is stored. The template is frozen here; queue defaults apply
    * when a job is made. Throws InvalidOptionError before any store call, ScheduleConflictError when writes keep racing.
    */
-  upsertSchedule<T = D>(key: string, def: ScheduleDefinition<T>): Promise<UpsertResult<T>> {
+  upsertSchedule<T extends D = D>(key: string, def: ScheduleDefinition<T>): Promise<UpsertResult<T>> {
     if (this.#stopping) return Promise.reject(this.#closedError());
     return this.#schedules.upsert(key, def);
   }

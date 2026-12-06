@@ -32,109 +32,109 @@ export const DUPLICATE_RULES = ['ignore', 'replace', 'reject'] as const;
 /** Every queue option. */
 export interface QueueOptions<D = unknown> extends TimeoutOptions, ShutdownOptions {
   /** Job id from the data, for every add without its own `id`; synchronous. Default: a UUIDv7. */
-  id?: (data: D) => string;
+  id?: ((data: D) => string) | undefined;
   /** Default duplicate rule. Default `'ignore'`. */
-  onDuplicate?: DuplicateRule<D>;
+  onDuplicate?: DuplicateRule<D> | undefined;
   /** Judges every add before it is stored: accept, or reject with a reason (JobRejectedError). A throw or a bad verdict is a FilterError. */
-  filter?: FilterFn<D>;
+  filter?: FilterFn<D> | undefined;
   /** Longest the filter may take before the add fails with FilterError (`timedOut`). Integer ms. Default 5000. */
-  filterTimeoutMs?: number;
+  filterTimeoutMs?: number | undefined;
   /** How long a job keeps its id: while `'pending'` (default) or until removed (`'retained'`). */
-  uniqueWhile?: 'pending' | 'retained';
+  uniqueWhile?: 'pending' | 'retained' | undefined;
   /**
    * Any object implementing the store contract, shareable between queues. Default: a private MemoryStore owned by this queue.
    * @public
    */
-  store?: Store;
+  store?: Store | undefined;
   /** Isolates apps or environments sharing one store. Default `'default'`. */
-  namespace?: string;
+  namespace?: string | undefined;
   /** Defaults applied to every `add`. */
-  defaultJobOptions?: JobDefaults;
+  defaultJobOptions?: JobDefaults | undefined;
   /** Claim order among equal priorities. Default `'fifo'`. */
-  order?: 'fifo' | 'lifo';
+  order?: 'fifo' | 'lifo' | undefined;
   /** Largest serialized job data, in UTF-8 bytes. Default 1 MiB. */
-  maxPayloadBytes?: number;
+  maxPayloadBytes?: number | undefined;
   /** Largest serialized handler result, in UTF-8 bytes. Default 1 MiB. */
-  maxResultBytes?: number;
+  maxResultBytes?: number | undefined;
   /** Most inputs in one `addBulk` call. Default 1000. */
-  maxBulkSize?: number;
+  maxBulkSize?: number | undefined;
   /** Cap on a stored serialized error, in bytes. Default 16 384, minimum 512. */
-  maxErrorBytes?: number;
+  maxErrorBytes?: number | undefined;
   /** Keep stack traces in stored errors. Default true. */
-  storeStacks?: boolean;
+  storeStacks?: boolean | undefined;
   /** Default: console at `warn`; `false` disables logging. */
-  logger?: Logger | false;
+  logger?: Logger | false | undefined;
   /** Default polling for this queue's workers; each worker may override. */
-  pollMin?: Duration;
+  pollMin?: Duration | undefined;
   /** Longest wait between claims while idle. Default 5 s. */
-  pollMax?: Duration;
+  pollMax?: Duration | undefined;
   /** Growth of the wait per empty claim; above 1. Default 2. */
-  pollFactor?: number;
+  pollFactor?: number | undefined;
   /** Random spread of each wait, 0 to 1. Default 0.2. */
-  pollJitter?: number;
+  pollJitter?: number | undefined;
   /** Wake on the store's change notifications when it has them. Default true. */
-  notify?: boolean;
+  notify?: boolean | undefined;
   /** Default lease length for this queue's workers. Default 30 s; 1 s to 1 d. */
-  leaseDuration?: Duration;
+  leaseDuration?: Duration | undefined;
   /** Lease length per job name; same range. */
-  leaseDurationByName?: Record<string, Duration>;
+  leaseDurationByName?: Record<string, Duration> | undefined;
   /** Lease expiries (crashed or stalled workers) after which a job is failed with PoisonPillError. Default 3. */
-  maxCrashes?: number;
+  maxCrashes?: number | undefined;
   /**
    * How the store is probed while it is unreachable: `min(maxDelay, initialDelay * factor^n)` ± `jitter`.
    * One schedule per store object; the first queue on it sets it. Default `{ initialDelay: 100, maxDelay: 30_000, factor: 2, jitter: 0.2 }`.
    */
-  reconnect?: ReconnectOptions;
+  reconnect?: ReconnectOptions | undefined;
   /**
    * Cluster events. `publish` (default true) makes this store object tell other pods about job changes; one value per store
    * object, so a second queue or producer on it with another value throws. `subscribe` (default `'auto'`) turns on listening;
    * `pollIntervalMs` (default 2 s, at least 250 ms) is how often a store without live events is asked for changes;
    * `progressThrottleMs` (default 1 s) is the least time between two progress events of one job.
    */
-  events?: EventsOptions;
+  events?: EventsOptions | undefined;
   /** `add` while the store is unreachable: `'reject'` at once (default) or `'wait'` in a bounded buffer. */
-  onDisconnected?: 'reject' | 'wait';
+  onDisconnected?: 'reject' | 'wait' | undefined;
   /** Longest an add waits for the store to come back. Default 10 s. */
-  maxWait?: Duration;
+  maxWait?: Duration | undefined;
   /**
    * Longest one store call may take before it fails with a retryable StoreUnavailableError (outcome unknown for a write)
    * and the store counts as unreachable; a late answer is ignored. At least 1 ms; to effectively disable it, give a large value.
    * One deadline per store object: the first queue or producer on it sets it, until the last one closes. Default 30 s.
    */
-  storeCallTimeout?: Duration;
+  storeCallTimeout?: Duration | undefined;
   /** Most adds (an `addBulk` counts as one) waiting for the store in `'wait'` mode. Default 1000. */
-  maxBufferedAdds?: number;
+  maxBufferedAdds?: number | undefined;
   /**
    * Process signals that close this queue: the first calls `close()`, a second exits the process with
    * code 1 without releasing. Installed at the first `process()`, removed on close. Default none.
    */
-  signals?: readonly ProcessSignal[];
+  signals?: readonly ProcessSignal[] | undefined;
   /**
    * Attempt history: one record per attempt, read with `job.getAttempts()` and `queue.getAttempts(id)`. Default on,
    * keeping the last 50 records per job (`maxRecordsPerJob`, at least 1); `false` writes none.
    */
-  history?: boolean | { maxRecordsPerJob?: number };
+  history?: boolean | { maxRecordsPerJob?: number } | undefined;
   /**
    * Dead letters: a job that fails for good is kept as a dead letter with a reason, listed by `getDeadLetters` and
    * moved back by `redrive`. Default on; `false` leaves plain failed jobs. `warnAbove` (default 10 000, `false` for
    * never) is the dead-letter count above which `health()` warns. `keep` (an age) bounds how long dead letters are kept.
    */
-  deadLetter?: boolean | { warnAbove?: number | false; keep?: Keep };
+  deadLetter?: boolean | { warnAbove?: number | false; keep?: Keep } | undefined;
   /**
    * How long finished jobs are kept, per outcome, per job name (`byName`) and per job (`add`'s `keep`). Default: the newest
    * 1000 completed jobs, failed and cancelled jobs for 14 days; dead letters until redriven or removed (`deadLetter.keep`).
    * A cleanup pass runs every `interval` on pods that run workers.
    */
-  retention?: RetentionOptions;
+  retention?: RetentionOptions | undefined;
   /** The schedule loop this queue runs on a pod with a worker (or after `startScheduler()`). */
-  scheduler?: SchedulerOptions;
+  scheduler?: SchedulerOptions | undefined;
   /**
    * `queue.metrics()`: `window` (default `'5m'`, 1 minute to 1 day) for the success ratio, throughput and peak;
    * histogram `buckets` in seconds; at most `maxNameLabels` (default 100) distinct `name` labels, the rest `__other__`.
    */
-  metrics?: MetricsOptions;
+  metrics?: MetricsOptions | undefined;
   /** Threshold alerts this pod evaluates every `interval` (default `'15s'`, 1 s to 1 day), emitted as `alert` events. */
-  alerts?: AlertRules & { interval?: Duration };
+  alerts?: (AlertRules & { interval?: Duration | undefined }) | undefined;
   /** @internal Test seam for reconnect and scheduler jitter; default Math.random. */
   random?: (() => number) | undefined;
 }
@@ -647,7 +647,23 @@ function shutdownIssues(v: ResolvedShutdownInput, add: (issue: ConfigIssue) => v
 }
 
 /** Options one `add` (or one `addBulk` item) accepts. An explicit `undefined` means "not given" and falls back to the queue default. */
-export interface AddOptions<D = unknown> extends TimeoutOptions {
+export type AddOptions<D = unknown> = AddJobOptions<D> & AddTiming;
+
+/** When an added job may first run: after `delay`, or at `runAt`; not both. */
+export type AddTiming =
+  | {
+    /** Wait this long before the job can run. */
+    delay?: Duration | undefined;
+    runAt?: undefined;
+  }
+  | {
+    /** Run at this time, a `Date` or epoch ms; a past time runs now. */
+    runAt?: Date | number | undefined;
+    delay?: undefined;
+  };
+
+/** Every `add` option except the timing (`delay` or `runAt`, see {@link AddTiming}). */
+export interface AddJobOptions<D = unknown> extends TimeoutOptions {
   /** The job id, or a synchronous function of the data returning it. Default: the queue's `id` function, else a UUIDv7. */
   id?: string | ((data: D) => string) | undefined;
   /** What to do when the id is already held. Default: the queue's `onDuplicate`. */
@@ -668,12 +684,8 @@ export interface AddOptions<D = unknown> extends TimeoutOptions {
   priority?: number | undefined;
   /** Put the job at the front of its priority level. */
   first?: boolean | undefined;
-  /** Wait this long before the job can run. */
-  delay?: Duration | undefined;
-  /** Run at this time, a `Date` or epoch ms; a past time runs now. */
-  runAt?: Date | number | undefined;
   /** How long this job is kept once finished, per outcome; overrides the queue's `retention`. A job with its own `failed` is never dead-lettered. */
-  keep?: { completed?: JobKeep; failed?: JobKeep; cancelled?: JobKeep } | undefined;
+  keep?: { completed?: JobKeep | undefined; failed?: JobKeep | undefined; cancelled?: JobKeep | undefined } | undefined;
   /**
    * Run the insert inside this open transaction on the store's database; the job exists only once it commits. Needs the
    * store's `externalTransaction`. Not with a merge function as `onDuplicate`, and not on an `addBulk` input (give it
@@ -704,7 +716,7 @@ function duplicateRuleIssue(v: unknown): ConfigIssue | undefined {
 }
 
 /** The single schema for `add` and `addBulk` items; `delay`/`runAt` ranges are checked by resolveDelay, id and key sizes in the queue. */
-export const addOptionsSchema: Schema<Omit<AddOptions, 'transaction'>> = {
+export const addOptionsSchema: Schema<Omit<AddJobOptions, 'transaction'> & { delay?: Duration | undefined; runAt?: Date | number | undefined }> = {
   fields: {
     ...jobPolicySchema.fields,
     name: { kind: 'unknown' },
@@ -979,9 +991,9 @@ export function resolveJobOptions(
 ): ResolvedJobOptions {
   const given = Object.fromEntries(Object.entries(addOpts).filter(([, v]) => v !== undefined));
   const callerSet = new Set(CALLER_SETTABLE.filter((k) => k in given || (k === 'delay' && 'runAt' in given)));
-  const merged: AddOptions = { ...queueDefaults, ...given };
+  const merged: AddJobOptions = { ...queueDefaults, ...given };
   const issues: ConfigIssue[] = [];
-  let opts: AddOptions = {};
+  let opts: AddJobOptions = {};
   try {
     opts = validate('add', merged, addOptionsSchema);
   } catch (e) {

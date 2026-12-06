@@ -5,26 +5,27 @@
 ```ts
 
 // @public
-export interface AddOptions<D = unknown> extends TimeoutOptions {
+export interface AddJobOptions<D = unknown> extends TimeoutOptions {
     backoff?: BackoffSpec | undefined;
-    delay?: Duration | undefined;
     first?: boolean | undefined;
     id?: string | ((data: D) => string) | undefined;
     idempotencyKey?: string | undefined;
     keep?: {
-        completed?: JobKeep;
-        failed?: JobKeep;
-        cancelled?: JobKeep;
+        completed?: JobKeep | undefined;
+        failed?: JobKeep | undefined;
+        cancelled?: JobKeep | undefined;
     } | undefined;
     maxAttempts?: number | undefined;
     name?: string | undefined;
     onDuplicate?: DuplicateRule<D> | undefined;
     priority?: number | undefined;
-    runAt?: Date | number | undefined;
     singletonKey?: string | null | undefined;
     transaction?: SqlExecutor | undefined;
     uniqueWhile?: 'pending' | 'retained' | undefined;
 }
+
+// @public
+export type AddOptions<D = unknown> = AddJobOptions<D> & AddTiming;
 
 // @public
 export type AddOutcome = {
@@ -48,6 +49,15 @@ export interface AddResult<D = unknown, R = unknown> {
 }
 
 // @public
+export type AddTiming = {
+    delay?: Duration | undefined;
+    runAt?: undefined;
+} | {
+    runAt?: Date | number | undefined;
+    delay?: undefined;
+};
+
+// @public
 export interface AlertEvent {
     at: number;
     namespace: string;
@@ -63,16 +73,16 @@ export interface AlertRules {
     age?: {
         aboveMs: number;
         resolveBelowMs?: number;
-    };
+    } | undefined;
     depth?: {
         above: number;
         resolveBelow?: number;
-    };
+    } | undefined;
     failureRate?: {
         above: number;
         resolveBelow?: number;
         minJobs?: number;
-    };
+    } | undefined;
 }
 
 // @public
@@ -926,7 +936,7 @@ export class JobFailedError extends SureQError {
 export type JobHandler<D = unknown, R = unknown> = (job: Job<D, R>, ctx: JobContext) => R | Promise<R>;
 
 // @public
-export type JobKeep = boolean | 0 | Duration | {
+export type JobKeep = boolean | 0 | Exclude<Duration, number> | {
     age: Duration;
 };
 
@@ -1607,7 +1617,7 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
         changed: boolean;
     }>;
     resumeSchedule(key: string): Promise<Schedule>;
-    upsertSchedule<T = D>(key: string, def: ScheduleDefinition<T>): Promise<UpsertResult<T>>;
+    upsertSchedule<T extends D = D>(key: string, def: ScheduleDefinition<T>): Promise<UpsertResult<T>>;
 }
 
 // @public
@@ -1809,49 +1819,49 @@ export class QueueObliteratingError extends SureQError {
 
 // @public
 export interface QueueOptions<D = unknown> extends TimeoutOptions, ShutdownOptions {
-    alerts?: AlertRules & {
-        interval?: Duration;
-    };
+    alerts?: (AlertRules & {
+        interval?: Duration | undefined;
+    }) | undefined;
     deadLetter?: boolean | {
         warnAbove?: number | false;
         keep?: Keep;
-    };
-    defaultJobOptions?: JobDefaults;
-    events?: EventsOptions;
-    filter?: FilterFn<D>;
-    filterTimeoutMs?: number;
+    } | undefined;
+    defaultJobOptions?: JobDefaults | undefined;
+    events?: EventsOptions | undefined;
+    filter?: FilterFn<D> | undefined;
+    filterTimeoutMs?: number | undefined;
     history?: boolean | {
         maxRecordsPerJob?: number;
-    };
-    id?: (data: D) => string;
-    leaseDuration?: Duration;
-    leaseDurationByName?: Record<string, Duration>;
-    logger?: Logger | false;
-    maxBufferedAdds?: number;
-    maxBulkSize?: number;
-    maxCrashes?: number;
-    maxErrorBytes?: number;
-    maxPayloadBytes?: number;
-    maxResultBytes?: number;
-    maxWait?: Duration;
-    metrics?: MetricsOptions;
-    namespace?: string;
-    notify?: boolean;
-    onDisconnected?: 'reject' | 'wait';
-    onDuplicate?: DuplicateRule<D>;
-    order?: 'fifo' | 'lifo';
-    pollFactor?: number;
-    pollJitter?: number;
-    pollMax?: Duration;
-    pollMin?: Duration;
-    reconnect?: ReconnectOptions;
-    retention?: RetentionOptions;
-    scheduler?: SchedulerOptions;
-    signals?: readonly ProcessSignal[];
-    store?: Store;
-    storeCallTimeout?: Duration;
-    storeStacks?: boolean;
-    uniqueWhile?: 'pending' | 'retained';
+    } | undefined;
+    id?: ((data: D) => string) | undefined;
+    leaseDuration?: Duration | undefined;
+    leaseDurationByName?: Record<string, Duration> | undefined;
+    logger?: Logger | false | undefined;
+    maxBufferedAdds?: number | undefined;
+    maxBulkSize?: number | undefined;
+    maxCrashes?: number | undefined;
+    maxErrorBytes?: number | undefined;
+    maxPayloadBytes?: number | undefined;
+    maxResultBytes?: number | undefined;
+    maxWait?: Duration | undefined;
+    metrics?: MetricsOptions | undefined;
+    namespace?: string | undefined;
+    notify?: boolean | undefined;
+    onDisconnected?: 'reject' | 'wait' | undefined;
+    onDuplicate?: DuplicateRule<D> | undefined;
+    order?: 'fifo' | 'lifo' | undefined;
+    pollFactor?: number | undefined;
+    pollJitter?: number | undefined;
+    pollMax?: Duration | undefined;
+    pollMin?: Duration | undefined;
+    reconnect?: ReconnectOptions | undefined;
+    retention?: RetentionOptions | undefined;
+    scheduler?: SchedulerOptions | undefined;
+    signals?: readonly ProcessSignal[] | undefined;
+    store?: Store | undefined;
+    storeCallTimeout?: Duration | undefined;
+    storeStacks?: boolean | undefined;
+    uniqueWhile?: 'pending' | 'retained' | undefined;
 }
 
 // @public
@@ -2127,7 +2137,7 @@ export interface SchedulerOptions {
 export interface ScheduleTemplate<D = unknown> {
     data: D;
     name?: string;
-    opts?: Omit<AddOptions<D>, 'id' | 'delay' | 'runAt' | 'onDuplicate' | 'uniqueWhile' | 'singletonKey' | 'idempotencyKey' | 'transaction'>;
+    opts?: Omit<AddJobOptions<D>, 'id' | 'onDuplicate' | 'uniqueWhile' | 'singletonKey' | 'idempotencyKey' | 'transaction'>;
 }
 
 // @public

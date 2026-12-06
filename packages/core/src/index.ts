@@ -95,7 +95,7 @@ export { isUnrecoverable } from './retry/unrecoverable.js';
 export type { AddResult, BulkOutcome, DuplicateInfo, HandlerMap, JobCancelResult, NameData, NameMap, NameResult, QueueClient } from './queue/queue.js';
 export type { FilterContext, FilterFn, FilterVerdict } from './queue/filter.js';
 export type {
-  AddOptions, BatchWorkerOptions, BulkOptions, DuplicateRule, MetricsOptions, ProcessSignal, ProducerOptions, QueueOptions, SchedulerOptions, ShutdownOptions, WorkerOptions,
+  AddJobOptions, AddOptions, AddTiming, BatchWorkerOptions, BulkOptions, DuplicateRule, MetricsOptions, ProcessSignal, ProducerOptions, QueueOptions, SchedulerOptions, ShutdownOptions, WorkerOptions,
   JobDefaults, LeaseOptions, PollingOptions, EventsOptions, ReconnectOptions, TimeoutOptions,
 } from './queue/options.js';
 export type { BackoffFn, BackoffSpec, StoredBackoff, Jitter } from './retry/backoff.js';

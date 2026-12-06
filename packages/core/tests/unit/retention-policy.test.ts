@@ -59,6 +59,7 @@ describe('retention policy', () => {
     const { store, calls } = spyStore(new MemoryStore());
     const q = new Queue('q', { logger: silent, store });
     const before = calls.length;
+    // @ts-expect-error: the types refuse a bare number too
     const err = await q.add(1, { keep: { completed: 1000 } }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(InvalidOptionError);
     expect((err as InvalidOptionError).issues.map((i) => i.path)).toEqual(['keep.completed']);

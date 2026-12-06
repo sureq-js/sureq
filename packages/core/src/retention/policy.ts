@@ -9,8 +9,8 @@ import { DAY_MS, MINUTE_MS, SECOND_MS } from '../util/time.js';
  * `{ count, age }` removes a job when either limit is hit (`count: 0` or `age: 0` is none).
  */
 export type Keep = boolean | number | { count?: number; age?: Duration };
-/** A job's own keep: `true` forever, `false` or `0` none, else an age (a single job has no "newest N"). */
-export type JobKeep = boolean | 0 | Duration | { age: Duration };
+/** A job's own keep: `true` forever, `false` or `0` none, else an age: a duration string or `{ age }` (a single job has no "newest N", so no other bare number). */
+export type JobKeep = boolean | 0 | Exclude<Duration, number> | { age: Duration };
 
 /** Per-outcome policies of a queue or of one job name. */
 export interface RetentionPolicies {
