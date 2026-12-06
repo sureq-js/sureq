@@ -365,8 +365,32 @@ describe('migrations', () => {
     } finally {
       await backing.end();
     }
-    // the lock went with the discarded connection
+    // true for this fake pool only: ending it closes the server connection; a real pooler may keep the lock held
     expect((await migrate({ pool, schema, migrations: fixtureSet('basic'), lockTimeoutMs: 2000 })).current).toBe(3);
+  });
+
+  it('migrations: two runs sharing one server connection do not both migrate', async () => {
+    const schema = schemaName('shared');
+    const shared = new pg.Client({ connectionString: url });
+    await shared.connect();
+    try {
+      // A transaction pooler reusing one server connection: the lock is re-entrant there, so both runs would get it.
+      const sharing = {
+        connect: async () => ({ query: shared.query.bind(shared), release: () => {} }),
+      } as unknown as pg.Pool;
+      const migrations = fixtureSet('basic');
+      const results = await Promise.allSettled([migrate({ pool: sharing, schema, migrations }), migrate({ pool: sharing, schema, migrations })]);
+      const done = results.filter((r) => r.status === 'fulfilled');
+      const failed = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+      expect(done.length).toBe(1);
+      expect(failed.length).toBe(1);
+      expect(failed[0]?.reason).toBeInstanceOf(StoreError);
+      expect(String((failed[0]?.reason as Error).message)).toContain('another migrate holds the migration lock on this connection');
+      expect((await status({ pool, schema, migrations })).current).toBe(3);
+      expect((await shared.query(`SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()`)).rows[0]).toEqual({ n: 0 });
+    } finally {
+      await shared.end();
+    }
   });
 
   it('migrations: migrate, print and status refuse a schema name the store cannot open', async () => {

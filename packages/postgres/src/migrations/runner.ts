@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import type { Pool } from 'pg';
 import { InvalidOptionError, MigrationChecksumError, MigrationLockTimeoutError, StoreError, StoreFormatError, isSureQError } from '@sureq/core';
@@ -217,28 +218,40 @@ export async function migrate(opts: MigrateOptions & InternalMigrationOptions): 
     throw mapPgError(error, 'migrate', false);
   }
   let locked = false;
-  let lockPid: number | undefined;
+  let owned = false;
+  const token = randomUUID();
   let broken = false;
   try {
     const client = held.client;
     try {
-      await client.query(`SELECT set_config('lock_timeout', $1::text, false), set_config('search_path', $2::text, false)`, [
-        String(Math.max(lockTimeoutMs, 1)),
-        quoteIdent(schema),
-      ]);
+      await client.query(`SELECT set_config('lock_timeout', $1::text, false)`, [String(Math.max(lockTimeoutMs, 1))]);
+      let previous: string | null | undefined;
       try {
-        const r = await client.query<{ pid: number }>(
-          `SELECT pg_advisory_lock(hashtextextended('sureq_migrate:' || $1::text, 0)), pg_backend_pid() AS pid`,
-          [schema],
+        // The owner token tells this run from another one on the same server connection, where the lock is re-entrant
+        // (a transaction pooler reusing one connection). The previous owner is read before the lock; another run's
+        // token is never overwritten.
+        const r = await client.query<{ previous: string | null }>(
+          `SELECT s.previous, pg_advisory_lock(hashtextextended('sureq_migrate:' || $1::text, 0)),
+                  set_config('sureq.migrate_owner', CASE WHEN coalesce(s.previous, '') = '' THEN $2::text ELSE s.previous END, false)
+             FROM (SELECT current_setting('sureq.migrate_owner', true) AS previous OFFSET 0) s`,
+          [schema, token],
         );
         locked = true;
-        lockPid = r.rows[0]?.pid;
+        previous = r.rows[0]?.previous;
       } catch (error) {
         if ((error as { code?: string }).code === SQLSTATE.LOCK_NOT_AVAILABLE) throw new MigrationLockTimeoutError({ waitedMs: lockTimeoutMs });
         throw error;
       }
-      const onLockBackend = () => assertBackend(client, lockPid);
+      if (previous) {
+        throw new StoreError(
+          'another migrate holds the migration lock on this connection; run migrate on a direct or session-mode connection',
+          { operation: 'migrate', retryable: false, outcomeUnknown: false },
+        );
+      }
+      owned = true;
+      const onLockBackend = () => assertBackend(client, token);
       await onLockBackend();
+      await client.query(`SELECT set_config('search_path', $1::text, false)`, [quoteIdent(schema)]);
       await client.query(`RESET lock_timeout`);
       return await applyPending(client, schema, migrations, target, onLockBackend);
     } catch (error) {
@@ -248,12 +261,18 @@ export async function migrate(opts: MigrateOptions & InternalMigrationOptions): 
       try {
         let unlocked = true;
         if (locked) {
-          const r = await client.query<{ ok: boolean }>(`SELECT pg_advisory_unlock(hashtextextended('sureq_migrate:' || $1::text, 0)) AS ok`, [schema]);
+          // Clears the owner token only when it is this run's, then drops this run's hold on the lock.
+          const r = await client.query<{ ok: boolean }>(
+            `SELECT CASE WHEN current_setting('sureq.migrate_owner', true) = $2::text THEN set_config('sureq.migrate_owner', '', false) END,
+                    pg_advisory_unlock(hashtextextended('sureq_migrate:' || $1::text, 0)) AS ok`,
+            [schema, token],
+          );
           unlocked = r.rows[0]?.ok === true;
         }
-        await client.query(`RESET lock_timeout; RESET search_path`);
+        // A run refused on a shared connection leaves the owner's settings alone.
+        if (owned) await client.query(`RESET lock_timeout; RESET search_path`);
         // A lock this session could not release sits on another server connection: discard this one, not reuse it.
-        broken = !unlocked;
+        broken = !unlocked || !owned;
       } catch {
         broken = true;
       }
@@ -264,12 +283,12 @@ export async function migrate(opts: MigrateOptions & InternalMigrationOptions): 
 }
 
 /**
- * Throws when the connection is no longer the server session that holds the migration lock, as through a transaction
- * pooler, where each statement can land on another server connection and the lock protects nothing.
+ * Throws when the connection is no longer the server session where this run took the migration lock (its owner token
+ * is not there), as through a transaction pooler, where each statement can land on another server connection.
  */
-async function assertBackend(client: pg.ClientBase, lockPid: number | undefined): Promise<void> {
-  const r = await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
-  if (r.rows[0]?.pid !== lockPid) {
+async function assertBackend(client: pg.ClientBase, token: string): Promise<void> {
+  const r = await client.query<{ owner: string | null }>(`SELECT current_setting('sureq.migrate_owner', true) AS owner`);
+  if (r.rows[0]?.owner !== token) {
     throw new StoreError('the connection changed under the migration lock; run migrate on a direct or session-mode connection', {
       operation: 'migrate',
       retryable: false,
@@ -325,6 +344,7 @@ async function applyPending(
         });
       } else {
         for (const statement of splitStatements(m.sql)) {
+          // Best effort: these statements (CREATE INDEX CONCURRENTLY) cannot share a transaction with the check.
           await onLockBackend();
           await client.query(statement);
         }

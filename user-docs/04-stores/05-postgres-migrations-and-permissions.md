@@ -14,7 +14,7 @@ npx sureq-postgres status --url "$DATABASE_URL"             # current and latest
 npx sureq-postgres print > sureq.sql                        # the SQL of every migration, for a DBA; needs no database
 ```
 
-Give `--url` a direct connection to Postgres, or a pooler in session mode. The migration lock belongs to one session, so `migrate` checks that each step runs on the session that holds the lock. Through a pooler in transaction mode (PgBouncer, or a host's pooled URL) the next statement can land on another session, and `migrate` stops with a `StoreError`: "the connection changed under the migration lock; run migrate on a direct or session-mode connection". See [Behind PgBouncer](04-postgres.md#behind-pgbouncer).
+Give `--url` a direct connection to Postgres, or a pooler in session mode. The migration lock belongs to one session, so `migrate` checks that each step runs on the session that holds the lock. Through a pooler in transaction mode (PgBouncer, or a host's pooled URL) the next statement can land on another session, or two runs can share one, and `migrate` stops with a `StoreError` that says to run migrate on a direct or session-mode connection. The lock can stay held on the pooler's server connection, so later runs fail with `MigrationLockTimeoutError` until the pooler closes it. See [Behind PgBouncer](04-postgres.md#behind-pgbouncer).
 
 | Command | What it does | Exit code |
 |---|---|---|

@@ -136,7 +136,7 @@ const store = new PostgresStore({ pool, listen: { connectionString: process.env.
 
   Server connections PgBouncer already holds keep their old settings until they close.
 - **Listen on a direct URL, or set `listen: false`**, in transaction mode. See [Listening](#listening-and-listen-false). In session mode, `listen` works through the pooler.
-- **Run `migrate` on a direct URL**, or through session mode. The migration lock belongs to one session. In transaction mode, `migrate` sees that its statements moved to another session and stops with a `StoreError` that says to use a direct or session-mode connection.
+- **Run `migrate` on a direct URL**, or through session mode. The migration lock belongs to one session. In transaction mode, `migrate` sees that its statements moved to another session, or that another run shares its session, and stops with a `StoreError` that says to use a direct or session-mode connection. The lock can stay held on PgBouncer's server connection, and later runs fail with `MigrationLockTimeoutError` until PgBouncer closes that server connection.
 - **In session mode, size the pool for every client connection.** Each client connection holds a server connection, so `default_pool_size` must cover each store pool's `max`, one listener connection per store, and your app's own pools, on every pod. When it is too small, a new pod's `ready()` times out, and lease renewals wait for a connection, so jobs can run twice.
 
 Adding jobs with `transaction` works through the pooler in both modes: the add runs inside your own transaction.
