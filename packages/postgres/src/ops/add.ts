@@ -174,6 +174,8 @@ async function addFast(
   if (wake !== undefined) params.push(wake);
   const wakes = wake === undefined ? '' : `,\n    ${wakeCte(`$${params.length}::text`, 'SELECT 1 FROM ins')}`;
   const events = ctx.events === undefined ? '' : `,\n    ${insertEvents(params, schema, scope, ctx.events, t)}`;
+  // One lock order with the slow path: the queue row (`q`, read by `go`), then the finished rows to move by `seq`
+  // (`lk`), and only then the insert, which reads `lk` so it never holds a new id while waiting on a row lock.
   const sql = `WITH ${clock},
     ${input},
     x AS (SELECT EXISTS (
@@ -187,14 +189,12 @@ async function addFast(
     q AS (SELECT obliterating FROM ${ts(schema, 'queues')} WHERE namespace = $1 AND queue = $2 FOR SHARE),
     g AS (SELECT ${marker} AS obliterating, (SELECT hit FROM x) AS hit,
       COALESCE((SELECT bool_or(${epochMs(t)} + u.delay_ms > ${MAX_SAFE}) FROM u), false) AS too_far),
-    ${supersedeCtes(
-      schema,
-      `j.namespace = $1 AND j.queue = $2 AND j.id IN (SELECT id FROM u) AND NOT j.superseded
-       AND j.state IN ('completed', 'failed', 'cancelled') AND j.unique_while = 'pending' AND ${go}`,
-      t,
-      '$3',
-    )},
-    ${insertCte(schema, ['$1', '$2'], t, go)}${wakes}${events}
+    lk AS MATERIALIZED (SELECT j.seq FROM ${jobsTable} j
+      WHERE j.namespace = $1 AND j.queue = $2 AND j.id IN (SELECT id FROM u) AND NOT j.superseded
+        AND j.state IN ('completed', 'failed', 'cancelled') AND j.unique_while = 'pending' AND ${go}
+      ORDER BY j.seq FOR UPDATE),
+    ${supersedeCtes(schema, 'j.seq IN (SELECT seq FROM lk)', t, '$3')},
+    ${insertCte(schema, ['$1', '$2'], t, `${go} AND (SELECT count(*) FROM lk) >= 0`)}${wakes}${events}
     SELECT g.obliterating AS queue_obliterating, g.too_far AS queue_too_far, g.hit AS queue_hit${wake === undefined ? '' : `, ${WOKE}`}${
       events === '' ? '' : `, ${EVENTED}`}, ins.*
     FROM g LEFT JOIN ins ON true`;
