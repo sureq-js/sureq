@@ -204,7 +204,7 @@ describe('contract', () => {
       ((scope: Scope, handlers: StoreEventHandlers) => Promise<() => Promise<void>>) | undefined
     >();
     expectTypeOf<Store['changedSince']>().toEqualTypeOf<((scope: Scope, req: ChangedSinceRequest) => Promise<ChangedSinceResult>) | undefined>();
-    expectTypeOf<Parameters<Store['open']>>().toEqualTypeOf<[opts?: StoreOpenOptions]>();
+    expectTypeOf<Store['open']>().toEqualTypeOf<(opts?: StoreOpenOptions) => Promise<void>>();
     expectTypeOf<StoreOpenOptions>().toEqualTypeOf<{ publish?: boolean; podId?: string }>();
     expectTypeOf<SetProgressRequest['publish']>().toEqualTypeOf<boolean | undefined>();
     expectTypeOf<JobChange['state']>().toEqualTypeOf<JobState>();
