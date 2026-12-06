@@ -19,6 +19,7 @@ First release of the Postgres store.
 - Docs: the "Run a queue" example waits for its job before it closes, so it prints the job's line.
 - A pooler that refuses the store's connection settings (PgBouncer's `unsupported startup parameter`, `08P01`) fails `open()` at once with a non-retryable `StoreError` that says to pass your own `pool`. Before, it read as an outage, and `ready()` gave up after 30 s without saying why.
 - Docs: a "Behind PgBouncer" section, checked against PgBouncer 1.26 in transaction and session mode: your own `pool`, timeouts on the runtime role, `listen` on a direct URL, `migrate` on a direct URL, and pool size in session mode. The migrations page says to give `--url` a direct connection.
+- A namespace, queue name, worker id or claim id over 255 UTF-8 bytes, or text with U+0000 or an unpaired surrogate in any of them or in a claim's job names, is refused with a `StoreRequestError` before it reaches SQL. Before, a long queue name failed every write with a non-retryable driver error, and two names that differed only in a lone surrogate read the same rows.
 - The `sureq-postgres` bin: `migrate` (with `--dry-run`), `status` and `print`.
 - Docs: a getting-started page, a migrations and permissions page with the runtime role's exact `GRANT` script
   (a test runs the store under a role granted exactly that script), and the README links to them. The README now says

@@ -7,6 +7,9 @@ import type {
 // Request checks: each throws StoreRequestError before anything is sent to the database. They follow the rules the
 // memory store applies, which core does not export.
 
+/** The longest namespace, queue, worker id or claim name, in UTF-8 bytes; a btree index entry holds about 2.7 KB. */
+export const MAX_NAME_BYTES = 255;
+
 const SCOPE_KEYS = ['namespace', 'queue'];
 const NEW_JOB_KEYS = [
   'id', 'name', 'data', 'dataVersion', 'formatVersion', 'priority', 'first', 'delayMs', 'runAt', 'maxAttempts', 'backoff', 'timeout',
@@ -82,9 +85,7 @@ export function isJson(v: unknown, depth = 0): boolean {
 
 export function checkScope(op: string, scope: unknown): asserts scope is Scope {
   fields(op, 'scope', scope, SCOPE_KEYS);
-  for (const key of SCOPE_KEYS) {
-    if (typeof scope[key] !== 'string' || scope[key] === '') bad(op, `scope.${key} must be a non-empty string`);
-  }
+  for (const key of SCOPE_KEYS) checkId(op, scope[key], MAX_NAME_BYTES, `scope.${key}`);
 }
 
 /** A non-empty string, at most `maxIdBytes` UTF-8 bytes when given. */
@@ -264,22 +265,32 @@ function checkRetention(op: string, retention: unknown): void {
 
 const CLAIM_KEYS = ['workerId', 'limit', 'leaseMs', 'leaseMsByName', 'names', 'order', 'claimId', 'hold', 'maxFormat', 'history'];
 
+/** A job name in a claim filter: may be empty, but no longer than `MAX_NAME_BYTES` and plain text. */
+function claimName(op: string, what: string, n: string): void {
+  if (encoder.encode(n).length > MAX_NAME_BYTES) bad(op, `${what} entries must be at most ${MAX_NAME_BYTES} UTF-8 bytes`);
+  plainText(op, what, n);
+}
+
 export function checkClaim(scope: unknown, req: unknown, maxClaimLimit: number): asserts req is ClaimRequest {
   const op = 'claim';
   fields(op, 'request', req, CLAIM_KEYS);
-  checkId(op, req['workerId'], undefined, 'workerId');
-  checkId(op, req['claimId'], undefined, 'claimId');
+  checkId(op, req['workerId'], MAX_NAME_BYTES, 'workerId');
+  checkId(op, req['claimId'], MAX_NAME_BYTES, 'claimId');
   int(op, 'limit', req['limit'], 1, maxClaimLimit);
   int(op, 'leaseMs', req['leaseMs'], 1);
   const byName = req['leaseMsByName'];
   if (byName !== undefined) {
     if (typeof byName !== 'object' || byName === null || Array.isArray(byName)) bad(op, 'leaseMsByName must be an object');
-    for (const [name, ms] of Object.entries(byName)) int(op, `leaseMsByName.${name}`, ms, 1);
+    for (const [name, ms] of Object.entries(byName)) {
+      claimName(op, 'leaseMsByName', name);
+      int(op, `leaseMsByName.${name}`, ms, 1);
+    }
   }
   const names = req['names'];
   if (names !== undefined && (!Array.isArray(names) || !names.every((n) => n === null || typeof n === 'string'))) {
     bad(op, 'names must be an array of strings or null');
   }
+  for (const n of names ?? []) if (n !== null) claimName(op, 'names', n);
   optional(req['order'], () => oneOf(op, 'order', req['order'], ['fifo', 'lifo']));
   optional(req['maxFormat'], () => int(op, 'maxFormat', req['maxFormat'], 1));
   const history = req['history'];

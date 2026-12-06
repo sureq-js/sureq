@@ -163,6 +163,9 @@ every store, so a value that works on the memory store works here too. A schedul
 integer, such as a millisecond timestamp. Do not change the column types: the store checks the range itself and
 reads every column with the type the migrations created.
 
+Namespaces, queue names, worker ids, claim ids and the job names in a claim filter may be at most 255 UTF-8 bytes, and
+none may contain U+0000 or an unpaired surrogate. The store refuses them with a `StoreRequestError` before any SQL runs.
+
 ## License
 
 MIT

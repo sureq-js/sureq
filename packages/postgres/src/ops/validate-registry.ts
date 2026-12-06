@@ -3,7 +3,7 @@ import type {
   ListSchedulesRequest, NamespaceScope, PutScheduleRequest, RegisterWorkerRequest,
 } from '@sureq/core';
 import {
-  INT32_MAX, bad, checkExt, checkId, checkNewJob, checkScope, fields, int, oneOf, optional, payload,
+  INT32_MAX, MAX_NAME_BYTES, bad, checkExt, checkId, checkNewJob, checkScope, fields, int, oneOf, optional, payload,
 } from './validate.js';
 
 // Request checks of the worker registry, the namespace format record and schedules, as the memory store applies them.
@@ -161,14 +161,14 @@ export function checkFire(scope: unknown, req: unknown, maxIdBytes: number): ass
 export function checkWorkerId(op: string, ns: unknown, req: unknown): asserts req is { workerId: string } {
   checkNamespace(op, ns);
   fields(op, 'request', req, ['workerId']);
-  checkId(op, req['workerId'], undefined, 'workerId');
+  checkId(op, req['workerId'], MAX_NAME_BYTES, 'workerId');
 }
 
 export function checkRegisterWorker(ns: unknown, req: unknown): asserts req is RegisterWorkerRequest {
   const op = 'registerWorker';
   checkNamespace(op, ns);
   fields(op, 'request', req, REGISTER_WORKER_KEYS);
-  checkId(op, req['workerId'], undefined, 'workerId');
+  checkId(op, req['workerId'], MAX_NAME_BYTES, 'workerId');
   const queues = req['queues'];
   if (!Array.isArray(queues) || !queues.every((q) => typeof q === 'string' && q !== '')) bad(op, 'queues must be an array of non-empty strings');
   const names = req['names'];
@@ -192,7 +192,7 @@ export function checkHeartbeatWorker(ns: unknown, req: unknown): asserts req is 
   const op = 'heartbeatWorker';
   checkNamespace(op, ns);
   fields(op, 'request', req, ['workerId', 'activeJobs', 'concurrency', 'status', 'scheduler']);
-  checkId(op, req['workerId'], undefined, 'workerId');
+  checkId(op, req['workerId'], MAX_NAME_BYTES, 'workerId');
   int(op, 'activeJobs', req['activeJobs'], 0, INT32_MAX);
   int(op, 'concurrency', req['concurrency'], 1, INT32_MAX);
   oneOf(op, 'status', req['status'], WORKER_STATUS);
