@@ -136,7 +136,9 @@ export function backoffStrategyIssues(strategies: unknown): ConfigIssue[] {
   }
   const issues: ConfigIssue[] = [];
   for (const [name, fn] of Object.entries(strategies)) {
-    if (BUILT_IN.has(name)) issues.push({ path: `backoffStrategies.${name}`, code: 'conflict', message: `"${name}" is a built-in strategy; choose another name` });
+    // the same rule as backoff.type, so every strategy can be named there
+    if (!name || name.length > MAX_TYPE_LENGTH) issues.push({ path: `backoffStrategies.${name}`, code: 'invalid_value', message: `expected 1-${MAX_TYPE_LENGTH} characters` });
+    else if (BUILT_IN.has(name)) issues.push({ path: `backoffStrategies.${name}`, code: 'conflict', message: `"${name}" is a built-in strategy; choose another name` });
     else if (typeof fn !== 'function') issues.push({ path: `backoffStrategies.${name}`, code: 'invalid_type', message: 'expected a function' });
   }
   return issues;

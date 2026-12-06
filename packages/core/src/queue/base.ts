@@ -25,7 +25,7 @@ import {
 import { DrainedLatch } from './drained.js';
 import { readAllAttempts, readAttempts, type AttemptPage } from '../history/attempts.js';
 import {
-  countDeadLetters, getDeadLetters, redrive, redriveAll, retryJob, type AdminHost, type RedriveOptions, type RedriveSummary,
+  checkIds, countDeadLetters, getDeadLetters, redrive, redriveAll, retryJob, type AdminHost, type RedriveOptions, type RedriveSummary,
 } from '../admin/redrive.js';
 import { cleanJobs, drainJobs } from '../admin/clean.js';
 import { finishExt } from '../retention/policy.js';
@@ -299,7 +299,7 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
     this.#client = client;
     this.#kind = kind;
     this.#label = label;
-    const logger = createLogger(resolved.logger === undefined ? undefined : resolved.logger);
+    const logger = createLogger(resolved.logger);
     this.#name = name;
     if (resolved.retention.warning !== undefined) logger.warn(resolved.retention.warning, { queue: name });
     this.events = new TypedEmitter({ queue: name, logger });
@@ -1043,7 +1043,7 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
   /** Read one job of this queue fresh from the store; `null` if it is unknown here. */
   async getJob(id: string): Promise<Job<D, R> | null> {
     if (this.#closed) throw this.#closedError();
-    if (typeof id !== 'string') throw new InvalidOptionError('getJob', [{ path: 'id', code: 'invalid_type', message: 'expected a string job id' }]);
+    checkIds('getJob', [id]);
     const { client, scope } = this.shared;
     const rec = await client.call('get', scope, id);
     return rec ? toJob<D, R>(rec, await client.call('now'), this.binding) : null;
@@ -1127,7 +1127,7 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
    */
   async remove(id: string): Promise<boolean> {
     if (this.#closed) throw this.#closedError();
-    if (typeof id !== 'string') throw new InvalidOptionError('remove', [{ path: 'id', code: 'invalid_type', message: 'expected a string job id' }]);
+    checkIds('remove', [id]);
     const { client, scope } = this.shared;
     const res = await client.call('remove', scope, { id });
     if (!res.removed) {
@@ -1152,7 +1152,7 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
    */
   async cancel(id: string): Promise<JobCancelResult<Job<D, R>>> {
     if (this.#stopping) throw this.#closedError();
-    if (typeof id !== 'string') throw new InvalidOptionError('cancel', [{ path: 'id', code: 'invalid_type', message: 'expected a string job id' }]);
+    checkIds('cancel', [id]);
     const { client, scope, history, retention } = this.shared;
     // Read first: the cancelled policy is resolved from the job's name and its own keep.
     const before = await client.call('get', scope, id);

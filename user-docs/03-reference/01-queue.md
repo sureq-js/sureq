@@ -144,7 +144,7 @@ new Queue('emails', { notify: false })
 
 | Name | Type | Default | Meaning |
 |---|---|---|---|
-| `logger` | `Logger \| false` | console at `warn` | Where log lines go. `false` turns logging off. See [Logging](12-logging.md). |
+| `logger` | `Logger \| false` | console at `warn` | Where log lines go. `false` turns logging off. `null` is an `InvalidOptionError`. See [Logging](12-logging.md). |
 
 ```ts
 new Queue('emails', { logger: consoleLogger({ level: 'info' }) })
@@ -156,7 +156,7 @@ new Queue('emails', { logger: consoleLogger({ level: 'info' }) })
 |---|---|---|---|
 | `history` | `boolean \| { maxRecordsPerJob?: number }` | on, 50 records per job | One record per attempt. `false` writes none. See [history](#history). |
 | `deadLetter` | `boolean \| { warnAbove?: number \| false; keep?: Keep }` | on | Keep jobs that failed for good as dead letters. See [deadLetter](#deadletter). |
-| `retention` | `RetentionOptions` | see [retention](#retention) | How long finished jobs are kept. |
+| `retention` | `RetentionOptions` | see [retention](#retention) | How long finished jobs are kept. `null` is an `InvalidOptionError`; leave it out for the defaults. |
 
 ```ts
 new Queue('emails', { history: { maxRecordsPerJob: 10 } })
@@ -276,7 +276,7 @@ A `Keep` is one of:
 | a number `n` | keep the newest `n` (jobs finished within `resultGrace` are not counted out) |
 | `{ count?, age? }` | remove a job when either limit is hit |
 
-The policy is chosen when the job finishes: the job's own `keep`, then `byName[name]`, then the queue's, then the default. Setting `retention.failed` to keep none while dead letters are on is an `InvalidOptionError`.
+The policy is chosen when the job finishes: the job's own `keep`, then `byName[name]`, then the queue's, then the default. Setting `retention.failed`, or `failed` in `byName`, to keep none while dead letters are on is an `InvalidOptionError`.
 
 ### scheduler
 

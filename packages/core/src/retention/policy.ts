@@ -174,11 +174,14 @@ export function resolveRetention(input: unknown, deadLetter: unknown): { value: 
   const add: Add = (i) => issues.push(i);
   let raw: Record<string, unknown> = {};
   try {
-    raw = validate('retention', { retention: input ?? {} }, settingsSchema).retention;
+    raw = validate('retention', { retention: input }, settingsSchema).retention;
   } catch (e) {
     if (!(e instanceof InvalidOptionError)) throw e;
     issues.push(...e.issues);
   }
+  const conflict = (p: Partial<Record<Outcome, Policy>>, path: string): void => {
+    if (deadLetterOn && p.failed === 'none') add({ path: `${path}.failed`, code: 'conflict', message: 'keep none for failed jobs conflicts with deadLetter on: set deadLetter: false, or deadLetter.keep for dead letters' });
+  };
   const own = parsePolicies(isPlainObject(input) ? { completed: input['completed'], failed: input['failed'], cancelled: input['cancelled'] } : {}, 'retention', add, parseKeep);
   const byName: ResolvedRetention['byName'] = {};
   const names = isPlainObject(input) ? input['byName'] : undefined;
@@ -187,13 +190,11 @@ export function resolveRetention(input: unknown, deadLetter: unknown): { value: 
     else {
       for (const [name, policies] of Object.entries(names)) {
         if (name === '') add({ path: 'retention.byName', code: 'invalid_value', message: 'expected non-empty job names' });
-        else byName[name] = parsePolicies(policies, `retention.byName.${name}`, add, parseKeep);
+        else conflict(byName[name] = parsePolicies(policies, `retention.byName.${name}`, add, parseKeep), `retention.byName.${name}`);
       }
     }
   }
-  if (deadLetterOn && own.failed === 'none') {
-    add({ path: 'retention.failed', code: 'conflict', message: 'keep none for failed jobs conflicts with deadLetter on: set deadLetter: false, or deadLetter.keep for dead letters' });
-  }
+  conflict(own, 'retention');
   const failed = own.failed ?? DEFAULT_FAILED;
   const value: ResolvedRetention = {
     completed: own.completed ?? DEFAULT_COMPLETED, failed, cancelled: own.cancelled ?? failed, byName,

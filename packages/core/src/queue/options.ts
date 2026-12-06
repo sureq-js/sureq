@@ -826,7 +826,8 @@ function labelIssues(labels: unknown, add: (issue: ConfigIssue) => void): void {
 }
 
 let hostDefault: string | undefined;
-export const workerOptionsSchema: Schema<ResolvedWorkerOptions> = {
+// built in a pure call: a producer never uses the worker schemas, so its bundle drops them (a literal with spreads is kept)
+export const workerOptionsSchema: Schema<ResolvedWorkerOptions> = /* @__PURE__ */ (() => ({
   fields: {
     autorun: { kind: 'boolean', default: true },
     concurrency: { kind: 'integer', min: 1, max: INT32_MAX, default: 1 },
@@ -868,7 +869,7 @@ export const workerOptionsSchema: Schema<ResolvedWorkerOptions> = {
     if (v.heartbeatInterval < 1000 || v.heartbeatInterval > DAY_MS) add({ path: 'heartbeatInterval', code: 'out_of_range', message: 'expected 1 s to 1 d' });
     for (const issue of backoffStrategyIssues(v.backoffStrategies)) add(issue);
   },
-};
+}))();
 
 /** Options for `queue.processBatch`; `concurrency` counts batches. */
 export interface BatchWorkerOptions extends WorkerOptions {
@@ -887,7 +888,7 @@ export interface ResolvedBatchWorkerOptions extends ResolvedWorkerOptions {
   batchMaxWait?: number;
   onShutdown: 'flush' | 'release';
 }
-export const batchWorkerOptionsSchema: Schema<ResolvedBatchWorkerOptions> = {
+export const batchWorkerOptionsSchema: Schema<ResolvedBatchWorkerOptions> = /* @__PURE__ */ (() => ({
   fields: {
     ...workerOptionsSchema.fields,
     batchSize: { kind: 'integer', min: 2, max: 1000, required: true },
@@ -906,7 +907,7 @@ export const batchWorkerOptionsSchema: Schema<ResolvedBatchWorkerOptions> = {
       add({ path: 'batchMaxWait', code: 'out_of_range', message: 'expected at least batchDelay' });
     }
   },
-};
+}))();
 
 export const DEFAULT_MAX_ATTEMPTS = 3;
 

@@ -1,4 +1,4 @@
-import { InvalidOptionError } from '../errors/catalog.js';
+import { checkIds } from '../admin/redrive.js';
 import { parsePayload } from '../job/job.js';
 import type { SerializedError } from '../serialize/error.js';
 import type { StoreClient } from '../store/client.js';
@@ -70,9 +70,7 @@ const pageSchema: Schema<{ limit?: number; cursor?: string }> = {
 
 /** One page of `jobId`'s attempt records; a bad id, limit or cursor throws InvalidOptionError. */
 export async function readAttempts(client: StoreClient, scope: Scope, jobId: string, opts: unknown): Promise<AttemptPage> {
-  if (typeof jobId !== 'string' || jobId === '') {
-    throw new InvalidOptionError('getAttempts', [{ path: 'id', code: 'invalid_type', message: 'expected a string job id' }]);
-  }
+  checkIds('getAttempts', [jobId]);
   const page = validate('getAttempts', opts, pageSchema);
   const res = await client.call('getAttempts', scope, { id: jobId, ...page });
   return { attempts: res.attempts.map(toAttemptRecord), truncated: res.truncated, nextCursor: res.nextCursor };

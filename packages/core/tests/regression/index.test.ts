@@ -67,6 +67,14 @@ const OWNED: Array<[name: string, file: string]> = [
 ];
 /** Other regression and gate files kept in this folder. */
 const EXTRA: Array<[name: string, file: string]> = [
+  ['regression: InvalidTransactionError says nothing was applied', 'input-checks.test.ts'],
+  ['regression: keep none for failed jobs of one name conflicts with dead letters', 'input-checks.test.ts'],
+  ['regression: getJob, cancel and remove refuse an empty id like redrive does', 'input-checks.test.ts'],
+  ['regression: redrive names an empty id as the fault', 'input-checks.test.ts'],
+  ['regression: a null logger or retention is refused', 'input-checks.test.ts'],
+  ['regression: an empty backoff strategy name is refused', 'input-checks.test.ts'],
+  ['regression: a null schedule definition is named as the fault', 'input-checks.test.ts'],
+  ['regression: an over-budget stack is cut, not dropped', 'input-checks.test.ts'],
   ['concurrency: regression throwing handler does not lose a slot', 'throwing-handler-slot.test.ts'],
   ['names: pod without a handler for X leaves X jobs waiting and does not fail them', 'names-missing-handler.test.ts'],
   ['hygiene: no skipped, todo or only tests', 'hygiene.test.ts'],

@@ -408,6 +408,10 @@ export class InvalidTransactionError extends SureQError {
   override readonly code = 'INVALID_TRANSACTION';
   /** `'foreign-transaction'`: the handle is not on the store's database; `'no-transaction'`: it is not inside a transaction. */
   readonly reason: 'foreign-transaction' | 'no-transaction';
+  /** Always `false`: the add is refused before it writes. */
+  readonly retryable = false;
+  /** Always `false`: nothing was applied. */
+  readonly outcomeUnknown = false;
   constructor(opts: { reason: 'foreign-transaction' | 'no-transaction'; message?: string }) {
     super(
       opts.message ?? (opts.reason === 'foreign-transaction' ? "The transaction handle is not on the store's database" : 'The transaction handle is not inside a transaction'),

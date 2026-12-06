@@ -116,15 +116,21 @@ function emitRedriven(h: AdminHost, outcomes: RedriveOutcome[]): void {
   if (outcomes.some((o) => o.status === 'redriven')) h.redriven();
 }
 
+/** Throws InvalidOptionError, path `id`, unless `list` is an array of non-empty strings. */
+export function checkIds(scope: string, list: unknown, rule = 'expected a string job id'): asserts list is string[] {
+  if (!Array.isArray(list) || !list.every((id) => typeof id === 'string' && id !== '')) {
+    const empty = Array.isArray(list) && list.includes('');
+    throw new InvalidOptionError(scope, [{ path: 'id', code: empty ? 'invalid_value' : 'invalid_type', message: empty ? 'expected non-empty job ids' : rule }]);
+  }
+}
+
 /**
  * Redrive failed jobs by id, outcomes in input order, sent 1000 ids per store call. `single` is `queue.redrive(id)`
  * and `job.retry()`: a superseded dead letter throws DuplicateJobError there instead of answering `duplicate-id`.
  */
 export async function redrive(h: AdminHost, ids: unknown, opts: unknown, single: boolean): Promise<RedriveOutcome[]> {
   const list = single ? [ids] : ids;
-  if (!Array.isArray(list) || !list.every((id) => typeof id === 'string' && id !== '')) {
-    throw new InvalidOptionError('redrive', [{ path: 'id', code: 'invalid_type', message: single ? 'expected a string job id' : 'expected an array of string job ids' }]);
-  }
+  checkIds('redrive', list, single ? undefined : 'expected an array of string job ids');
   const o = storeOptions(validate('redrive', opts ?? {}, optionsSchema));
   const out: RedriveOutcome[] = [];
   for (let i = 0; i < list.length; i += MAX_PAGE) {

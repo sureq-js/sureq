@@ -241,8 +241,9 @@ const STEPS: Step[] = [
     // Stacks first (innermost first), then causes and aggregate entries (innermost first).
     const all = nodes(root).reverse();
     for (const n of all) {
-      if (bytes(root) <= max) return;
-      delete n.stack;
+      // cut, not dropped: the top frames are the useful part
+      if (n.stack) fitPrefix(root, 'stack', max, n);
+      if (!n.stack) delete n.stack;
     }
     for (const n of all) {
       if (bytes(root) <= max) return;
@@ -262,19 +263,19 @@ const STEPS: Step[] = [
   },
 ];
 
-/** Shorten `root[field]` to its longest code-point prefix with which the whole result fits in `max` bytes. */
-function fitPrefix(root: SerializedError, field: 'message' | 'name' | 'code', max: number): void {
+/** Shorten `n[field]` (`n` is `root` or a node in it) to its longest code-point prefix with which the whole result fits in `max` bytes. */
+function fitPrefix(root: SerializedError, field: 'message' | 'name' | 'code' | 'stack', max: number, n = root): void {
   if (bytes(root) <= max) return;
-  const chars = [...(root[field] as string)];
+  const chars = [...(n[field] as string)];
   let lo = 0;
   let hi = chars.length;
   while (lo < hi) {
     const mid = Math.ceil((lo + hi) / 2);
-    root[field] = chars.slice(0, mid).join('');
+    n[field] = chars.slice(0, mid).join('');
     if (bytes(root) <= max) lo = mid;
     else hi = mid - 1;
   }
-  root[field] = chars.slice(0, lo).join('');
+  n[field] = chars.slice(0, lo).join('');
 }
 
 function capture(v: unknown, depth: number, w: Walk): SerializedError {

@@ -46,8 +46,15 @@ The store contract grows with fields and rules that later features and database 
 - Ids, singleton keys and idempotency keys with U+0000 or an unpaired surrogate are an `InvalidOptionError` on `add`. A store refuses such text in any id, name, key, `tags` or `codec` entry, or `ext` key or string, with `StoreRequestError`; the memory store now does, and the conformance suite checks it.
 - The sweeper refreshes the cached `stats` that `health()` reads at most every 15 s, not on every tick, so a large queue on a database store is not counted every few seconds by every pod. The `DEAD_LETTERS_HIGH` count can be up to 15 s older than the last sweep.
 - A queue with cluster listeners (or `events.subscribe: true`) on a store with events can now see `ready()` reject with `StoreNotReadyError` when the store's subscription does not start, and the queue cannot fall back to polling, within `timeoutMs`. Before, `ready()` resolved once the store answered. With a change feed and a subscription that is down, `ready()` waits until polling starts, about `events.pollIntervalMs`.
+- `logger: null` and `retention: null` are an `InvalidOptionError`. Before, `null` was read as the default.
+- A `backoffStrategies` name must be 1 to 64 characters, the same rule as `backoff.type`; an empty or longer name is an `InvalidOptionError`. Before, it was accepted but could never be used.
+- `retention.byName.<name>.failed` set to keep none while dead letters are on is an `InvalidOptionError`, as the queue-wide `retention.failed` already was.
 
 **Fixed**
+- `InvalidTransactionError` has `retryable: false` and `outcomeUnknown: false`, as the errors reference says. Before, both were `undefined`.
+- `getJob`, `cancel`, `remove` and `getAttempts` refuse an empty id with `InvalidOptionError` (path `id`) before any store call. Before, the store refused it with `StoreRequestError`. `redrive` names an empty id: "expected non-empty job ids".
+- `upsertSchedule` with a `null` or non-object definition reports one issue, path `definition`. Before, it listed the missing cron and template.
+- An error whose stack does not fit `maxErrorBytes` keeps the start of its stack, cut to fit. Before, the whole stack was dropped.
 - `MemoryStore` and the store kit refuse a redrive request that repeats an id with `StoreRequestError`. `queue.redrive` still answers one outcome per id given, and sends each id to the store once.
 - A fire request with `jobs: undefined` is now the single form, like a request that leaves `jobs` out.
 - `MemoryStore.registerWorker` keeps an existing record's `startedAt` when a worker registers again under the same id, as the contract's upsert says; everything else is still replaced. A worker whose record was purged still starts over with a new `startedAt`.

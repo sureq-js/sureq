@@ -779,7 +779,9 @@ export class InvalidTransactionError extends SureQError {
         message?: string;
     });
     readonly code = "INVALID_TRANSACTION";
+    readonly outcomeUnknown = false;
     readonly reason: 'foreign-transaction' | 'no-transaction';
+    readonly retryable = false;
 }
 
 // @public

@@ -407,12 +407,14 @@ export class ScheduleManager {
 
   /** Every check that needs no store; one InvalidOptionError with every issue, then the payload size. */
   #prepare(scope: string, key: string, def: unknown): Prepared {
+    const raw = plain(def);
+    // null is not an empty definition: name it, not the cron and template it lacks
+    if (raw !== def) throw new InvalidOptionError(scope, [{ path: 'definition', code: 'invalid_type', message: 'expected object' }]);
     const issues: ConfigIssue[] = [];
     const keyProblem = this.#keyIssue(key);
     if (keyProblem) issues.push(keyProblem);
     const v = collect(issues, () => validate(scope, def, definitionSchema));
     // the rest is checked on the input as given, so one error lists every issue
-    const raw = plain(def);
     const tpl = plain(raw['template']);
     const timing = { cron: raw['cron'], tz: raw['tz'], every: raw['every'] };
     // whether a cron has an occurrence needs store time: checked in the store loop
