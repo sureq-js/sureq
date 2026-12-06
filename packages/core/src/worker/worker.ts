@@ -948,8 +948,12 @@ export class Worker<D = unknown, R = unknown> {
       // Only the retention: a retry closes its history as usual; the store applies it if it fails the job for good after all.
       const kept = dl === false ? finishExt(retention, rec, 'failed').retention : undefined;
       const fail = { id: rec.id, token, error: stored, retryInMs: delayMs, history, deadLetter: dl, ...(kept && { retention: kept }) };
-      return this.#finalize('fail', rec, () => client.call('fail', scope, fail), async (now) => {
-        const job = await this.#snapshot(rec.id, active, now);
+      return this.#finalize('fail', rec, () => client.call('fail', scope, fail), async (now, r) => {
+        const { runAt } = r as Extract<FailResult, { ok: true }>;
+        // Built from the claimed record, not read back: another slot may already have claimed the job again.
+        const job = runAt === undefined
+          ? await this.#snapshot(rec.id, active, now)
+          : toClaimedJob<D, R>({ ...rec, state: delayMs > 0 ? 'delayed' : 'waiting', error: stored, runAt, lease: null }, now, this.#host.binding).job;
         this.#events.emit('retrying', { job, error, delayMs, runAt: job.runAt });
       });
     }
@@ -967,7 +971,7 @@ export class Worker<D = unknown, R = unknown> {
    * Write an attempt's outcome, repeated until the local lease deadline; `emit` runs once it landed.
    * The slot stays taken until then. An outcome that cannot be confirmed is reported and dropped.
    */
-  async #finalize(operation: 'complete' | 'fail', rec: JobRecord, write: () => Promise<FinalResult>, emit: (now: number) => Promise<void>): Promise<Settled> {
+  async #finalize(operation: 'complete' | 'fail', rec: JobRecord, write: () => Promise<FinalResult>, emit: (now: number, r: FinalResult) => Promise<void>): Promise<Settled> {
     const jobId = rec.id;
     const r = await finalize(write, {
       operation,
@@ -983,7 +987,7 @@ export class Worker<D = unknown, R = unknown> {
     if (!r.ok) return this.#fenced(rec, r);
     const outcome = operation === 'complete' ? 'completed' : (r as Extract<FailResult, { ok: true }>).state === 'failed' ? 'failed' : 'retried';
     this.#host.internals.metrics.attemptEnded(rec, outcome, r.now);
-    await emit(r.now);
+    await emit(r.now, r);
     return 'committed';
   }
 

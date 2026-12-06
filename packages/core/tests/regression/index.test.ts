@@ -81,6 +81,7 @@ const EXTRA: Array<[name: string, file: string]> = [
   ['worker: an add landing during an empty claim is picked up without waiting a full poll', 'lost-wakeup.test.ts'],
   ['worker: close deadline counts from the close call even with a claim in flight', 'close-deadline.test.ts'],
   ['events: a zero-delay retry reports waiting', 'zero-delay-retry.test.ts'],
+  ['regression: retrying reports the attempt that failed even when the job is claimed again first', 'retrying-attempt.test.ts'],
   ['serialize: a circular value error cause does not contain property names', 'serialization-cause.test.ts'],
   ['regression: addBulk (plain and atomic) still reports InvalidMergeResultError with the cause', 'merge-throw-wrapped.test.ts'],
   ['regression: queue.ready() ends a start-up outage; add() and health() work at once', 'ready-ends-outage.test.ts'],

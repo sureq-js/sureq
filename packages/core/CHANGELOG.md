@@ -50,6 +50,7 @@ The store contract grows with fields and rules that later features and database 
 - `MemoryStore` and the store kit refuse a redrive request that repeats an id with `StoreRequestError`. `queue.redrive` still answers one outcome per id given, and sends each id to the store once.
 - A fire request with `jobs: undefined` is now the single form, like a request that leaves `jobs` out.
 - `MemoryStore.registerWorker` keeps an existing record's `startedAt` when a worker registers again under the same id, as the contract's upsert says; everything else is still replaced. A worker whose record was purged still starts over with a new `startedAt`.
+- The `retrying` event describes the attempt that failed: its job shows that attempt, `waiting` or `delayed`, and the new `runAt`, even when another slot has already claimed the job again. Before, it could show the next attempt as `active`.
 
 - `getJobs` and `getDeadLetters` list a job whose stored data, result or error cannot be deserialized with that field empty (`data: null`) instead of failing the whole page. Such a job is dead-lettered with a `DESERIALIZATION_FAILED` error, so it can now be listed and removed. `getJob` still throws `DeserializationError` for it.
 - A queue that sets both `retention.failed` and `deadLetter.keep` no longer logs the warning that dead letters are kept until `deadLetter.keep` is set.
