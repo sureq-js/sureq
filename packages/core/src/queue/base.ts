@@ -203,7 +203,7 @@ const closeSchema = readySchema;
 const previewSchema: Schema<{ n: number }> = { fields: { n: { kind: 'integer', min: 1, max: 100 } } };
 const healthSchema: Schema<{ timeoutMs: number }> = { fields: { timeoutMs: { kind: 'integer', min: 1, max: Number.MAX_SAFE_INTEGER, default: 2000 } } };
 const getWorkersSchema: Schema<{ includeStale: boolean }> = { fields: { includeStale: { kind: 'boolean', default: false } } };
-const READY_TIMEOUT_MS = 30_000;
+export const READY_TIMEOUT_MS = 30_000;
 /** One shared `ready()` attempt: retries until the store answers or every waiter gave up. */
 interface ReadyAttempt {
   done: Promise<void>;

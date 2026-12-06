@@ -240,6 +240,32 @@ describe('cluster events', () => {
     await vi.waitFor(() => expect(final(seenByB)).toHaveLength(1));
   });
 
+  it('events: ready() waits for the subscription of a queue that listens, and not without one', async () => {
+    const caps = { transactions: true, skipLocked: true, notify: true, ttl: false, durable: false, shared: false } as const;
+    const listening = queueOn(new MemoryStore());
+    listening.cluster.on('*', () => {});
+    await listening.ready();
+    expect(listening.cluster.status()).toMatchObject({ mode: 'notify', connected: true });
+    // Neither events nor a change feed, a change feed only, no listener, and listening turned off: nothing to wait for.
+    const none = queueOn(Object.create(spyStore(new MemoryStore()).store, { capabilities: { value: defineCapabilities(caps) } }) as Store);
+    const feed = queueOn(Object.create(spyStore(new MemoryStore()).store, { capabilities: { value: defineCapabilities({ ...caps, changeFeed: true }) } }) as Store);
+    const hung = { subscribeEvents: () => new Promise<never>(() => {}) };
+    const quiet = queueOn(spyStore(new MemoryStore(), hung).store);
+    const off = queueOn(spyStore(new MemoryStore(), hung).store, { events: { subscribe: false } });
+    for (const q of [none, feed, off]) q.cluster.on('*', () => {});
+    const started = Date.now();
+    await Promise.all([none, feed, quiet, off].map((q) => q.ready({ timeoutMs: 1000 })));
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+
+  it('events: ready() rejects StoreNotReadyError when the subscription is not up within timeoutMs', async () => {
+    const caps = defineCapabilities({ transactions: true, skipLocked: true, notify: true, events: true, ttl: false, durable: false, shared: false });
+    const store = Object.create(spyStore(new MemoryStore(), { subscribeEvents: () => new Promise<never>(() => {}) }).store, { capabilities: { value: caps } }) as Store;
+    const q = queueOn(store);
+    q.cluster.on('*', () => {});
+    await expect(q.ready({ timeoutMs: 100 })).rejects.toMatchObject({ code: 'STORE_NOT_READY', details: { timeoutMs: 100 } });
+  });
+
   it('events: a changeFeed flag without a changedSince method counts as no change feed', async () => {
     const inner = new MemoryStore();
     const caps = defineCapabilities({ transactions: true, skipLocked: true, notify: true, ttl: false, durable: false, shared: false, changeFeed: true });

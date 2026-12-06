@@ -1492,6 +1492,9 @@ export class Queue<D = unknown, R = unknown, Names extends NameMap = Record<stri
     process(handler: JobHandler<D, R>, opts?: WorkerOptions): Worker<D, R>;
     process(handlers: HandlerMap<Names>, opts?: WorkerOptions): Worker;
     processBatch(handler: BatchHandler<D, R>, opts: BatchWorkerOptions): BatchWorker<D, R>;
+    ready(opts?: {
+        timeoutMs?: number;
+    }): Promise<void>;
     startScheduler(): void;
     stopScheduler(): Promise<void>;
 }

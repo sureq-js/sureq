@@ -85,6 +85,25 @@ describe('cluster events on postgres', () => {
     expect((await b.getJob(job.id))?.state).toBe('completed');
   });
 
+  it('events: a pod that awaited ready() hears the next add from another pod', async () => {
+    const ns = `ns-${randomUUID()}`;
+    const a = pod(ns);
+    await a.ready();
+    const missed: number[] = [];
+    const notConnected: number[] = [];
+    for (let round = 0; round < 20; round++) {
+      // A long poll interval: only the live subscription can hear the add in time.
+      const b = pod(ns, {}, 60_000);
+      const heard = hear(b);
+      await b.ready();
+      if (!b.cluster.status().connected) notConnected.push(round);
+      const { job } = await a.add({ round });
+      if (!(await eventually(() => heard.some((e) => e.event === 'added' && e.jobId === job.id), 2000))) missed.push(round);
+      await b.close();
+    }
+    expect({ missed, notConnected }).toEqual({ missed: [], notConnected: [] });
+  }, 90_000);
+
   it('events: a job id removed and added again within the dedupe window is delivered again on another pod on postgres', async () => {
     const ns = `ns-${randomUUID()}`;
     const a = pod(ns);

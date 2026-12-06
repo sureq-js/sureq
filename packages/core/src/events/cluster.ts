@@ -5,6 +5,7 @@ import type { ClusterHub } from './cluster-hub.js';
 import type { ClusterEvent, ClusterEventName, ClusterStatus } from './cluster-types.js';
 import type { ErrorEvent, Unsubscribe } from './types.js';
 import { CLUSTER_EVENTS_UNAVAILABLE } from '../errors/codes.js';
+import { platform } from '../platform/index.js';
 
 /** A cluster listener: gets every event of its name, or every event for `'*'`. */
 export type ClusterListener = (e: ClusterEvent) => unknown;
@@ -82,6 +83,20 @@ export class ClusterListeners {
   /** The store can deliver no cluster events and something listens. */
   get unavailable(): boolean {
     return this.#count > 0 && this.#deps.subscribe !== false && this.#deps.hub.status().mode === 'off';
+  }
+
+  /**
+   * Resolve once this object's listeners hear events: the subscription is up, or polling has started (or the store can
+   * report nothing), true; at once when this object holds no subscription. False once `giveUpAt` (pod-monotonic ms) passes.
+   */
+  async listening(giveUpAt: number): Promise<boolean> {
+    // shortcut: reads the hub's status every 10 ms, since a hook in the hub would grow the producer bundle; fine while only ready() waits
+    for (;;) {
+      const { mode, connected } = this.#deps.hub.status();
+      if (!(this.#retained || this.#pinned) || mode !== 'notify' || connected) return true;
+      if (platform.monotonicMs() >= giveUpAt) return false;
+      await new Promise<void>((r) => platform.setTimer(r, 10, { ref: true }));
+    }
   }
 
   /**

@@ -1,4 +1,4 @@
-import { DuplicateHandlerError, InternalError, InvalidOptionError, JobCancelledError, QueueClosedError, StoreFormatError, type ConfigIssue } from '../errors/catalog.js';
+import { DuplicateHandlerError, InternalError, InvalidOptionError, JobCancelledError, QueueClosedError, StoreFormatError, StoreNotReadyError, type ConfigIssue } from '../errors/catalog.js';
 import type { ErrorEvent } from '../events/types.js';
 import { toJob } from '../job/job.js';
 import { wrapStoreError } from '../errors/store.js';
@@ -36,7 +36,7 @@ import { isSureQError, type SureQError } from '../errors/base.js';
 import { RegistryCheck } from '../registry/skew.js';
 import { PodMetrics, StatsCache } from '../metrics/metrics.js';
 import { AlertEvaluator, type AlertEvent } from '../metrics/alerts.js';
-import { QueueBase, until, type AddResult, type BaseInternals, type CloseDeadlines, type QueueHooks } from './base.js';
+import { QueueBase, READY_TIMEOUT_MS, until, type AddResult, type BaseInternals, type CloseDeadlines, type QueueHooks } from './base.js';
 import { platform, type Timer } from '../platform/index.js';
 import { hubFor } from '../events/cluster-hub.js';
 import { ClusterListeners, type QueueCluster } from '../events/cluster.js';
@@ -235,6 +235,17 @@ export class Queue<D = unknown, R = unknown, Names extends NameMap = Record<stri
   /** @internal Resolved settings, store client and scope; read by the worker. */
   get internals(): QueueInternals {
     return this.#internals;
+  }
+
+  /**
+   * Resolves once the store answers (see the shared `ready()`) and, when this queue has cluster listeners, once they
+   * hear events: the subscription is up or polling has started. Both within `timeoutMs`; past it, StoreNotReadyError.
+   */
+  override async ready(opts: { timeoutMs?: number } = {}): Promise<void> {
+    const started = platform.monotonicMs();
+    await super.ready(opts);
+    const timeoutMs = opts.timeoutMs ?? READY_TIMEOUT_MS;
+    if (!(await this.#cluster.listening(started + timeoutMs))) throw new StoreNotReadyError(`queue "${this.name}": cluster events not heard after ${timeoutMs} ms`, { timeoutMs });
   }
 
   /** Events from every pod on this queue, this pod's own included; see `QueueCluster`. */

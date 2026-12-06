@@ -56,6 +56,7 @@ notify
 - The events are `added`, `duplicate`, `active`, `progress`, `retrying`, `completed`, `failed`, `deadLettered`, `cancelled`, `stalled`, `paused`, `resumed` and `resync`.
 - The queue starts listening to the store when you add the first cluster listener, and stops when you remove the last one. `events: { subscribe: true }` listens from the start instead.
 - A write made before the listening starts is not reported. `status().connected` turns `true` once it has started.
+- `await queue.ready()` returns once the listening has started, when the queue has a cluster listener or `subscribe: true`. A write after that is reported. If the store's subscription is down, it returns once the queue falls back to polling. It waits no longer than its `timeoutMs`, then rejects with `StoreNotReadyError`.
 
 ## Events are hints
 
