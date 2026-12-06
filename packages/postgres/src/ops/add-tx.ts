@@ -172,7 +172,7 @@ function rowKey(ctx: AddContext, scope: Scope): string {
  *
  * Under READ COMMITTED each later statement on the handle sees the committed row. Under REPEATABLE READ or
  * SERIALIZABLE the caller's snapshot may predate it: the read then finds no row, and the insert on the handle may fail
- * with a serialization failure, a retryable StoreUnavailableError.
+ * with a serialization failure, a retryable StoreError (a conflict, not an outage).
  *
  * Its errors are the store's own (a statement timeout of the store's pool, not of the caller's transaction), mapped
  * here with nothing sent on the caller's transaction.

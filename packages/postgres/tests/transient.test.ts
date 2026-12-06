@@ -73,20 +73,43 @@ describe('transient errors on postgres', () => {
     }
   });
 
-  it('transient: concurrent adds of one id never put the client into reconnecting', async () => {
+  it('transient: a deadlock that outlasts the retries is a retryable error, not an outage', async () => {
     const ns = `ns-${randomUUID()}`;
-    const qs = Array.from({ length: 4 }, () => pod('dup', ns));
-    let disconnected = 0;
-    for (const q of qs) q.on('storeDisconnected', () => void (disconnected += 1));
-    qs[0]!.process(async () => 'ok', { concurrency: 4 });
-    const rejected: string[] = [];
-    await Promise.all(qs.map(async (q) => {
-      for (let i = 0; i < 300; i++) {
-        await q.add({}, { id: `same-${i % 5}` }).catch((e: unknown) => void rejected.push(String((e as Error).message)));
+    // a caller pool whose add statements fail with a deadlock while `deadlocking` is set; every other query is real
+    const own = new pg.Pool({ connectionString: url, max: 4 });
+    const real = own.query.bind(own) as (...args: unknown[]) => Promise<unknown>;
+    let deadlocking = false;
+    let deadlocks = 0;
+    (own as { query: unknown }).query = (...args: unknown[]) => {
+      const text = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string } | undefined)?.text;
+      if (deadlocking && text !== undefined && /\bINSERT INTO\b/i.test(text)) {
+        deadlocks += 1;
+        return Promise.reject(Object.assign(new globalThis.Error('deadlock detected'), { code: '40P01' }));
       }
-    }));
-    expect(rejected.filter((m) => m.includes('reconnecting'))).toEqual([]);
-    expect(disconnected).toBe(0);
-    for (const q of qs) expect((await q.health()).store.state).toBe('connected');
+      return real(...args);
+    };
+    try {
+      const store = new PostgresStore({ pool: own, schema });
+      stores.push(store);
+      const q = new Queue('q', { store, namespace: ns, logger: false });
+      queues.push(q);
+      let disconnected = 0;
+      q.on('storeDisconnected', () => void (disconnected += 1));
+      await q.add({}); // opens the store and creates the queue's row
+
+      deadlocking = true;
+      const e = await q.add({}).catch((x: unknown) => x);
+      deadlocking = false;
+      expect(deadlocks).toBeGreaterThanOrEqual(4);
+      expect(e).toMatchObject({ code: 'STORE_ERROR', retryable: true });
+      expect(disconnected).toBe(0);
+      expect((await q.health()).store.state).toBe('connected');
+      const { job } = await q.add({});
+      expect((await q.getJob(job.id))?.state).toBe('waiting');
+    } finally {
+      await Promise.all(queues.splice(-1).map((q) => q.close()));
+      await Promise.all(stores.splice(-1).map((s) => s.close()));
+      await own.end();
+    }
   });
 });
