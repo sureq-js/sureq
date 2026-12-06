@@ -1,10 +1,10 @@
 import type pg from 'pg';
 import type { Pool } from 'pg';
-import { InvalidOptionError, MigrationChecksumError, MigrationLockTimeoutError, StoreFormatError, isSureQError } from '@sureq/core';
-import { schemaCompat } from '../compat.js';
+import { InvalidOptionError, MigrationChecksumError, MigrationLockTimeoutError, StoreError, StoreFormatError, isSureQError } from '@sureq/core';
+import { compatOf, schemaCompat } from '../compat.js';
 import { lease, withLease, checkConnectionOptions } from '../connection.js';
 import { mapPgError } from '../errors.js';
-import { quoteIdent } from '../sql/ident.js';
+import { quoteIdent, quoteSchema } from '../sql/ident.js';
 import { SHIPPED, type Migration } from './files.js';
 import { SQLSTATE } from '../sql/codes.js';
 
@@ -172,7 +172,7 @@ function planDryRun(schema: string, pending: readonly Migration[], bootstrapNeed
  */
 export function printSql(opts: { schema?: string; target?: number } & InternalMigrationOptions = {}): string[] {
   const schema = opts.schema ?? DEFAULT_SCHEMA;
-  quoteIdent(schema);
+  quoteSchema(schema);
   const migrations = opts.migrations ?? SHIPPED;
   const target = resolveTarget(opts, migrations);
   return planDryRun(
@@ -185,7 +185,7 @@ export function printSql(opts: { schema?: string; target?: number } & InternalMi
 export async function migrate(opts: MigrateOptions & InternalMigrationOptions): Promise<MigrationReport> {
   checkConnectionOptions(opts);
   const schema = opts.schema ?? DEFAULT_SCHEMA;
-  quoteIdent(schema);
+  quoteSchema(schema);
   const migrations = opts.migrations ?? SHIPPED;
   const target = resolveTarget(opts, migrations);
   const lockTimeoutMs = resolveLockTimeout(opts);
@@ -217,6 +217,7 @@ export async function migrate(opts: MigrateOptions & InternalMigrationOptions): 
     throw mapPgError(error, 'migrate', false);
   }
   let locked = false;
+  let lockPid: number | undefined;
   let broken = false;
   try {
     const client = held.client;
@@ -226,22 +227,33 @@ export async function migrate(opts: MigrateOptions & InternalMigrationOptions): 
         quoteIdent(schema),
       ]);
       try {
-        await client.query(`SELECT pg_advisory_lock(hashtextextended('sureq_migrate:' || $1::text, 0))`, [schema]);
+        const r = await client.query<{ pid: number }>(
+          `SELECT pg_advisory_lock(hashtextextended('sureq_migrate:' || $1::text, 0)), pg_backend_pid() AS pid`,
+          [schema],
+        );
         locked = true;
+        lockPid = r.rows[0]?.pid;
       } catch (error) {
         if ((error as { code?: string }).code === SQLSTATE.LOCK_NOT_AVAILABLE) throw new MigrationLockTimeoutError({ waitedMs: lockTimeoutMs });
         throw error;
       }
+      const onLockBackend = () => assertBackend(client, lockPid);
+      await onLockBackend();
       await client.query(`RESET lock_timeout`);
-      return await applyPending(client, schema, migrations, target);
+      return await applyPending(client, schema, migrations, target, onLockBackend);
     } catch (error) {
       broken = true;
       throw isSureQError(error) ? error : mapPgError(error, 'migrate', true);
     } finally {
       try {
-        if (locked) await client.query(`SELECT pg_advisory_unlock(hashtextextended('sureq_migrate:' || $1::text, 0))`, [schema]);
+        let unlocked = true;
+        if (locked) {
+          const r = await client.query<{ ok: boolean }>(`SELECT pg_advisory_unlock(hashtextextended('sureq_migrate:' || $1::text, 0)) AS ok`, [schema]);
+          unlocked = r.rows[0]?.ok === true;
+        }
         await client.query(`RESET lock_timeout; RESET search_path`);
-        broken = false;
+        // A lock this session could not release sits on another server connection: discard this one, not reuse it.
+        broken = !unlocked;
       } catch {
         broken = true;
       }
@@ -251,7 +263,39 @@ export async function migrate(opts: MigrateOptions & InternalMigrationOptions): 
   }
 }
 
-async function applyPending(client: pg.ClientBase, schema: string, migrations: readonly Migration[], target: number): Promise<MigrationReport> {
+/**
+ * Throws when the connection is no longer the server session that holds the migration lock, as through a transaction
+ * pooler, where each statement can land on another server connection and the lock protects nothing.
+ */
+async function assertBackend(client: pg.ClientBase, lockPid: number | undefined): Promise<void> {
+  const r = await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+  if (r.rows[0]?.pid !== lockPid) {
+    throw new StoreError('the connection changed under the migration lock; run migrate on a direct or session-mode connection', {
+      operation: 'migrate',
+      retryable: false,
+      outcomeUnknown: false,
+    });
+  }
+}
+
+async function inTransaction(client: pg.ClientBase, work: () => Promise<void>): Promise<void> {
+  await client.query('BEGIN');
+  try {
+    await work();
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  }
+}
+
+async function applyPending(
+  client: pg.ClientBase,
+  schema: string,
+  migrations: readonly Migration[],
+  target: number,
+  onLockBackend: () => Promise<void>,
+): Promise<MigrationReport> {
   let needBootstrap = !(await tableExists(client, schema));
   const applied = await readApplied(client, schema);
   assertChecksums(applied, migrations);
@@ -263,25 +307,31 @@ async function applyPending(client: pg.ClientBase, schema: string, migrations: r
   };
   const pending = migrations.filter((m) => m.version <= target && !have.has(m.version));
   if (needBootstrap && !pending[0]?.transactional) {
-    await client.query(`BEGIN;\n${bootstrapSql(schema)}\nCOMMIT;`);
+    await inTransaction(client, async () => {
+      await onLockBackend();
+      await client.query(bootstrapSql(schema));
+    });
     needBootstrap = false;
   }
   for (const m of pending) {
     try {
       if (m.transactional) {
-        await client.query('BEGIN');
-        try {
+        // Checked inside the transaction: a pooler keeps a transaction on one server connection.
+        await inTransaction(client, async () => {
+          await onLockBackend();
           if (needBootstrap) await client.query(bootstrapSql(schema));
           await client.query(m.sql);
           await client.query(insertSql(schema, m));
-          await client.query('COMMIT');
-        } catch (error) {
-          await client.query('ROLLBACK').catch(() => {});
-          throw error;
-        }
+        });
       } else {
-        for (const statement of splitStatements(m.sql)) await client.query(statement);
-        await client.query(insertSql(schema, m));
+        for (const statement of splitStatements(m.sql)) {
+          await onLockBackend();
+          await client.query(statement);
+        }
+        await inTransaction(client, async () => {
+          await onLockBackend();
+          await client.query(insertSql(schema, m));
+        });
       }
     } catch (error) {
       throw mapPgError(error, 'migrate', true, { migration: m.version });
@@ -317,7 +367,7 @@ async function analyzeNew(client: pg.ClientBase, schema: string): Promise<void> 
 export async function status(opts: StatusOptions & InternalMigrationOptions): Promise<MigrationStatus> {
   checkConnectionOptions(opts);
   const schema = opts.schema ?? DEFAULT_SCHEMA;
-  quoteIdent(schema);
+  quoteSchema(schema);
   const migrations = opts.migrations ?? SHIPPED;
   try {
     return await withLease(opts, async (client) => {
@@ -336,10 +386,11 @@ export async function status(opts: StatusOptions & InternalMigrationOptions): Pr
 }
 
 /** The startup check: one SELECT, no locks, no DDL. */
-export async function verify(opts: VerifyOptions): Promise<void> {
+export async function verify(opts: VerifyOptions & InternalMigrationOptions): Promise<void> {
   checkConnectionOptions(opts);
   const schema = opts.schema ?? DEFAULT_SCHEMA;
-  const sql = `SELECT max(version) AS current, max(min_reader_version) AS min_reader FROM ${quoteIdent(schema)}.${TABLE}`;
+  const compat = opts.migrations ? compatOf(opts.migrations) : schemaCompat;
+  const sql = `SELECT max(version) AS current, max(min_reader_version) AS min_reader FROM ${quoteSchema(schema)}.${TABLE}`;
   let row: { current: number | null; min_reader: number | null } | undefined;
   try {
     row = opts.pool
@@ -348,19 +399,19 @@ export async function verify(opts: VerifyOptions): Promise<void> {
   } catch (error) {
     const code = (error as { code?: string }).code;
     if (code === SQLSTATE.UNDEFINED_TABLE || code === SQLSTATE.INVALID_SCHEMA_NAME) {
-      throw new StoreFormatError({ reason: 'missing', found: null, supported: schemaCompat.required, recordKind: 'schema' });
+      throw new StoreFormatError({ reason: 'missing', found: null, supported: compat.required, recordKind: 'schema' });
     }
     throw mapPgError(error, 'verify', false);
   }
   const current = row?.current ?? null;
   if (current === null) {
-    throw new StoreFormatError({ reason: 'missing', found: null, supported: schemaCompat.required, recordKind: 'schema' });
+    throw new StoreFormatError({ reason: 'missing', found: null, supported: compat.required, recordKind: 'schema' });
   }
-  if (current < schemaCompat.required) {
-    throw new StoreFormatError({ reason: 'too-old', found: current, supported: schemaCompat.required, recordKind: 'schema' });
+  if (current < compat.required) {
+    throw new StoreFormatError({ reason: 'too-old', found: current, supported: compat.required, recordKind: 'schema' });
   }
   const minReader = row?.min_reader ?? 0;
-  if (minReader > schemaCompat.supportedMax) {
-    throw new StoreFormatError({ reason: 'too-new', found: minReader, supported: schemaCompat.supportedMax, recordKind: 'schema' });
+  if (minReader > compat.supportedMax) {
+    throw new StoreFormatError({ reason: 'too-new', found: minReader, supported: compat.supportedMax, recordKind: 'schema' });
   }
 }

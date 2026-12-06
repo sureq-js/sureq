@@ -63,7 +63,9 @@ Some tests are reported as skipped on purpose:
   `-- sureq:no-transaction` for statements Postgres refuses inside a transaction, such as `CREATE INDEX CONCURRENTLY`.
   Migrations are expand-only: new tables, nullable columns or columns with a default, and indexes. `npm run lint`
   refuses `DROP`, `RENAME`, a column type change, `SET NOT NULL` and `ADD COLUMN ... NOT NULL` without `DEFAULT`, in
-  plain statements and in `DO` blocks, and refuses a file with neither header. `-- sureq:breaking` is allowed only in a
+  plain statements and in `DO` blocks, and refuses a file with neither header; the build refuses one too. A
+  `no-transaction` file cannot use dollar quotes (`$$` or `$tag$`): it is split into statements at each `;` that ends
+  a line. `-- sureq:breaking` is allowed only in a
   major release of `@sureq/postgres`.
 
 ## Store contract versioning

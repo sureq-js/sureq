@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
-import { MigrationChecksumError, MigrationLockTimeoutError, StoreError, StoreFormatError, StoreUnavailableError } from '@sureq/core';
-import { migrate, status, verify } from '../src/migrations/runner.js';
-import { parseMigration, type Migration } from '../src/migrations/files.js';
+import { InvalidOptionError, MigrationChecksumError, MigrationLockTimeoutError, StoreError, StoreFormatError, StoreUnavailableError } from '@sureq/core';
+import { migrate, printSql, status, verify } from '../src/migrations/runner.js';
+import { parseMigration, SHIPPED, type Migration } from '../src/migrations/files.js';
+import { compatOf } from '../src/compat.js';
 import { dropSchema, freshSchema, pgUrl } from './helpers/pg.js';
 import { fixtureSet } from './helpers/migrations.js';
 
@@ -182,7 +183,7 @@ describe('migrations', () => {
 
   it('migrations: failed first migration leaves no schema behind', async () => {
     const schema = schemaName();
-    const bad = [parseMigration('0001_bad.sql', 'THIS IS NOT SQL;\n')];
+    const bad = [parseMigration('0001_bad.sql', '-- sureq:additive\nTHIS IS NOT SQL;\n')];
     await expect(migrate({ pool, schema, migrations: bad })).rejects.toBeInstanceOf(StoreError);
     const found = await rows(`SELECT 1 FROM pg_namespace WHERE nspname = $1`, [schema]);
     expect(found).toEqual([]);
@@ -190,7 +191,7 @@ describe('migrations', () => {
 
   it('migrations: no-transaction migration is re-runnable after a crash', async () => {
     const schema = schemaName();
-    const crashing = [parseMigration('0001_x.sql', '-- sureq:no-transaction\nCREATE TABLE IF NOT EXISTS nt_a (id int);\nTHIS IS NOT SQL;\n')];
+    const crashing = [parseMigration('0001_x.sql', '-- sureq:no-transaction\n-- sureq:additive\nCREATE TABLE IF NOT EXISTS nt_a (id int);\nTHIS IS NOT SQL;\n')];
     await expect(migrate({ pool, schema, migrations: crashing })).rejects.toBeInstanceOf(StoreError);
     expect(await rows(`SELECT version FROM "${schema}".sureq_migrations`)).toEqual([]);
     expect(await tableExists(schema, 'nt_a')).toBe(true);
@@ -246,22 +247,22 @@ describe('migrations', () => {
     expect((await migrate({ pool, schema, migrations: fixtureSet('basic'), lockTimeoutMs: 5000 })).current).toBe(3);
   });
 
-  it('migrations: a schema name with uppercase and a hyphen works end to end', async () => {
-    const schema = 'Sureq-Test';
+  it('migrations: a schema name with uppercase works end to end', async () => {
+    const schema = 'Sureq_Test';
     const migrations = fixtureSet('basic');
     const cleanup = new pg.Client({ connectionString: url });
     await cleanup.connect();
     try {
-      await cleanup.query(`DROP SCHEMA IF EXISTS "Sureq-Test" CASCADE`);
+      await cleanup.query(`DROP SCHEMA IF EXISTS "Sureq_Test" CASCADE`);
       expect(await migrate({ pool, schema, migrations })).toMatchObject({ applied: [1, 2, 3], current: 3 });
       expect(await migrate({ connectionString: url, schema, migrations })).toMatchObject({ applied: [], current: 3 });
       expect(await status({ pool, schema, migrations })).toMatchObject({ current: 3, checksumOk: true });
       await verify({ pool, schema });
-      const lowered = await cleanup.query(`SELECT 1 FROM pg_namespace WHERE nspname = 'sureq-test'`);
+      const lowered = await cleanup.query(`SELECT 1 FROM pg_namespace WHERE nspname = 'sureq_test'`);
       expect(lowered.rowCount).toBe(0);
     } finally {
       try {
-        await cleanup.query(`DROP SCHEMA IF EXISTS "Sureq-Test" CASCADE`);
+        await cleanup.query(`DROP SCHEMA IF EXISTS "Sureq_Test" CASCADE`);
       } finally {
         await cleanup.end();
       }
@@ -306,9 +307,74 @@ describe('migrations', () => {
     expect(parseMigration('0001_a.sql', '  -- sureq:breaking\nSELECT 1;\n').additive).toBe(false);
     expect(parseMigration('0001_a.sql', '\t--sureq:breaking\nSELECT 1;\n').additive).toBe(false);
     expect(parseMigration('0001_a.sql', '--sureq:breaking\nSELECT 1;\n').additive).toBe(false);
-    expect(parseMigration('0001_a.sql', '-- a comment\n  -- sureq:no-transaction\nSELECT 1;\n').transactional).toBe(false);
+    expect(parseMigration('0001_a.sql', '-- a comment\n  -- sureq:no-transaction\n-- sureq:additive\nSELECT 1;\n').transactional).toBe(false);
     for (const header of ['-- SUREQ:breaking', '  -- Sureq:breaking', '--SUREQ:BREAKING']) {
       expect(() => parseMigration('0001_a.sql', `${header}\nSELECT 1;\n`)).toThrow(/directive/);
     }
+  });
+  it('migrations: a build opens the schema after its own breaking migration', async () => {
+    const schema = schemaName('own');
+    const migrations = [SHIPPED[0] as Migration, parseMigration('0002_x.sql', '-- sureq:breaking\nCREATE TABLE t_x (id int);\n')];
+    expect(compatOf(migrations)).toEqual({ required: 1, writes: 2, supportedMax: 2 });
+    await migrate({ pool, schema, migrations });
+    await expect(verify({ pool, schema, migrations })).resolves.toBeUndefined();
+  });
+
+  it('migrations: a file without a directive is refused', () => {
+    expect(() => parseMigration('0001_a.sql', 'SELECT 1;\n')).toThrow(/sureq:additive or sureq:breaking/);
+    expect(() => parseMigration('0001_a.sql', '-- sureq:no-transaction\nSELECT 1;\n')).toThrow(/sureq:additive or sureq:breaking/);
+  });
+
+  it('migrations: a no-transaction file with a dollar-quoted body is refused', () => {
+    const head = '-- sureq:no-transaction\n-- sureq:additive\n';
+    expect(() => parseMigration('0001_a.sql', `${head}DO $$ BEGIN PERFORM 1; END $$;\n`)).toThrow(/dollar/);
+    expect(() => parseMigration('0001_a.sql', `${head}DO $body$ BEGIN\n  PERFORM 1;\nEND $body$;\n`)).toThrow(/dollar/);
+    expect(parseMigration('0001_a.sql', '-- sureq:additive\nDO $$ BEGIN PERFORM 1; END $$;\n').transactional).toBe(true);
+  });
+
+  it('migrations: a changed backend under the lock stops the run', async () => {
+    const schema = schemaName('moved');
+    const backing = new pg.Pool({ connectionString: url, max: 2 });
+    let releasedBroken: boolean | undefined;
+    try {
+      // A transaction pooler: after the lock statement, the next statements land on another server connection.
+      const moving = {
+        connect: async () => {
+          const a = await backing.connect();
+          const b = await backing.connect();
+          let current = a;
+          return {
+            query: async (...args: Parameters<pg.PoolClient['query']>) => {
+              const result = await (current.query as (...x: unknown[]) => Promise<unknown>)(...args);
+              if (String(args[0]).includes('pg_advisory_lock(')) current = b;
+              return result;
+            },
+            release: (broken?: boolean) => {
+              releasedBroken = broken;
+              a.release(broken);
+              b.release(broken);
+            },
+          };
+        },
+      } as unknown as pg.Pool;
+      const error = await migrate({ pool: moving, schema, migrations: fixtureSet('basic') }).then(() => undefined, (e: unknown) => e);
+      expect(error).toBeInstanceOf(StoreError);
+      expect((error as Error).message).toContain('the connection changed under the migration lock; run migrate on a direct or session-mode connection');
+      expect(await rows(`SELECT 1 FROM pg_namespace WHERE nspname = $1`, [schema])).toEqual([]);
+      expect(releasedBroken).toBe(true);
+    } finally {
+      await backing.end();
+    }
+    // the lock went with the discarded connection
+    expect((await migrate({ pool, schema, migrations: fixtureSet('basic'), lockTimeoutMs: 2000 })).current).toBe(3);
+  });
+
+  it('migrations: migrate, print and status refuse a schema name the store cannot open', async () => {
+    for (const schema of ['Sureq-Test', '1abc', 'a b']) {
+      await expect(migrate({ pool, schema, migrations: fixtureSet('basic') })).rejects.toBeInstanceOf(InvalidOptionError);
+      expect(() => printSql({ schema })).toThrow(InvalidOptionError);
+      await expect(status({ pool, schema })).rejects.toBeInstanceOf(InvalidOptionError);
+    }
+    expect(printSql({ schema: 'Ok_$1' }).length).toBeGreaterThan(0);
   });
 });

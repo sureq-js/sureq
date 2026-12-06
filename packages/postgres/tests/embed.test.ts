@@ -44,13 +44,13 @@ describe('migration files', () => {
   it('parseMigration reads headers, checksum and rejects bad names and gaps', () => {
     const m = parseMigration('0002_more_things.sql', '-- sureq:no-transaction\n-- sureq:breaking\nSELECT 1;\n');
     expect(m).toMatchObject({ version: 2, name: 'more_things', transactional: false, additive: false });
-    expect(parseMigration('0001_a.sql', 'SELECT 1;').additive).toBe(true);
+    expect(parseMigration('0001_a.sql', '-- sureq:additive\nSELECT 1;').additive).toBe(true);
     expect(() => parseMigration('1_a.sql', 'x')).toThrow(/migration file name/i);
     expect(() => parseMigration('0001_A.sql', 'x')).toThrow(/migration file name/i);
     expect(() => parseMigration('0000_a.sql', 'x')).toThrow(/migration file name/i);
     expect(() => parseMigration('0001_a.sql', '-- sureq:wat\nx')).toThrow(/sureq:wat/);
     expect(() => parseMigration('0001_a.sql', '-- sureq:breaking\n-- sureq:additive\nx')).toThrow();
-    expect(() => buildMigrations([{ fileName: '0002_a.sql', text: 'x' }])).toThrow(/gapless/i);
-    expect(() => buildMigrations([{ fileName: '0001_a.sql', text: 'x' }, { fileName: '0001_b.sql', text: 'y' }])).toThrow(/gapless/i);
+    expect(() => buildMigrations([{ fileName: '0002_a.sql', text: '-- sureq:additive\nx' }])).toThrow(/gapless/i);
+    expect(() => buildMigrations([{ fileName: '0001_a.sql', text: '-- sureq:additive\nx' }, { fileName: '0001_b.sql', text: '-- sureq:additive\ny' }])).toThrow(/gapless/i);
   });
 });

@@ -1,4 +1,4 @@
-import { SHIPPED } from './migrations/files.js';
+import { SHIPPED, type Migration } from './migrations/files.js';
 
 /** The schema versions a build works with. */
 export interface SchemaCompat {
@@ -13,10 +13,14 @@ export interface SchemaCompat {
   readonly supportedMax: number;
 }
 
-const writes = Math.max(...SHIPPED.map((m) => m.version));
+/** The compatibility of a migration set: a build always opens the schema its own migrations write. */
+export function compatOf(migrations: readonly Migration[]): SchemaCompat {
+  const writes = Math.max(...migrations.map((m) => m.version));
+  return { required: 1, writes, supportedMax: writes };
+}
 
 /**
  * The schema versions this build works with: it needs at least `required`, writes up to `writes`, and knows versions up
  * to `supportedMax`; a newer schema is still accepted when every newer migration is additive.
  */
-export const schemaCompat: SchemaCompat = { required: 1, writes, supportedMax: 1 };
+export const schemaCompat: SchemaCompat = compatOf(SHIPPED);

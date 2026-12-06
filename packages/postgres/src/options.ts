@@ -1,7 +1,7 @@
 import { hostname } from 'node:os';
 import type { Pool } from 'pg';
 import { InvalidOptionError, type ConfigIssue } from '@sureq/core';
-import { quoteIdent } from './sql/ident.js';
+import { quoteSchema } from './sql/ident.js';
 
 /** Something the store noticed that does not stop it from working, such as an untested server version. */
 export interface PostgresStoreWarning {
@@ -54,7 +54,6 @@ const KEYS = [
 ] as const;
 const LISTEN_KEYS = ['connectionString'] as const;
 const MAX_NAME_BYTES = 63;
-const SCHEMA_NAME = /^[A-Za-z_][A-Za-z0-9_$]*$/;
 
 /** The closest candidate within two edits, for "did you mean". */
 function closest(name: string, candidates: readonly string[]): string | undefined {
@@ -126,11 +125,9 @@ export function resolveOptions(input: PostgresStoreOptions): ResolvedOptions {
 
   const schema = o['schema'] === undefined ? 'sureq' : o['schema'];
   if (typeof schema !== 'string') add('schema', 'invalid_type', 'schema must be a string');
-  else if (!SCHEMA_NAME.test(schema)) {
-    add('schema', 'invalid_value', 'schema must be a plain identifier: letters, digits, _ and $, not starting with a digit');
-  } else {
+  else {
     try {
-      quoteIdent(schema);
+      quoteSchema(schema);
     } catch (error) {
       issues.push(...(error as InvalidOptionError).issues);
     }

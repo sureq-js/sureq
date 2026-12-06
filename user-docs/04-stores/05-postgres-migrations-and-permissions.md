@@ -14,7 +14,7 @@ npx sureq-postgres status --url "$DATABASE_URL"             # current and latest
 npx sureq-postgres print > sureq.sql                        # the SQL of every migration, for a DBA; needs no database
 ```
 
-Give `--url` a direct connection to Postgres, or a pooler in session mode. The migration lock belongs to one session, so a pooler in transaction mode (PgBouncer, or a host's pooled URL) can let two runs apply a migration together and leave the lock held. See [Behind PgBouncer](04-postgres.md#behind-pgbouncer).
+Give `--url` a direct connection to Postgres, or a pooler in session mode. The migration lock belongs to one session, so `migrate` checks that each step runs on the session that holds the lock. Through a pooler in transaction mode (PgBouncer, or a host's pooled URL) the next statement can land on another session, and `migrate` stops with a `StoreError`: "the connection changed under the migration lock; run migrate on a direct or session-mode connection". See [Behind PgBouncer](04-postgres.md#behind-pgbouncer).
 
 | Command | What it does | Exit code |
 |---|---|---|
@@ -26,7 +26,7 @@ Give `--url` a direct connection to Postgres, or a pooler in session mode. The m
 | Flag | Default | Meaning |
 |---|---|---|
 | `--url <url>` | `$DATABASE_URL` | Connection string. `migrate` and `status` need one; `print` ignores it. |
-| `--schema <name>` | `sureq` | The schema to create or upgrade. Give the store the same `schema`. |
+| `--schema <name>` | `sureq` | The schema to create or upgrade. Give the store the same `schema`. A plain name: letters, digits, `_` and `$`, not starting with a digit. |
 | `--target <n>` | the latest | Stop at version `n`. For `migrate` and `print`; `status` refuses it. |
 | `--dry-run` | off | `migrate` only: print the SQL and run nothing. |
 | `--help` | | Print the usage text. |
@@ -65,7 +65,8 @@ Each takes exactly one of `connectionString` and `pool`, and `schema` (default `
 - **One runner at a time.** `migrate` takes a Postgres advisory lock for the schema before it reads what is applied. Many runners started together, such as an init container in every pod, are safe: one applies each migration, and the others wait and then find nothing pending. A runner that waits longer than `lockTimeoutMs` fails with `MigrationLockTimeoutError` and changes nothing.
 - **Safe while old pods run.** Run `migrate` before you roll pods, not after. Pods on the previous release keep working on the migrated schema.
 - **One transaction per migration.** Each migration and its bookkeeping row commit together, so a failed migration leaves nothing behind and the next run starts it again.
-- **`no-transaction` files.** A migration whose first lines include `-- sureq:no-transaction` runs one statement at a time outside a transaction, for statements Postgres refuses inside one, such as `CREATE INDEX CONCURRENTLY`. Its bookkeeping row is written after its last statement, so after a crash the next run repeats the whole file: such files use `IF NOT EXISTS` and similar guards so that a repeat is harmless. The dry-run output marks them with `-- migration <n> runs outside a transaction`.
+- **`no-transaction` files.** A migration whose first lines include `-- sureq:no-transaction` runs one statement at a time outside a transaction, for statements Postgres refuses inside one, such as `CREATE INDEX CONCURRENTLY`. Its bookkeeping row is written after its last statement, so after a crash the next run repeats the whole file: such files use `IF NOT EXISTS` and similar guards so that a repeat is harmless. The dry-run output marks them with `-- migration <n> runs outside a transaction`. They cannot use dollar quotes (`$$` or `$tag$`).
+- **Every file says what it is.** Each migration starts with `-- sureq:additive` or `-- sureq:breaking`. A file with neither is refused.
 - **Statistics.** After a run that applied something, `migrate` runs `ANALYZE` on tables Postgres has never analyzed. If you apply the SQL from `print` with your own tool, run `ANALYZE` on the new tables yourself; until autovacuum gets to them, the first burst of adds can be many times slower.
 
 The SQL from `print` and `--dry-run` sets `search_path` to the schema, wraps each transactional migration in `BEGIN` and `COMMIT`, and ends each one with its insert into `sureq_migrations`. Run it as it is, in order, with `psql` or your migration tool. A later `migrate` or `status` then sees those migrations as applied.
@@ -111,7 +112,7 @@ When a store opens, it reads `sureq_migrations` and checks that this build can r
 | `too-old` | The schema is older than this build needs. `found` is the schema version, `supported` the version it needs. | Run `migrate` with this release's bin, then start the pods again. This is what you see when pods were rolled before the migration ran. |
 | `too-new` | The database has a migration from a newer release that this build cannot run on. `found` is the schema version a pod must know to run on it, `supported` the newest this build knows. | Deploy a release that supports it. Within a major version this does not happen: every migration is additive, and older pods accept a newer additive schema. |
 
-`schemaCompat`, exported from `@sureq/postgres`, holds the versions behind these checks for the build you run: `required`, the lowest schema version it runs on; `writes`, the highest its migrations write; and `supportedMax`, the newest it knows. A schema newer than `supportedMax` is still accepted when every newer migration is additive. Log it from a deploy script to see which schema a release needs before you roll it.
+`schemaCompat`, exported from `@sureq/postgres`, holds the versions behind these checks for the build you run: `required`, the lowest schema version it runs on; `writes`, the highest its migrations write; and `supportedMax`, the newest it knows, which is the same as `writes`. A schema newer than `supportedMax` is still accepted when every newer migration is additive. Log it from a deploy script to see which schema a release needs before you roll it.
 
 `migrate` and `status` report other errors: `MigrationChecksumError` when an applied migration differs from the file this build ships, and `MigrationLockTimeoutError` when the migration lock did not come in time.
 

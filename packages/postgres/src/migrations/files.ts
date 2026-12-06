@@ -16,6 +16,7 @@ const FILE_NAME = /^(\d{4})_([a-z0-9_]+)\.sql$/;
 // Any case and indentation counts as an attempt at a directive, so a near miss is rejected instead of read as a comment.
 const DIRECTIVE_PREFIX = /^--\s*sureq:/i;
 const DIRECTIVE = /^--\s*sureq:(no-transaction|breaking|additive)\s*$/;
+const DOLLAR_QUOTE = /\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/;
 
 function bad(path: string, message: string): never {
   throw new InvalidOptionError('@sureq/postgres migrations', [{ path, code: 'invalid_value', message }]);
@@ -41,13 +42,16 @@ export function parseMigration(fileName: string, text: string): Migration {
     else bad(fileName, `Unknown or malformed directive "${line}"; use exactly sureq:no-transaction, sureq:breaking or sureq:additive`);
   }
   if (breaking && additive) bad(fileName, 'A migration cannot be both sureq:breaking and sureq:additive');
+  if (!breaking && !additive) bad(fileName, 'A migration must say -- sureq:additive or sureq:breaking in its header');
+  // The no-transaction splitter cuts at every `;` at a line end, which would break a dollar-quoted body apart.
+  if (!transactional && DOLLAR_QUOTE.test(text)) bad(fileName, 'A sureq:no-transaction migration cannot use dollar quotes ($$ or $tag$)');
   return {
     version,
     name: match[2] as string,
     sql: text,
     checksum: createHash('sha256').update(text).digest('hex'),
     transactional,
-    additive: !breaking,
+    additive,
   };
 }
 
