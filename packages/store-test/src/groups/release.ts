@@ -72,6 +72,6 @@ export const releaseGroup: ConformanceGroup = {
       if (rel.ok) assert.equal(rel.repeated, undefined, 'a first release is not a repeat');
       const rec = await get(env, s, job.id);
       assert.deepEqual([rec.state, rec.crashCount], ['waiting', rel.ok ? 0 : 1]);
-    });
+    }, { fakeClock: true });
   },
 };

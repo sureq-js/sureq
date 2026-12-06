@@ -300,7 +300,7 @@ export const claimGroup: ConformanceGroup = {
         assert.equal(rec.state, 'waiting');
         assert.equal(rec.lease, null);
       }
-    });
+    }, { fakeClock: true });
 
     t.test('claim: high-priority job added after low ones is claimed first', async (env) => {
       const s = env.scope();

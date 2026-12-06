@@ -20,7 +20,7 @@ export const sweepGroup: ConformanceGroup = {
     t.test('sweep: live lease is never touched', async (env) => {
       const s = env.scope();
       const { job } = await claimed(env, s);
-      await env.elapse(env.leaseMs - 1);
+      await env.elapse(env.clock ? env.leaseMs - 1 : env.leaseMs / 2);
       assert.deepEqual((await env.store.sweep(s, sweepReq())).swept, []);
       const rec = await get(env, s, job.id);
       assert.deepEqual([rec.state, rec.crashCount, rec.rev], ['active', 0, job.rev]);
@@ -96,7 +96,7 @@ export const sweepGroup: ConformanceGroup = {
       const results = await Promise.all(pods.map((p) => p.sweep(s, sweepReq())));
       assert.equal(results.flatMap((r) => r.swept).length, 1, 'one sweeper acts on the job');
       assert.equal((await get(env, s, job.id)).crashCount, 1);
-    });
+    }, { fakeClock: true });
 
     t.race('sweep: sweep and stale complete race — exactly one outcome', async (env, i) => {
       const s = env.scope();
@@ -111,7 +111,7 @@ export const sweepGroup: ConformanceGroup = {
       assert.notEqual(done.ok, res.swept.length === 1, 'exactly one of the complete and the sweep acts');
       assert.equal(done.ok, !expired);
       assert.equal((await get(env, s, job.id)).state, expired ? 'waiting' : 'completed');
-    });
+    }, { fakeClock: true });
 
     t.test('sweep: cancelled and completed jobs are not swept', async (env) => {
       const s = env.scope();

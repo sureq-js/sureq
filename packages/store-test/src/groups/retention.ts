@@ -181,10 +181,10 @@ export const retentionGroup: ConformanceGroup = {
       const pass = { state: 'completed', retainExpired: true, limit: 10 } as const;
       await env.skewPodClock(3_600_000, async () => {
         assert.deepEqual(await clean(env, s, pass), { removed: 0, remaining: false }, 'a pod an hour ahead expires nothing');
-        await env.elapse(59_999);
+        await env.elapse(env.clock ? 59_999 : 30_000);
         assert.deepEqual(await clean(env, s, pass), { removed: 0, remaining: false });
       });
-      await env.elapse(1);
+      await env.elapse(env.clock ? 1 : 31_000);
       assert.deepEqual(await clean(env, s, pass), { removed: 1, remaining: false });
     });
 
