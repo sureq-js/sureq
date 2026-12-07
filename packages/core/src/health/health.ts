@@ -119,7 +119,9 @@ async function checkStore(host: HealthHost, timeoutMs: number): Promise<Omit<Hea
     await Promise.race([call, new Promise((_, reject) => (timer = platform.setTimer(() => reject(TIMEOUT), timeoutMs, { ref: true })))]);
     return { ok: true, latencyMs: platform.monotonicMs() - started, state: host.state() };
   } catch (e) {
-    return { ok: false, latencyMs: null, state: host.state(), error: e === TIMEOUT ? 'timeout' : describe(e) };
+    // A store closed under the queue refuses with a request error, which starts no outage: still not connected.
+    const state = host.state();
+    return { ok: false, latencyMs: null, state: e !== TIMEOUT && state === 'connected' ? 'closed' : state, error: e === TIMEOUT ? 'timeout' : describe(e) };
   } finally {
     timer?.cancel();
   }

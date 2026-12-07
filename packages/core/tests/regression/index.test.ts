@@ -67,6 +67,7 @@ const OWNED: Array<[name: string, file: string]> = [
 ];
 /** Other regression and gate files kept in this folder. */
 const EXTRA: Array<[name: string, file: string]> = [
+  ['regression: health does not report a closed store as connected', 'closed-store-health.test.ts'],
   ['regression: InvalidTransactionError says nothing was applied', 'input-checks.test.ts'],
   ['regression: keep none for failed jobs of one name conflicts with dead letters', 'input-checks.test.ts'],
   ['regression: getJob, cancel and remove refuse an empty id like redrive does', 'input-checks.test.ts'],

@@ -55,6 +55,7 @@ The store contract grows with fields and rules that later features and database 
 - A `redrive` request to a store must not repeat an id: a store refuses a repeat with `StoreRequestError`. `MemoryStore` and the store kit now do. `queue.redrive` still answers one outcome per id given, and sends each id to the store once.
 
 **Fixed**
+- `health()` reports `store.state` as `'closed'`, not `'connected'`, when the application closed the store itself and the store refuses the probe. `store.ok` and `ready` were already `false`.
 - `ready()` waits out a retryable `StoreError` that is no outage, such as a conflict a store reports as a plain `StoreError`, trying again every 250 ms until `timeoutMs`; before, it rejected with it. The background pause-flag read drops such an error quietly, as it does an outage, instead of reporting it on `error`.
 - `InvalidTransactionError` has `retryable: false` and `outcomeUnknown: false`, as the errors reference says. Before, both were `undefined`.
 - `getJob`, `cancel` and `remove` refuse an empty id with `InvalidOptionError` (path `id`) before any store call. Before, the store refused it with `StoreRequestError`. `getAttempts` already threw `InvalidOptionError`; only the issue code and message changed. `redrive` names an empty id: "expected non-empty job ids".
