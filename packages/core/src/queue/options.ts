@@ -11,6 +11,7 @@ import { deepFreeze } from '../util/freeze.js';
 import { closest, validate, type Schema } from '../util/validate.js';
 import type { FilterFn } from './filter.js';
 import { DEFAULT_BUCKETS } from '../metrics/catalogue.js';
+import { BAD_TEXT, MAX_KEY_BYTES, keyIssue } from './add.js';
 import type { AlertRules, ResolvedAlerts } from '../metrics/alerts.js';
 import { deadLetterKeepMs, parseJobKeep, resolveRetention, type JobKeep, type Keep, type ResolvedRetention, type RetentionOptions } from '../retention/policy.js';
 import { MAX_TIMER_MS, platform } from '../platform/index.js';
@@ -771,7 +772,7 @@ export interface WorkerOptions extends PollingOptions, LeaseOptions, TimeoutOpti
   autorun?: boolean | undefined;
   /** Most jobs this worker runs at once; at least 1. Default 1. */
   concurrency?: number | undefined;
-  /** This worker's id, shown in events, attempt records and the worker list. Default: a UUIDv7. */
+  /** This worker's id, shown in events, attempt records and the worker list; 1 to 255 UTF-8 bytes. Default: a UUIDv7. */
   workerId?: string | undefined;
   /** Return `false` to fail the job for good with reason `'not-retryable'`. Default: retry every error. */
   retryIf?: ((err: Error, job: Job) => boolean | Promise<boolean>) | undefined;
@@ -829,10 +830,10 @@ function labelIssues(labels: unknown, add: (issue: ConfigIssue) => void): void {
   }
   const entries = Object.entries(labels);
   if (entries.length > MAX_LABELS) add({ path: 'labels', code: 'out_of_range', message: `expected at most ${MAX_LABELS} labels, received ${entries.length}` });
-  const fits = (v: unknown) => typeof v === 'string' && v.length >= 1 && v.length <= MAX_LABEL_CHARS;
+  const fits = (v: unknown) => typeof v === 'string' && v.length >= 1 && v.length <= MAX_LABEL_CHARS && !BAD_TEXT.test(v);
   for (const [key, value] of entries) {
     if (!fits(key) || !fits(value)) {
-      add({ path: `labels.${key.slice(0, MAX_LABEL_CHARS)}`, code: 'invalid_value', message: `expected a key and a string value of 1 to ${MAX_LABEL_CHARS} characters` });
+      add({ path: `labels.${key.slice(0, MAX_LABEL_CHARS)}`, code: 'invalid_value', message: `expected a key and a string value of 1 to ${MAX_LABEL_CHARS} characters, without U+0000 or an unpaired surrogate` });
     }
   }
 }
@@ -875,7 +876,9 @@ export const workerOptionsSchema: Schema<ResolvedWorkerOptions> = /* @__PURE__ *
     shutdownIssues(v, add);
     if (v.sweepInterval < 500 || v.sweepInterval > DAY_MS) add({ path: 'sweepInterval', code: 'out_of_range', message: 'expected 500 ms to 1 d' });
     if (v.progressInterval > MAX_TIMER_MS) add({ path: 'progressInterval', code: 'out_of_range', message: `expected 0 to ${MAX_TIMER_MS} ms` });
-    if (v.workerId === '') add({ path: 'workerId', code: 'invalid_value', message: 'expected a non-empty string' });
+    // the id every store keeps as text: the rule of job ids
+    const idIssue = v.workerId === undefined ? undefined : keyIssue(v.workerId, 'workerId', MAX_KEY_BYTES);
+    if (idIssue) add(idIssue);
     if (v.host === '') add({ path: 'host', code: 'invalid_value', message: 'expected a non-empty string' });
     labelIssues(v.labels, add);
     if (v.heartbeatInterval < 1000 || v.heartbeatInterval > DAY_MS) add({ path: 'heartbeatInterval', code: 'out_of_range', message: 'expected 1 s to 1 d' });

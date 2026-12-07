@@ -13,10 +13,10 @@ export const MAX_KEY_BYTES = 255;
 
 const encoder = new TextEncoder();
 /** U+0000, or half of a surrogate pair: stores keep ids and keys as text, which refuses or rewrites these. */
-const BAD_TEXT = /\0|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+export const BAD_TEXT = /\0|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 const utf8Bytes = (s: string): number => encoder.encode(s).length;
 
-function keyIssue(value: unknown, path: string, maxBytes: number): ConfigIssue | undefined {
+export function keyIssue(value: unknown, path: string, maxBytes: number): ConfigIssue | undefined {
   if (typeof value !== 'string') return { path, code: 'invalid_type', message: 'expected a string' };
   if (value === '') return { path, code: 'invalid_value', message: 'expected a non-empty string' };
   if (utf8Bytes(value) > maxBytes) return { path, code: 'out_of_range', message: `expected at most ${maxBytes} UTF-8 bytes` };

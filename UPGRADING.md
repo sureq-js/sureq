@@ -37,6 +37,7 @@ These settings worked on core 1.0 and throw `InvalidOptionError` when the queue 
 - `logger: null` and `retention: null`. Leave the option out for the default. Before, `null` was read as the default.
 - `retention.byName.<name>.failed` set to keep none while dead letters are on. Queue-wide `retention.failed` was already refused.
 - A `backoffStrategies` name that is empty or longer than 64 characters.
+- A worker `workerId` over 255 UTF-8 bytes, or a `workerId` or `labels` entry with U+0000 or an unpaired surrogate.
 
 `ready()` can now reject with `StoreNotReadyError` on a queue with cluster listeners (or `events.subscribe: true`) when its listeners never start hearing events within `timeoutMs`. Before, it resolved once the store answered. A start-up check that awaits `ready()` should handle the rejection, or check the store's event channel (for Postgres, the listening connection).
 
