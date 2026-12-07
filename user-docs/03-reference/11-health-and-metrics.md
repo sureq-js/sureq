@@ -54,7 +54,7 @@ SureQ cannot see a blocked event loop: `health()` simply does not run. The probe
 | `ready` | `boolean` | Use for readiness probes. |
 | `status` | `'ok' \| 'degraded' \| 'down'` | `'down'` when not live. `'degraded'` when not ready, a lease renewal is late, the queue is paused, or there is any warning or firing alert. Else `'ok'`. |
 | `checkedAt` | `number` | Pod time of the check, in epoch ms. |
-| `store` | object | `ok`, `latencyMs` (`null` when not probed), `state` (`ConnectionState`), `durable` (the store's capability flag) and `error`, set only when `ok` is `false`: `'store is <state>'` when the store is not connected, `'timeout'` when the check ran out, the thrown error's description when the check failed, or `'unknown'` when the health check itself failed. |
+| `store` | object | `ok`, `latencyMs` (`null` when not probed), `state` (`ConnectionState`), `durable` (the store's capability flag) and `error`, set only when `ok` is `false`: `'store is <state>'` when the store is not connected, `'timeout'` when the check ran out, the thrown error's description when the check failed, or `'unknown'` when the health check itself failed. `state` is `'closed'` also when the application closed the store while the queue still uses it. |
 | `workers` | array | One entry per worker of this queue object on this pod. See below. |
 | `queue` | `{ paused: boolean }` | The pause flag as this pod last saw it. |
 | `format` | object | `storeFormat` (`null` before it was read), `supported` (`{ min, max }`) and `degraded` (the pod stopped claiming because the store moved to a newer format). |

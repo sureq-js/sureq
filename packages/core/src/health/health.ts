@@ -2,7 +2,7 @@ import type { ConnectionState, StoreClient } from '../store/client.js';
 import type { WorkerState } from '../worker/lifecycle.js';
 import type { AlertEvent } from '../metrics/alerts.js';
 import { platform, type Timer } from '../platform/index.js';
-import { CLUSTER_EVENTS_UNAVAILABLE } from '../errors/codes.js';
+import { CLUSTER_EVENTS_UNAVAILABLE, STORE_BAD_REQUEST } from '../errors/codes.js';
 
 /** An advisory finding in a health report. */
 export interface HealthWarning {
@@ -119,9 +119,10 @@ async function checkStore(host: HealthHost, timeoutMs: number): Promise<Omit<Hea
     await Promise.race([call, new Promise((_, reject) => (timer = platform.setTimer(() => reject(TIMEOUT), timeoutMs, { ref: true })))]);
     return { ok: true, latencyMs: platform.monotonicMs() - started, state: host.state() };
   } catch (e) {
-    // A store closed under the queue refuses with a request error, which starts no outage: still not connected.
+    // A store the application closed refuses as not open (a request error, so no outage starts): not connected.
     const state = host.state();
-    return { ok: false, latencyMs: null, state: e !== TIMEOUT && state === 'connected' ? 'closed' : state, error: e === TIMEOUT ? 'timeout' : describe(e) };
+    const refused = state === 'connected' && typeof e === 'object' && e !== null && (e as { code?: unknown }).code === STORE_BAD_REQUEST;
+    return { ok: false, latencyMs: null, state: refused ? 'closed' : state, error: e === TIMEOUT ? 'timeout' : describe(e) };
   } finally {
     timer?.cancel();
   }

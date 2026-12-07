@@ -12,7 +12,7 @@ describe('health after the store was closed under the queue (regression)', () =>
     expect((await q.health()).store.state).toBe('connected');
     await store.close();
     const h = await q.health();
-    expect(h.store.state).not.toBe('connected');
+    expect(h.store.state).toBe('closed');
     expect(h.store.ok).toBe(false);
     expect(h.ready).toBe(false);
     await q.close().catch(() => {});
