@@ -503,7 +503,7 @@ await queue.close({ timeoutMs: 10_000 })
 | `name` | `string` | The queue name. |
 | `namespace` | `string` | The namespace. |
 | `closed` | `boolean` | `true` once the queue is closed. |
-| `connectionState` | `ConnectionState` | `'connected'`, `'reconnecting'` or `'closed'`. It is also `'closed'` after `health()` finds that the application closed the store while the queue still used it. |
+| `connectionState` | `ConnectionState` | `'connected'`, `'reconnecting'` or `'closed'`. It shows SureQ's connection to the store. It does not notice a store your app closed itself; `health().store.state` does. |
 | `formatVersion` | `number` | The stored record format this release writes (`1` in this release). |
 | `cluster` | `QueueCluster` | Events from every pod on this queue. See [Events: cluster events](06-events.md#cluster-events). |
 

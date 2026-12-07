@@ -407,18 +407,10 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
     });
   }
 
-  /** The shared state of this queue's store connection; `'closed'` once this queue is closed, or after `health()` found the store closed under it. */
+  /** The shared state of this queue's store connection; `'closed'` once this queue is closed. It does not detect a store the application closed itself; `health().store.state` does. */
   get connectionState(): ConnectionState {
-    return this.#storeClosed ? 'closed' : this.#rawState();
-  }
-
-  /** The state without what `health()` learned, so the probe still runs after a store is reopened. */
-  #rawState(): ConnectionState {
     return this.#closed ? 'closed' : this.#client.state;
   }
-
-  /** The last `health()` saw the store refuse as not open (the application closed it). */
-  #storeClosed = false;
 
   /** The queue name. */
   get name(): string {
@@ -548,10 +540,10 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
       await this.ready({ timeoutMs }).catch(() => {});
       timeoutMs = Math.max(1, timeoutMs - (platform.monotonicMs() - started));
     }
-    const report = await buildHealth({
+    return buildHealth({
       client: this.#client,
       // Before the first successful open the connection counts as reconnecting.
-      state: () => (this.#rawState() === 'connected' && !this.#client.opened ? 'reconnecting' : this.#rawState()),
+      state: () => (this.connectionState === 'connected' && !this.#client.opened ? 'reconnecting' : this.connectionState),
       workers: () => [],
       isPaused: () => this.#paused.value,
       isClosing: () => this.#stopping,
@@ -567,8 +559,6 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
       clusterUnavailable: () => false,
       ...this.hooks.health(),
     }, { timeoutMs });
-    this.#storeClosed = report.store.state === 'closed' && this.#rawState() === 'connected';
-    return report;
   }
 
   /**

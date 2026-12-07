@@ -55,7 +55,6 @@ The store contract grows with fields and rules that later features and database 
 - A `redrive` request to a store must not repeat an id: a store refuses a repeat with `StoreRequestError`. `MemoryStore` and the store kit now do. `queue.redrive` still answers one outcome per id given, and sends each id to the store once.
 
 **Fixed**
-- `connectionState` reports `'closed'` once `health()` has found the store closed under the queue, as `health().store.state` does; it returns to `'connected'` when a later `health()` finds the store open again.
 - `health()` reports `store.state` as `'closed'`, not `'connected'`, when the application closed the store itself and the store refuses the probe. `store.ok` and `ready` were already `false`.
 - `ready()` waits out a retryable `StoreError` that is no outage, such as a conflict a store reports as a plain `StoreError`, trying again every 250 ms until `timeoutMs`; before, it rejected with it. The background pause-flag read drops such an error quietly, as it does an outage, instead of reporting it on `error`.
 - `InvalidTransactionError` has `retryable: false` and `outcomeUnknown: false`, as the errors reference says. Before, both were `undefined`.
@@ -73,6 +72,7 @@ The store contract grows with fields and rules that later features and database 
 - `new Queue` refuses a `pollMin` above `pollMax` with `InvalidOptionError`, as it does for `reconnect`. Before, the queue was built and every `process()` threw. The default `pollMax` (5 s) counts: a queue `pollMin` above 5 s needs its own `pollMax`.
 
 **Docs**
+- `connectionState` reflects SureQ's connection to the store and does not detect a store the application closed itself; `health().store.state` does.
 - Under `order: 'lifo'`, `first: true` has no effect: the newest job already runs first.
 - A queue `retention` of keep none or a count is accepted with `uniqueWhile: 'retained'`; jobs that hold their id skip those rules and are kept for `retainedAge`.
 - `FinishedTimeoutError.state` is the state the call last read, up to one `finishedPollMs` period old; the guide says to read the job when the current state matters.
