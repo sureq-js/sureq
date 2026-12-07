@@ -616,7 +616,7 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
           if (!passing(e)) throw e;
           attempt.last = e;
           // a passing failure starts no outage, so the wait below would not pause
-          if (!isUnavailable(e)) await new Promise((r) => platform.setTimer(r, READY_RETRY_MS));
+          if (!isUnavailable(e)) await new Promise<void>((r) => platform.setTimer(r, READY_RETRY_MS));
         }
         if (!(await this.#client.waitConnected(stopped.signal))) return;
       }
