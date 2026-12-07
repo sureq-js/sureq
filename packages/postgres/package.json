@@ -45,7 +45,8 @@
     "./package.json": "./package.json"
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "scripts": {
     "gen:migrations": "node scripts/gen-migrations.mjs",
@@ -65,7 +66,7 @@
   },
   "peerDependencies": {
     "@sureq/core": "^1.1.0",
-    "pg": ">=8.11"
+    "pg": "^8.11.0"
   },
   "devDependencies": {
     "@sureq/core": "*",

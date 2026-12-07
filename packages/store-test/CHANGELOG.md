@@ -22,6 +22,7 @@ All notable changes to `@sureq/store-test`, the conformance suite for SureQ stor
 **Note:** the suite now types its handles with `SqlExecutor`, which needs `@sureq/core` 1.1.0. Raise the `@sureq/core` version you test against before you update this package.
 
 **Fixed**
+- The package ships its `CHANGELOG.md`; before, the tarball left it out.
 - A run with `realTime: true` no longer fails on exact-millisecond assertions (progress `now`, batch `heldMs`) or on boundary waits (live lease, retention expiry), which now hold exact values only on the injected clock. The six lease-expiry races (claim and sweep, concurrent sweepers, sweep and complete, sweep and release, fencing, poison) need a lease wait per iteration, run past the kit's timeout in real time, and are skipped under `realTime` without costing conformance.
 - A test skipped because the store lacks the flag it needs is listed in the report's `skippedGroups` as `capabilities:<flag>` whatever group it belongs to. Before, only skips in the `capabilities` group were listed, so a store without `events`, `changeFeed` or `listIds` had those groups skipped without the report naming them.
 - `dlq: list filters by reason, age and name in dead-letter order` failed now and then on stores whose concurrent adds can commit out of order, such as SQL stores. It added its five jobs at once and then labelled them by `seq`, so the labels could stop matching the names and priorities. It now adds them one at a time.

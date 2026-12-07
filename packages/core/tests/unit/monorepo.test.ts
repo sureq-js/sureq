@@ -62,7 +62,7 @@ describe('monorepo', () => {
       expect(p['type']).toBe('module');
       expect(p['sideEffects']).toBe(false);
       expect(p['engines'].node).toBe('>=22');
-      expect(p['files']).toEqual(['dist']);
+      expect(p['files']).toEqual(['dist', 'CHANGELOG.md']);
       expect(p['dependencies'] ?? {}).toEqual({});
       expect(p['exports']['.'].import.types).toBe('./dist/index.d.ts');
       expect(p['exports']['.'].require.types).toBe('./dist/index.d.cts');
