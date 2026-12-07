@@ -1,6 +1,6 @@
 import {
   BulkAddError, CapabilityError, DuplicateJobError, FilterError, InternalError, JobRejectedError, InvalidMergeResultError, InvalidJobStateError, InvalidOptionError,
-  JobNotFoundError, PayloadTooLargeError, QueueClosedError, StoreError, StoreNotReadyError, type ConfigIssue, type StoreUnavailableError,
+  JobNotFoundError, PayloadTooLargeError, QueueClosedError, StoreError, StoreNotReadyError, isStoreError, type ConfigIssue, type StoreUnavailableError,
 } from '../errors/catalog.js';
 import { TypedEmitter } from '../events/emitter.js';
 import type { Jsonify } from '../serialize/jsonify.js';
@@ -214,6 +214,10 @@ interface ReadyAttempt {
   stop(reason?: Error): void;
 }
 const DEFAULT_PAGE = 100;
+/** The pause between `ready()` tries after a retryable failure that is no outage. */
+const READY_RETRY_MS = 250;
+/** An outage, or a failure the store says a later call can get past. */
+const passing = (e: unknown): boolean => isUnavailable(e) || (isStoreError(e) && e.retryable);
 const MAX_PAGE = 1000;
 const pageSchema: Schema<{ offset: number; limit: number }> = {
   fields: {
@@ -608,9 +612,11 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
           this.#client.markReachable();
           return;
         } catch (e) {
-          // Only an unreachable store is waited out; any other failure is the answer.
-          if (!isUnavailable(e)) throw e;
+          // An unreachable store, or a passing failure such as a conflict, is waited out; any other failure is the answer.
+          if (!passing(e)) throw e;
           attempt.last = e;
+          // a passing failure starts no outage, so the wait below would not pause
+          if (!isUnavailable(e)) await new Promise((r) => platform.setTimer(r, READY_RETRY_MS));
         }
         if (!(await this.#client.waitConnected(stopped.signal))) return;
       }
@@ -1287,7 +1293,7 @@ export abstract class QueueBase<D = unknown, R = unknown, E extends keyof QueueE
       (paused) => this.#observePaused(paused, seq),
       (e: unknown) => {
         // Closing, or an outage the connection events already report: dropped quietly.
-        if (this.#stopping || isUnavailable(e)) return;
+        if (this.#stopping || passing(e)) return;
         this.report(isSureQError(e) ? e : new InternalError('reading the pause flag failed', { cause: e }), 'store', { operation: 'isPaused' });
       },
     ).finally(() => (this.#pauseCheck = undefined));

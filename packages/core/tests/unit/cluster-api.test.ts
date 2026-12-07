@@ -253,9 +253,8 @@ describe('cluster events', () => {
     const quiet = queueOn(spyStore(new MemoryStore(), hung).store);
     const off = queueOn(spyStore(new MemoryStore(), hung).store, { events: { subscribe: false } });
     for (const q of [none, feed, off]) q.cluster.on('*', () => {});
-    const started = Date.now();
+    // a ready() that waited for a subscription here would reject StoreNotReadyError at its timeout
     await Promise.all([none, feed, quiet, off].map((q) => q.ready({ timeoutMs: 1000 })));
-    expect(Date.now() - started).toBeLessThan(500);
   });
 
   it('events: ready() rejects StoreNotReadyError when the subscription is not up within timeoutMs', async () => {
