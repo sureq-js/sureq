@@ -34,7 +34,7 @@ Every key of `QueueOptions`. Options marked "worker default" are the defaults fo
 |---|---|---|---|
 | `store` | `Store` | a private in-memory store | Where jobs live. Pass one store to share it between queues. |
 | `namespace` | `string` | `'default'` | Keeps apps or environments apart in one store. 1 to 64 characters from `A-Z a-z 0-9 _ . -`. |
-| `storeCallTimeout` | `Duration` | `'30s'` | Longest one store call may take. A late call fails with a retryable `StoreUnavailableError`. At least 1 ms. The first queue on a store object sets it for that store. |
+| `storeCallTimeout` | `Duration` | `'30s'` | Longest one store call may take. It caps each store call an `add` makes, not the whole `add`. A late call fails with a retryable `StoreUnavailableError`, and a write past the limit may still commit. At least 1 ms. The first queue on a store object sets it for that store. |
 | `reconnect` | `ReconnectOptions` | see [reconnect](#reconnect) | How the store is probed while it is unreachable. |
 | `events` | `EventsOptions` | see [events](#events) | Cluster events: publishing this pod's job changes and listening to other pods'. |
 | `onDisconnected` | `'reject' \| 'wait'` | `'reject'` | What `add` does while the store is unreachable: fail at once, or wait in a buffer. |
@@ -243,7 +243,7 @@ new Queue('emails', { deadLetter: { keep: { age: '30d' } } })
 
 ### retention
 
-`RetentionOptions`. Cleanup runs on pods that run a worker, from the worker's sweep: a pass starts at a sweep tick once `interval` has passed, so an `interval` shorter than the worker's `sweepInterval` runs once per sweep.
+`RetentionOptions`. Cleanup runs on pods that run a worker, from the worker's sweep: a pass starts at a sweep tick once `interval` has passed, so an `interval` shorter than the worker's `sweepInterval` runs once per sweep. The first pass runs at the first sweep tick, whatever `interval` is.
 
 | Name | Type | Default | Meaning |
 |---|---|---|---|

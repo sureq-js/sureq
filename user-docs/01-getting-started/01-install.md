@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Node.js 22 or newer.
+- Node.js 22 or newer. Node 20 is end-of-life and is not supported.
 - No other runtime dependencies.
 
 ## Install the package

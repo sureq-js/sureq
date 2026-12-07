@@ -231,6 +231,22 @@ Errors are stored as a `SerializedError` (see [Job and context](07-job-and-conte
 
 `SerializeOptions` is `{ maxErrorBytes: number; storeStacks: boolean }`, the same meaning as the queue options of those names.
 
+`serializeError` always applies these caps, and sets `truncated` when `name`, `code`, a field name or the cause depth is cut:
+
+- `name` and a string `code` are cut to 128 characters, and the name of an own field to 64.
+- A `cause` chain stops after 5 levels; the rest becomes one `Truncated` entry.
+- An own field nests 3 levels; anything deeper is `'[Object]'` or `'[Array]'`.
+
+A result larger than `maxErrorBytes` is then cut in this order, and the cutting stops as soon as it fits:
+
+1. Each error keeps its first 32 fields, and a string in a field is cut to 1024 characters.
+2. A stack is cut to 8192 characters.
+3. An `AggregateError` keeps its first 10 inner errors.
+4. All fields are dropped.
+5. A message is cut to 2048 characters.
+6. Stacks are cut to fit, then causes and inner errors are dropped, innermost first.
+7. The root message is cut to fit, then the `code`, then the `name`.
+
 ```ts
 const stored = serializeError(new Error('smtp down'), { maxErrorBytes: 16_384, storeStacks: false })
 const shown = deserializeError(stored)

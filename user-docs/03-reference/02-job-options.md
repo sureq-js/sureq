@@ -6,6 +6,8 @@ Options for one job, given as the second argument of `queue.add(data, opts)` or 
 await queue.add({ to: 'ada@example.com' }, { name: 'welcome', priority: 10, delay: '5m' })
 ```
 
+`queue.add(undefined)` stores `null` as the job's data. A job with no `name` is claimed only by an unnamed handler, `process(handler)`; a worker that has only named handlers never claims it.
+
 In the examples, `queue` is a `Queue<{ to: string }>` and `data` is `{ to: 'ada@example.com' }`.
 
 ## Add options

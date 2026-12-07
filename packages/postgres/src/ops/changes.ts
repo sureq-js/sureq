@@ -43,7 +43,8 @@ const micros = (expr: string): string => `floor(extract(epoch from ${expr}) * 10
  * index order, `(updated_at, id)`, after `(cursor time - lookbackMs, id)` at microsecond precision: with no lookback the
  * cursor's id too, so paging moves on across rows of one instant; with a lookback the whole instant is read again (a
  * start before the epoch is the epoch). A null cursor starts at store now minus `lookbackMs`. `updatedAt` is reported
- * in whole milliseconds. Superseded records are left out. Never expires: the feed is read from the rows themselves.
+ * in whole milliseconds. Superseded records are left out, and a deleted job leaves no row, so the feed does not report
+ * it. Never expires: the feed is read from the rows themselves.
  */
 export async function changedSince(ctx: ChangesContext, scope: Scope, req: ChangedSinceRequest): Promise<ChangedSinceResult> {
   checkChangedSince(scope, req);

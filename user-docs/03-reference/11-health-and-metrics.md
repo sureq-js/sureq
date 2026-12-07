@@ -201,7 +201,7 @@ A name takes a slot the first time this pod adds, runs or rejects a job of that 
 
 ## Alerts
 
-The queue option `alerts` is `AlertRules & { interval?: Duration }`. With it, the queue checks its rules every `interval`, with or without workers. Each check is one store read. Leave `alerts` out to check nothing; `alerts: {}` still reads every `interval`.
+The queue option `alerts` is `AlertRules & { interval?: Duration }`. With it, the queue checks its rules every `interval`, with or without workers. Each check is one store read. The check's timer does not keep the process alive, so a script with only `alerts` ends on its own. Leave `alerts` out to check nothing; `alerts: {}` still reads every `interval`.
 
 | Name | Type | Default | Meaning |
 |---|---|---|---|

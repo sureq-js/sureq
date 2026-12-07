@@ -11,7 +11,7 @@ npm install @sureq/core @sureq/postgres pg
 
 - Postgres 15, 16, 17 or 18. A newer major works, and the store reports it through `onWarning`. Managed Postgres such as RDS, Aurora, Cloud SQL, Azure, Neon and Supabase works too.
 - Node.js 22 or newer, ESM or CommonJS.
-- `pg` 8.11 or newer is a peer dependency, so the store uses the copy your app already has.
+- `pg` 8.11 or newer within major 8 is a peer dependency, so the store uses the copy your app already has.
 
 ## Create the schema
 
@@ -58,6 +58,12 @@ When the queue starts, it opens the store. The store checks the server version a
 
 Several queues, and every pod, can share one schema. Give each pod its own `PostgresStore`.
 
+### Durability and access
+
+- **`synchronous_commit = off`.** When the server runs with it off, a write the store acknowledged can be lost if the server crashes. `open()` reports this through `onWarning` with the code `PG_SYNCHRONOUS_COMMIT_OFF`.
+- **NOTIFY is not authenticated.** Wake-ups and cluster events travel on a channel per queue, and any session that can connect to the database can send on it. The `namespace` is not an access boundary: use separate databases or roles for that.
+- **A stuck listener fills the notification queue.** Postgres keeps one notification queue for the database until every listening session has read it. A session that listens but does not read, for example one held in a long transaction, lets the queue fill, and then a commit that sends a notification fails.
+
 ### Your own pool
 
 Pass `pool` instead of `connectionString` to run the store on a `pg` pool you already have. Give exactly one of the two.
@@ -79,7 +85,7 @@ await store.close()
 await pool.end()
 ```
 
-The store never ends your pool and never sets session settings on its connections, so `statementTimeoutMs` does not apply to it: set the timeouts on the pool, as above. With `connectionString`, the store creates its own pool, ends it on `close()`, and sets `statement_timeout` from `statementTimeoutMs` (default 30 s).
+The store never ends your pool and never sets session settings on its connections, so `statementTimeoutMs` does not apply to it: set the timeouts on the pool, as above. With `connectionString`, the store creates its own pool, ends it on `close()`, and sets `statement_timeout` and `idle_in_transaction_session_timeout` from `statementTimeoutMs` (default 30 s); `0` turns both off. `close()` never ends a pool you passed.
 
 Your pool's transactions must run at `read committed`, the Postgres default. If the pool sets a stricter `default_transaction_isolation`, `open()` throws `InvalidOptionError` on `pool`: at `repeatable read` or `serializable`, concurrent claims fail with serialization errors and the queue slows down.
 
@@ -90,8 +96,8 @@ Your pool's transactions must run at `read committed`, the Postgres default. If 
 | `connectionString` | | Where to connect. The store creates a pool and ends it on `close()`. |
 | `pool` | | A `pg` pool you own, in place of `connectionString`. |
 | `schema` | `'sureq'` | The schema the migrations created. A plain name: letters, digits, `_` and `$`, not starting with a digit, at most 63 bytes. |
-| `listen` | `true` | Wake-ups and cluster events through LISTEN/NOTIFY. `{ connectionString }` listens on a direct connection; `false` turns listening off. |
-| `statementTimeoutMs` | `30000` | Server-side limit of each statement on connections the store creates. `0` turns it off. |
+| `listen` | `true` | Wake-ups and cluster events through LISTEN/NOTIFY. `{ connectionString }` listens on a direct connection, which must reach the same database as the store: this is not checked. `false` turns listening off. |
+| `statementTimeoutMs` | `30000` | Server-side limit of each statement on connections the store creates. It also sets `idle_in_transaction_session_timeout`. `0` turns both off. |
 | `wakeCoalesceMs` | `10` | How long wake notifications are gathered into one. `0` to `60000`. |
 | `applicationName` | `'sureq:<host>:<pid>'` | `application_name` of connections the store creates, as `pg_stat_activity` shows it. Cut at 63 bytes. |
 | `finalsTtlMs` | `600000` | How long a finishing write stays repeatable after its job was deleted. Must exceed the longest lease; at least `60000`. |
@@ -136,7 +142,7 @@ const store = new PostgresStore({ pool, listen: { connectionString: process.env.
 
   Server connections PgBouncer already holds keep their old settings until they close.
 - **Listen on a direct URL, or set `listen: false`**, in transaction mode. See [Listening](#listening-and-listen-false). In session mode, `listen` works through the pooler.
-- **Run `migrate` on a direct URL**, or through session mode. The migration lock belongs to one session. In transaction mode, `migrate` sees that its statements moved to another session, or that another run shares its session, and stops with a `StoreError` that says to use a direct or session-mode connection. The lock can stay held on PgBouncer's server connection, and later runs fail with `MigrationLockTimeoutError` until PgBouncer closes that server connection.
+- **Run `migrate` on a direct URL**, or through session mode. The migration lock belongs to one session. In transaction mode, `migrate` sees that its statements moved to another session, or that another run shares its session, and stops with a `StoreError` that says to use a direct or session-mode connection. The lock can stay held on PgBouncer's server connection, and later runs fail with `MigrationLockTimeoutError` until PgBouncer closes that server connection, or, if they land on that same server connection, with a `StoreError` saying another migrate holds the lock on this connection.
 - **In session mode, size the pool for every client connection.** Each client connection holds a server connection, so `default_pool_size` must cover each store pool's `max`, one listener connection per store, and your app's own pools, on every pod. When it is too small, a new pod's `ready()` times out, and lease renewals wait for a connection, so jobs can run twice.
 
 Adding jobs with `transaction` works through the pooler in both modes: the add runs inside your own transaction.

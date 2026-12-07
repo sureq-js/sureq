@@ -228,7 +228,7 @@ queue.process(async (job) => {
 | `lastFiredFor` | `number \| null` | The tick of the last job made. |
 | `lastJobId` | `string \| null` | The id of the last job made. |
 | `queuedTicks` | `number[]` | Ticks in the `'queue'` backlog. |
-| `runCount` | `number` | Jobs made so far. |
+| `runCount` | `number` | Jobs the fires asked for so far. A job whose id already existed and was ignored still counts. |
 | `definitionHash` | `string` | A hash of the definition, used to answer `'unchanged'`. |
 | `definitionVersion` | `number` | The stored `version`. |
 | `formatVersion` | `number` | The record format. |

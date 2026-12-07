@@ -113,7 +113,7 @@ Most methods take a `Scope`, `{ namespace: string; queue: string }`: one queue i
 | `listSchedules(scope, req)` | `ListSchedulesResult` | One page of schedules in key order. |
 | `deleteSchedule(scope, req)` | `DeleteScheduleResult` | Deletes a schedule, optionally guarded by its revision. |
 | `listDueSchedules(scope, { limit })` | `ListDueSchedulesResult` | Unpaused schedules due at store time, earliest first, including an ended schedule that still holds queued ticks. |
-| `fireSchedule(scope, req)` | `FireScheduleResult` | Inserts a schedule's job for its due tick and advances the schedule, in one atomic step. With `nextRunAt: null` it ends the schedule even when the overlap policy skips or queues the tick; queued ticks still fire in backlog mode. |
+| `fireSchedule(scope, req)` | `FireScheduleResult` | Inserts a schedule's job for its due tick and advances the schedule, in one atomic step. With `nextRunAt: null` it ends the schedule even when the overlap policy skips or queues the tick; queued ticks still fire in backlog mode. The schedule's `runCount` grows by the number of jobs the fire asked for, also those the store ignored because their id already existed. |
 
 ### Workers and format
 
@@ -123,7 +123,7 @@ Most methods take a `Scope`, `{ namespace: string; queue: string }`: one queue i
 | `heartbeatWorker(ns, req)` | `{ ok: boolean }` | Refreshes a worker's record. `ok: false` when it is gone. |
 | `unregisterWorker(ns, { workerId })` | `void` | Deletes a worker's record. |
 | `listWorkers(ns, { queue? })` | `ListWorkersResult` | Worker records, optionally only those serving one queue, with store now. |
-| `purgeWorkers(ns, { staleIntervals, limit })` | `{ removed: number }` | Deletes up to `limit` records not heard from for `staleIntervals` of their own heartbeat interval. |
+| `purgeWorkers(ns, { staleIntervals, limit })` | `{ removed: number }` | Deletes up to `limit` records not heard from for `staleIntervals` of their own heartbeat interval. `staleIntervals: 0` purges every record whose last heartbeat is before store now, so every worker not heard from this instant. |
 | `ensureNamespaceMeta(ns, req)` | `EnsureNamespaceMetaResult` | Creates the namespace's format record or raises its version, refusing a version this pod cannot read. |
 | `getNamespaceMeta(ns)` | `StoreMeta \| null` | The namespace's format record. |
 

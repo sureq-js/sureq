@@ -1737,6 +1737,7 @@ export interface ObliterateResult {
  * @public
  */
 export type RedriveRequest = (
+  /** `ids` must not repeat an id: a repeat is refused with `StoreRequestError`. */
   | { ids: string[]; filter?: never }
   | { filter: { reason?: DeadLetterReason; olderThanMs?: number }; ids?: never }
 ) & { resetAttempts?: boolean; delayMs?: number; priority?: number; limit: number };
@@ -2106,7 +2107,7 @@ export interface ScheduleRecord {
   */
   queuedTicks: StoreTime[];
   /**
-  * How many jobs it has inserted.
+  * How many jobs its fires asked for; a job ignored because its id already existed still counts.
   * @public
   */
   runCount: number;

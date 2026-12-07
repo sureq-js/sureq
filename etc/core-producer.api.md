@@ -1629,7 +1629,9 @@ export type RedriveOutcome = {
 };
 
 // @public
-export type RedriveRequest = ({
+export type RedriveRequest = (
+/** `ids` must not repeat an id: a repeat is refused with `StoreRequestError`. */
+    {
     ids: string[];
     filter?: never;
 } | {

@@ -214,7 +214,7 @@ queue.process(handler, { shutdownTimeout: '20s' })
 
 ### The process does not exit
 
-**Cause.** A running worker, an active job, a running scheduler, or a call still waiting on SureQ (an add, `ready()`, `health()` or `close()`) keeps the process alive. SureQ never exits the process for you.
+**Cause.** A running worker, an active job, a running scheduler, or a call still waiting on SureQ (`ready()`, `health()` or `close()`) keeps the process alive. A store call such as `add`, and the `alerts` check, hold only a timer that does not keep the process alive, so a bare script can end while they are pending. An `add` held while the store is unreachable (`onDisconnected: 'wait'`) does keep it alive, up to `maxWait`. SureQ never exits the process for you.
 
 **Fix.** Call `await queue.close()` when you are done, and close your other resources, such as an HTTP server. Or set the queue option `signals: ['SIGTERM']` so a signal closes the queue.
 
