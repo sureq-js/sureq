@@ -10,7 +10,7 @@ The checklist for every release, with its schema versions and manual steps, is [
 | Schema versions added | Postgres `0001`, the initial schema of the new `@sureq/postgres` package. |
 | Migration before rollout | Yes for `@sureq/postgres`; none for `MemoryStore`. |
 | Oldest release for a rolling upgrade | 1.0.x. |
-| Manual steps | None for queues on `MemoryStore`. A custom store must add the reserved fields and reject unknown fields; see [A store written before the freeze](../04-stores/01-store-contract.md#a-store-written-before-the-freeze). |
+| Manual steps | Remove `logger: null`, `retention: null`, and a `retention.byName.<name>.failed` that keeps none while dead letters are on: 1.1 throws `InvalidOptionError` on them when the queue is built, so the pod crashes at start. Fix the TypeScript code below. A custom store must add the reserved fields and reject unknown fields; see [A store written before the freeze](../04-stores/01-store-contract.md#a-store-written-before-the-freeze). |
 
 For every release, do it in this order:
 
@@ -28,6 +28,7 @@ The 1.1 option types are stricter, so some TypeScript code that compiled on 1.0 
 - `interface X extends AddOptions` becomes `interface X extends AddJobOptions`.
 - A wrapper parameter typed `Omit<AddOptions, …>` or `Pick<AddOptions, 'delay' | 'runAt'>` and passed on to `add` becomes `AddOptions`, or `AddJobOptions & AddTiming`.
 - An options variable whose own type has both an optional `delay` and an optional `runAt` becomes `AddOptions`.
+- An explicit type argument such as `upsertSchedule<Other>(…)` must be the queue's data type or a subtype of it. Drop it, or change it to one that is.
 
 ## Mixed-version pods
 

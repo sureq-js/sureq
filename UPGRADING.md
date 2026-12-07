@@ -28,7 +28,24 @@ Core 1.1 (`@sureq/core` 1.1.0), with `@sureq/store-test` 1.1.0 and the first `@s
 | Schema versions added | Postgres `0001`, the initial schema of the new `@sureq/postgres` package. The memory store has no schema. |
 | Migration required before rollout | Yes for `@sureq/postgres`: run `npx sureq-postgres migrate` before the first pod opens a store. None for the memory store. |
 | Minimum previous version for a rolling upgrade | `@sureq/core` 1.0.x. |
-| Manual steps | None for queues on the memory store. Authors of a custom store: see [The store contract](#the-store-contract) below. |
+| Manual steps | Fix the settings and TypeScript code listed in [Before you roll the pods](#before-you-roll-the-pods): a setting core 1.0 accepted can crash a 1.1 pod at start. Authors of a custom store: see [The store contract](#the-store-contract) below. |
+
+### Before you roll the pods
+
+These settings worked on core 1.0 and throw `InvalidOptionError` when the queue is built on 1.1, so a pod that has one crashes at start. Fix the config before you upgrade:
+
+- `logger: null` and `retention: null`. Leave the option out for the default. Before, `null` was read as the default.
+- `retention.byName.<name>.failed` set to keep none while dead letters are on. Queue-wide `retention.failed` was already refused.
+- A `backoffStrategies` name that is empty or longer than 64 characters.
+
+`ready()` can now reject with `StoreNotReadyError` on a queue with cluster listeners (or `events.subscribe: true`) when its listeners never start hearing events within `timeoutMs`. Before, it resolved once the store answered. A start-up check that awaits `ready()` should handle the rejection, or check the store's event channel (for Postgres, the listening connection).
+
+The 1.1 option types are stricter, so some TypeScript code that compiled on 1.0 fails to compile. Nothing changes at run time. To fix it:
+
+- `interface X extends AddOptions` becomes `interface X extends AddJobOptions`.
+- A wrapper parameter typed `Omit<AddOptions, …>` or `Pick<AddOptions, 'delay' | 'runAt'>` and passed on to `add` becomes `AddOptions`, or `AddJobOptions & AddTiming`.
+- An options variable whose own type has both an optional `delay` and an optional `runAt` becomes `AddOptions`.
+- An explicit type argument such as `upsertSchedule<Other>(…)` must be the queue's data type or a subtype of it. Drop it, or change it to one that is.
 
 ### `@sureq/postgres`
 
@@ -40,7 +57,7 @@ Core 1.1 (`@sureq/core` 1.1.0), with `@sureq/store-test` 1.1.0 and the first `@s
 
 ### Queues on the memory store
 
-Nothing to do. The store format is unchanged. A memory store lives inside one process, so each pod has its own and there is nothing shared to upgrade: mixing core 1.0 and 1.1 pods during the rollout is safe.
+Nothing to do beyond [Before you roll the pods](#before-you-roll-the-pods). The store format is unchanged. A memory store lives inside one process, so each pod has its own and there is nothing shared to upgrade: mixing core 1.0 and 1.1 pods during the rollout is safe.
 
 ### The store contract
 
@@ -51,5 +68,7 @@ Core 1.1 also adds required behaviour that a store written against core 1.0 does
 - **Keep the reserved fields.** Store and return unchanged `tags`, `context`, `codec`, `meta`, `ext` and `missedTicks` on `NewJob` and `JobRecord`, defaulting each to `null`, and keep them through claim, retry, release, sweep and redrive. Return `snoozeCount` on `JobRecord` (default `0`). `ext` is JSON of at most `EXT_MAX_BYTES` (16 KiB); refuse a bigger or malformed value with `StoreRequestError`. Keep the schedule fields `missed`, `tolerance`, `catchUp`, `startAt`, `endAt`, `limit`, `endedReason` and `ext` the same way.
 - **Reject unknown fields.** A request field or `NewJob` field the store does not implement throws `StoreRequestError` and changes nothing. Ignoring it is no longer allowed.
 - **Take the new request shapes:** the release reasons `shutdown`, `pause`, `gate`, `rate-limit`, `snooze` and `data-version` (recorded on the attempt; only `snooze` increments `snoozeCount`; any other reason is `StoreRequestError`), `dataVersion` in `update`'s patch, `pausedMs` on the requests that close an attempt, `firstJob` on `putSchedule`, and the batch form of `fireSchedule` (`jobs`, `bypassOverlap`, and `nextRunAt: null` with `endedReason`).
+- **Refuse a repeated redrive id.** A `redrive` request that names one id twice throws `StoreRequestError` and changes nothing. The kit's new test `admin: redrive refuses a repeated id` checks it, and `dlq: redrive of a non-failed job is skipped not-failed` no longer sends a repeated id.
+- **Refuse bad text.** Text with U+0000 or an unpaired surrogate in any id, name, key, `tags` or `codec` entry, or `ext` key or string throws `StoreRequestError`.
 
 `@sureq/store-test` 1.1 checks all of this in its new `reserved` group, which every store must pass. A 1.0 store fails it until it makes these changes. Two capability flags are new, `events` and `listIds`: a store may leave them out, and core reads a missing one as `false`. Two flags every store already declares (they are required since core 1.0), `changeFeed` and `externalTransaction`, now have a meaning: a store that sets one to `true` must implement it. The groups of all four run only for a store that declares the flag `true`.
