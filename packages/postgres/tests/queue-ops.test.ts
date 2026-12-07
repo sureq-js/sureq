@@ -267,6 +267,10 @@ describe('queue-level operations', () => {
     expect(await store.clean(sc, { state: 'completed', keepLast: 2, limit: 1 })).toEqual({ removed: 1, remaining: true });
     expect(await store.clean(sc, { state: 'completed', keepLast: 2, limit: 1 })).toEqual({ removed: 1, remaining: false });
     expect((await Promise.all(ids.map(async (id) => (await store.get(sc, id)) !== null)))).toEqual([false, true, false, true]);
+    // a row with no finished_at is never picked, so a drain loop is not stuck on it
+    await pool.query(`UPDATE ${s}.jobs SET finished_at = NULL WHERE namespace = $1 AND queue = $2 AND id = $3`, [sc.namespace, sc.queue, ids[1]]);
+    expect(await store.clean(sc, { state: 'completed', keepLast: 0, limit: 10 })).toEqual({ removed: 1, remaining: false });
+    expect(await store.clean(sc, { state: 'completed', keepLast: 0, limit: 10 })).toEqual({ removed: 0, remaining: false });
   });
 
   /**
@@ -277,6 +281,7 @@ describe('queue-level operations', () => {
     const key = Math.floor(Math.random() * 1_000_000_000);
     const holder = await pool.connect();
     const query = pool.query.bind(pool) as (text: string, params?: unknown[]) => Promise<pg.QueryResult>;
+    // the gate goes into the statement clock's CTE (clockCte in src/sql/clock.ts), read after the snapshot, before the lock
     const spy = vi.spyOn(pool, 'query').mockImplementation(((text: string, params?: unknown[]) =>
       query(
         text.includes('sib AS MATERIALIZED')

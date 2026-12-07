@@ -9,8 +9,8 @@ import { checkClean } from './validate.js';
 
 // `clean`: one page per call, one statement in autocommit. The statement picks the page by the request's mode, locks
 // the picked rows with FOR UPDATE SKIP LOCKED and checks each again under its lock, its state and its mode's rule (its
-// age, its expiry or its rank past the newest keepLast; a job a claim or another write holds or has just moved is left
-// out), then deletes them; attempt rows go by cascade.
+// age, its expiry, or for keepLast the finished_at the pick ranked it by; a job a claim or another write holds or has
+// just moved is left out), then deletes them; attempt rows go by cascade.
 //
 // Superseded records (`id#<seq>`) are treated as the memory store treats its history records: deleting a live job also
 // deletes the superseded records of its id that are not dead letters; `retainExpired` expires those records by their
@@ -88,9 +88,8 @@ function candidates(
         ORDER BY x.finished_at DESC, x.seq DESC OFFSET ${keep}) k
       WHERE ${NOW_MS} - k.fin >= ${older()}
       ORDER BY k.fin, k.seq LIMIT ${lim}`;
-    // under its lock the row must still rank past the newest keepLast (at least keepLast rows ahead of it) and be old enough
-    const recheck = `${kept('j')} AND ${NOW_MS} - ${epochMs('j.finished_at')} >= ${older()} AND (SELECT count(*) FROM (
-        SELECT 1 FROM ${jobs} y WHERE ${kept('y')} AND (y.finished_at, y.seq) > (j.finished_at, j.seq) LIMIT ${keep}) n) >= ${keep}`;
+    // under its lock the row must still have the finished_at the pick ranked it by: one finished again since is skipped
+    const recheck = `${kept('j')} AND ${epochMs('j.finished_at')} IS NOT DISTINCT FROM p.ex`;
     return { sql, recheck };
   }
 
@@ -137,7 +136,7 @@ export async function clean(ctx: AdminContext, scope: Scope, req: CleanRequest):
   const picked = candidates(req, { jobs, arg, lim });
   const sql = `WITH ${clock},
     m AS MATERIALIZED (${picked.sql}),
-    pick AS MATERIALIZED (SELECT seq, superseded FROM m ORDER BY ex, seq LIMIT ${limit}),
+    pick AS MATERIALIZED (SELECT seq, superseded, ex FROM m ORDER BY ex, seq LIMIT ${limit}),
     lk AS MATERIALIZED (
       SELECT j.seq, j.id, j.superseded, j.final_token, j.final_kind, j.final_state, j.final_run_at, j.finished_at
       FROM ${jobs} j JOIN pick p ON p.seq = j.seq
