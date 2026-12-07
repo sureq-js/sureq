@@ -8,9 +8,9 @@ import { NOW_MS, T } from '../sql/clock.js';
 import { checkClean } from './validate.js';
 
 // `clean`: one page per call, one statement in autocommit. The statement picks the page by the request's mode, locks
-// the picked rows with FOR UPDATE SKIP LOCKED and checks each again under its lock, its state and, for `retainExpired`,
-// its expiry (a job a claim or another write holds or has just moved is left out), then deletes them; attempt rows go
-// by cascade.
+// the picked rows with FOR UPDATE SKIP LOCKED and checks each again under its lock, its state and its mode's rule (its
+// age, its expiry or its rank past the newest keepLast; a job a claim or another write holds or has just moved is left
+// out), then deletes them; attempt rows go by cascade.
 //
 // Superseded records (`id#<seq>`) are treated as the memory store treats its history records: deleting a live job also
 // deletes the superseded records of its id that are not dead letters; `retainExpired` expires those records by their
@@ -78,14 +78,20 @@ function candidates(
 
   if (req.keepLast !== undefined) {
     // past the newest keepLast by finished_at then seq (never a dead letter or a retained job), oldest first
+    const keep = arg(req.keepLast, 'bigint');
+    const kept = (a: string): string =>
+      `${scoped(a)} AND NOT ${a}.superseded AND ${a}.state = ${stateArg} AND ${named(a)} AND ${a}.dead_letter_at IS NULL
+          AND ${a}.unique_while <> 'retained'`;
     const sql = `SELECT k.seq, false AS superseded, k.fin AS ex FROM (
         SELECT x.seq, ${epochMs('x.finished_at')} AS fin FROM ${jobs} x
-        WHERE ${scoped('x')} AND NOT x.superseded AND x.state = ${stateArg} AND ${named('x')} AND x.dead_letter_at IS NULL
-          AND x.unique_while <> 'retained'
-        ORDER BY x.finished_at DESC, x.seq DESC OFFSET ${arg(req.keepLast, 'bigint')}) k
+        WHERE ${kept('x')}
+        ORDER BY x.finished_at DESC, x.seq DESC OFFSET ${keep}) k
       WHERE ${NOW_MS} - k.fin >= ${older()}
       ORDER BY k.fin, k.seq LIMIT ${lim}`;
-    return { sql, recheck: 'true' };
+    // under its lock the row must still rank past the newest keepLast (at least keepLast rows ahead of it) and be old enough
+    const recheck = `${kept('j')} AND ${NOW_MS} - ${epochMs('j.finished_at')} >= ${older()} AND (SELECT count(*) FROM (
+        SELECT 1 FROM ${jobs} y WHERE ${kept('y')} AND (y.finished_at, y.seq) > (j.finished_at, j.seq) LIMIT ${keep}) n) >= ${keep}`;
+    return { sql, recheck };
   }
 
   // the age mode, by seq: finished jobs by finished_at, waiting and delayed jobs by created_at
@@ -102,7 +108,11 @@ function candidates(
       scoped('x'), 'x.superseded', `x.state = 'failed'`, 'x.dead_letter_at IS NOT NULL', named('x'), `${NOW_MS} - ${ref} >= ${older()}`,
     ], 'x.seq'));
   }
-  return { sql: `SELECT u.seq, u.superseded, u.ex FROM (${parts.join(' UNION ALL ')}) u ORDER BY u.seq LIMIT ${lim}`, recheck: 'true' };
+  const recheckRef = FINISHED.has(state) ? finishedAt('j') : epochMs('j.created_at');
+  return {
+    sql: `SELECT u.seq, u.superseded, u.ex FROM (${parts.join(' UNION ALL ')}) u ORDER BY u.seq LIMIT ${lim}`,
+    recheck: `${NOW_MS} - ${recheckRef} >= ${older()}`,
+  };
 }
 
 /** The state a picked row must still be in once it is locked. */
@@ -131,6 +141,7 @@ export async function clean(ctx: AdminContext, scope: Scope, req: CleanRequest):
     lk AS MATERIALIZED (
       SELECT j.seq, j.id, j.superseded, j.final_token, j.final_kind, j.final_state, j.final_run_at, j.finished_at
       FROM ${jobs} j JOIN pick p ON p.seq = j.seq
+      -- the mode's rule again: FOR UPDATE re-evaluates this WHERE on the row's latest version, the pick saw the snapshot's
       WHERE j.superseded = p.superseded AND ${stillMatches(req.state, 'j')} AND ${picked.recheck}
       FOR UPDATE OF j SKIP LOCKED),
     sib AS MATERIALIZED (

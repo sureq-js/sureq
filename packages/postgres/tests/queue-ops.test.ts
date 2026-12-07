@@ -229,6 +229,91 @@ describe('queue-level operations', () => {
     }
   });
 
+  /** Completes `n` jobs of `sc`, the i-th finished `agesMs[i]` ago, and returns their ids in that order. */
+  async function finishedAgo(sc: Scope, agesMs: number[]): Promise<string[]> {
+    const ids: string[] = [];
+    for (const age of agesMs) {
+      added((await store.add(sc, [job()]))[0]);
+      const c = await claimOne(sc);
+      expect((await store.complete(sc, { id: c.id, token: c.token, result: null })).ok).toBe(true);
+      await pool.query(
+        `UPDATE ${s}.jobs SET finished_at = clock_timestamp() - make_interval(secs => $4::float8 / 1000)
+         WHERE namespace = $1 AND queue = $2 AND id = $3`,
+        [sc.namespace, sc.queue, c.id, age],
+      );
+      ids.push(c.id);
+    }
+    return ids;
+  }
+
+  it('pg: clean: an age clean never deletes a job finished inside the threshold', async () => {
+    const sc = scope();
+    const [old, fresh] = await finishedAgo(sc, [2 * 3_600_000, 60_000]);
+    expect(await store.clean(sc, { state: 'completed', olderThanMs: 3_600_000, limit: 10 })).toEqual({ removed: 1, remaining: false });
+    expect(await store.get(sc, old!)).toBeNull();
+    expect(await store.get(sc, fresh!)).not.toBeNull();
+    expect(await store.clean(sc, { state: 'completed', olderThanMs: 3_600_000, limit: 10 })).toEqual({ removed: 0, remaining: false });
+  });
+
+  it('pg: clean: a keepLast clean keeps the newest jobs', async () => {
+    const sc = scope();
+    const ids = await finishedAgo(sc, [40_000, 10_000, 30_000, 20_000]);
+    expect(await store.clean(sc, { state: 'completed', keepLast: 2, limit: 10 })).toEqual({ removed: 2, remaining: false });
+    const left = await Promise.all(ids.map(async (id) => (await store.get(sc, id)) !== null));
+    expect(left).toEqual([false, true, false, true]);
+    expect(await store.clean(sc, { state: 'completed', keepLast: 2, limit: 10 })).toEqual({ removed: 0, remaining: false });
+    // a page smaller than the excess deletes the oldest first
+    await finishedAgo(sc, [50_000, 45_000]);
+    expect(await store.clean(sc, { state: 'completed', keepLast: 2, limit: 1 })).toEqual({ removed: 1, remaining: true });
+    expect(await store.clean(sc, { state: 'completed', keepLast: 2, limit: 1 })).toEqual({ removed: 1, remaining: false });
+    expect((await Promise.all(ids.map(async (id) => (await store.get(sc, id)) !== null)))).toEqual([false, true, false, true]);
+  });
+
+  /**
+   * Runs `clean` with its statement held, after its snapshot and before it locks its rows, on an advisory lock this test
+   * holds; meanwhile `id` is finished again (finished_at set to now) and committed, then the clean goes on.
+   */
+  async function cleanWhileRefinished(sc: Scope, req: Parameters<PostgresStore['clean']>[1], id: string) {
+    const key = Math.floor(Math.random() * 1_000_000_000);
+    const holder = await pool.connect();
+    const query = pool.query.bind(pool) as (text: string, params?: unknown[]) => Promise<pg.QueryResult>;
+    const spy = vi.spyOn(pool, 'query').mockImplementation(((text: string, params?: unknown[]) =>
+      query(
+        text.includes('sib AS MATERIALIZED')
+          ? text.replace('SELECT clock_timestamp() AS t)', `SELECT clock_timestamp() AS t FROM (SELECT pg_advisory_xact_lock(${key})) g)`)
+          : text,
+        params,
+      )) as never);
+    try {
+      await holder.query('SELECT pg_advisory_lock($1)', [key]);
+      const cleaning = store.clean(sc, req);
+      await vi.waitFor(async () => {
+        const waiting = await query(`SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid = $1`, [key]);
+        expect(waiting.rowCount).toBe(1);
+      });
+      await query(`UPDATE ${s}.jobs SET finished_at = clock_timestamp() WHERE namespace = $1 AND queue = $2 AND id = $3`, [sc.namespace, sc.queue, id]);
+      await holder.query('SELECT pg_advisory_unlock($1)', [key]);
+      return await cleaning;
+    } finally {
+      spy.mockRestore();
+      holder.release();
+    }
+  }
+
+  it('pg: clean: a job finished again after the pick is not deleted by an age clean', async () => {
+    const sc = scope();
+    const [id] = await finishedAgo(sc, [2 * 3_600_000]);
+    expect(await cleanWhileRefinished(sc, { state: 'completed', olderThanMs: 3_600_000, limit: 10 }, id!)).toEqual({ removed: 0, remaining: false });
+    expect(await store.get(sc, id!)).not.toBeNull();
+  });
+
+  it('pg: clean: a job finished again after the pick is not deleted by a keepLast clean', async () => {
+    const sc = scope();
+    const [oldest, ...rest] = await finishedAgo(sc, [30_000, 20_000, 10_000]);
+    expect(await cleanWhileRefinished(sc, { state: 'completed', keepLast: 2, limit: 10 }, oldest!)).toEqual({ removed: 0, remaining: false });
+    for (const id of [oldest!, ...rest]) expect(await store.get(sc, id)).not.toBeNull();
+  });
+
   it('pg: redrive clears the dead letter, retain_until and first_run_at, keeps last_error and the token', async () => {
     const sc = scope();
     const j = job({ maxAttempts: 1 });
