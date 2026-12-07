@@ -62,7 +62,8 @@ export function mapPgError(err: unknown, operation: string, sent: boolean, detai
       });
     }
     if (code === SQLSTATE.QUERY_CANCELED || code === SQLSTATE.LOCK_NOT_AVAILABLE) {
-      return new StoreUnavailableError(`A timeout of the caller's transaction ended ${operation} (${code}); it can be retried`, {
+      // A timeout of the caller's, like a deadlock in it: the server is up, so no outage.
+      return new StoreError(`A timeout of the caller's transaction ended ${operation} (${code}); it can be retried`, {
         operation,
         retryable: true,
         outcomeUnknown: false,

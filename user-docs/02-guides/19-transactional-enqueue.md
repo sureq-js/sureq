@@ -88,9 +88,9 @@ SureQ knows a connection by the handle object you pass, not by the connection be
 
 ## Timeouts and isolation
 
-- Your `statement_timeout` and `lock_timeout` apply to the add. SureQ's `storeCallTimeout` does not cut it off. A timeout rolls the savepoint back, leaves your transaction usable, and surfaces as `StoreUnavailableError`. A deadlock (`40P01`) or serialization failure (`40001`) also surfaces as `StoreUnavailableError`, but your transaction cannot go on after it: roll back and run the whole transaction again.
+- Your `statement_timeout` and `lock_timeout` apply to the add. SureQ's `storeCallTimeout` does not cut it off. A timeout rolls the savepoint back, leaves your transaction usable, and surfaces as a retryable `StoreError`. A deadlock (`40P01`) or serialization failure (`40001`) also surfaces as a retryable `StoreError`, but your transaction cannot go on after it. On any of these, the safe move is the same: roll back and run your whole transaction again. None of them is a `StoreUnavailableError`; the queue stays connected.
 - A transactional add is not held or resent while the store is unreachable, and it never marks the store disconnected. It either runs on your connection or fails.
-- `SERIALIZABLE` and `REPEATABLE READ` work. Under them the first add to a queue that has never been used may fail once with a retryable `StoreUnavailableError`; run the transaction again. A serialization failure at `COMMIT` rolls the job back with the rest of the transaction.
+- `SERIALIZABLE` and `REPEATABLE READ` work. Under them the first add to a queue that has never been used may fail once with a retryable `StoreError`; roll back and run the transaction again. A serialization failure at `COMMIT` rolls the job back with the rest of the transaction.
 
 ## Permissions and the queue's first add
 

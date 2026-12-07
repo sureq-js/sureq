@@ -151,6 +151,8 @@ Adding jobs with `transaction` works through the pooler in both modes: the add r
 
 A lost connection, or a server that is restarting, failing over or out of connection slots, is a `StoreUnavailableError`: the queue reconnects. Other passing failures are a retryable `StoreError` (`retryable: true`), and the queue stays connected: a statement that ran past `statementTimeoutMs`, a deadlock or serialization failure the store already tried again, a full disk, or an idle timeout. Workers repeat their finishing writes on these by themselves.
 
+Inside your own transaction (an add with `transaction`), a deadlock, a serialization failure, or your statement or lock timeout is a retryable `StoreError` too. Roll back and run your transaction again.
+
 Under heavy contention on one job id, a plain `add()` can reject with a retryable `StoreError`. Add it again; an add with the same id stays safe to repeat.
 
 ## What the store adds

@@ -132,7 +132,8 @@ async function timedOut(setting: string): Promise<void> {
     await tx.c.query(`SET LOCAL ${setting} = '100ms'`);
     const id = randomUUID();
     const err = await queue.add({ n: 1 }, { id, transaction: tx.c }).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(StoreUnavailableError);
+    expect(err).toBeInstanceOf(StoreError);
+    expect(err).not.toBeInstanceOf(StoreUnavailableError);
     expect((err as StoreError).outcomeUnknown).toBe(false);
     expect((err as StoreError).retryable).toBe(true);
     await expect(tx.c.query('SELECT 1')).resolves.toBeTruthy();
@@ -149,7 +150,7 @@ describe('add on a caller transaction, at its edges', () => {
     await timedOut('lock_timeout');
   });
 
-  it("txenqueue: the caller's statement_timeout surfaces as StoreUnavailableError", async () => {
+  it("txenqueue: the caller's statement_timeout surfaces as a retryable StoreError", async () => {
     await timedOut('statement_timeout');
   });
 

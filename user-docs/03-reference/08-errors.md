@@ -116,7 +116,7 @@ These usually reach you as `ctx.signal.reason`, as the `error` of a `failed` or 
 
 | Class | Code | When thrown | What to do |
 |---|---|---|---|
-| `StoreError` | `STORE_ERROR` | A store call failed. The base class of the store errors below. `operation`, `retryable` and `outcomeUnknown` describe it. | Retry when `retryable`. When `outcomeUnknown`, read the job back before you retry a write. |
+| `StoreError` | `STORE_ERROR` | A store call failed. The base class of the store errors below. `operation`, `retryable` and `outcomeUnknown` describe it. | Retry when `retryable`. When `outcomeUnknown`, read the job back before you retry a write. A retryable one from an add with `transaction` (a deadlock, a serialization failure, or your statement or lock timeout): roll back and run your whole transaction again. |
 | `StoreUnavailableError` | `STORE_UNAVAILABLE` | The store could not be reached, or a call ran past `storeCallTimeout`. Any non-SureQ error a store throws becomes this, with the original as `cause`. Always `retryable`. | Retry later. The queue reconnects by itself. |
 | `StoreRequestError` | `STORE_BAD_REQUEST` | The store refused a malformed request, or a call before `open` or after `close`. Never retryable. | Fix the call. In a store adapter, this is the error for bad input. |
 | `StoreContractVersionError` | `STORE_CONTRACT_VERSION` | The store implements a contract version this core does not accept. `core` lists the versions accepted; `store` is the store's. | Use a store adapter built for this SureQ release. |

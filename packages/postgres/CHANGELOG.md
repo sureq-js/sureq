@@ -59,15 +59,16 @@ First release of the Postgres store.
   rolls back it and sets nothing on the connection. Adds on one handle run one at a time. The first add on a handle
   checks it sees the store's schema on the store's database (`InvalidTransactionError` `foreign-transaction`); a
   handle outside a transaction is `InvalidTransactionError` `no-transaction`, an already aborted transaction a
-  `StoreError`. A failure rolls the savepoint back and leaves your transaction usable; a timeout of yours or a
-  serialization failure or deadlock is a `StoreUnavailableError` and is not retried inside your transaction. A
+  `StoreError`. A failure rolls the savepoint back and leaves your transaction usable; a timeout of yours
+  (`57014`, `55P03`), a serialization failure or a deadlock is a retryable `StoreError`, not retried inside your
+  transaction: roll back and run your transaction again. A
   missing queue row is created on the store's own pool, so other adds to the queue do not wait on your transaction;
   when the pool has no client free within a second (your handle may be its last), or its insert waits a second on
   a lock (a row your own transaction inserted, say), it is created on your handle, and later adds on that handle
   do not go to the pool for it again. The queue row is locked `FOR KEY SHARE` until your transaction ends, so a
   pause or resume of the queue does not wait for it and an obliterate does; job rows an add meets (a duplicate id,
   an active singleton holder) stay locked `FOR UPDATE` until then. Under REPEATABLE READ or SERIALIZABLE the first
-  add to a brand-new queue can fail once with a retryable `StoreUnavailableError` (40001); run the transaction
+  add to a brand-new queue can fail once with a retryable `StoreError` (40001); run the transaction
   again. A job's change order is set at insert, so a transaction that commits late can be missed by the
   change-feed polling fallback after its lookback window; NOTIFY delivery and claiming are not affected.
 - `obliterate` counts the superseded records it deletes, so a queue that reused one id more times than the page size can be obliterated. Before, a page that removed only superseded records threw "obliterate removed nothing and is not done". The `removed` total now includes those records.

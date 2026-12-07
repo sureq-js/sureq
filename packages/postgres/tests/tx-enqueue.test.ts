@@ -197,7 +197,9 @@ describe('add on a caller transaction', () => {
     const tx2 = await begin();
     await tx2.c.query('SET LOCAL statement_timeout = 100');
     const err = await addOn(s, [job({ id: x.id })], tx2.c).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(StoreUnavailableError);
+    expect(err).toBeInstanceOf(StoreError);
+    expect(err).not.toBeInstanceOf(StoreUnavailableError);
+    expect((err as StoreError).retryable).toBe(true);
     expect((err as StoreError).outcomeUnknown).toBe(false);
     await tx2.c.query('SET LOCAL statement_timeout = 0');
     await expect(tx2.c.query('SELECT 1')).resolves.toBeTruthy();
