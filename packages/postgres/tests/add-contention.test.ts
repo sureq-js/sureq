@@ -27,29 +27,44 @@ afterAll(async () => {
   await dropSchema(url, schema);
 });
 
-/** The deadlocks the server has broken in this database so far, once every backend's counts have reached it. */
-async function deadlocks(): Promise<number> {
+/** Whether the test role may set superuser-only settings such as deadlock_timeout. */
+async function superuser(): Promise<boolean> {
   const client = new pg.Client({ connectionString: url });
   await client.connect();
   try {
-    await client.query('SELECT pg_stat_clear_snapshot()');
-    const { rows } = await client.query<{ n: string }>(
-      'SELECT deadlocks AS n FROM pg_stat_database WHERE datname = current_database()',
-    );
-    return Number(rows[0]?.n);
+    const { rows } = await client.query<{ su: string }>("SELECT current_setting('is_superuser') AS su");
+    return rows[0]?.su === 'on';
   } finally {
     await client.end();
   }
 }
 
+/**
+ * Counts the deadlocks (40P01) the server breaks on this pool's own connections. Other test files share the database,
+ * so its database-wide count is not this test's. The store retries a deadlock, so the caller may never see one.
+ */
+function countDeadlocks(pool: pg.Pool, seen: { n: number }): void {
+  pool.on('connect', (client) => {
+    const query = client.query.bind(client) as (...args: unknown[]) => unknown;
+    (client as unknown as { query: (...args: unknown[]) => unknown }).query = (...args: unknown[]) => {
+      const result = query(...args);
+      if (result instanceof Promise) result.catch((e: unknown) => { if ((e as { code?: string })?.code === '40P01') seen.n++; });
+      return result;
+    };
+  });
+}
+
 describe('add under contention on postgres', () => {
   it('add: concurrent adds of one id while a worker completes it meet no deadlock', async () => {
     const ns = `ns-${randomUUID()}`;
-    // a short deadlock_timeout, so a deadlock is found (and the run moves on) in milliseconds rather than a second
-    const pools = Array.from({ length: 4 }, () => new pg.Pool({ connectionString: url, max: 6, options: '-c deadlock_timeout=20ms' }));
+    // a short deadlock_timeout, so a deadlock is found (and the run moves on) in milliseconds rather than a second;
+    // only a superuser may set it
+    const fast = (await superuser()) ? { options: '-c deadlock_timeout=20ms' } : {};
+    const seen = { n: 0 };
+    const pools = Array.from({ length: 4 }, () => new pg.Pool({ connectionString: url, max: 6, ...fast }));
+    for (const pool of pools) countDeadlocks(pool, seen);
     const stores = pools.map((pool) => new PostgresStore({ pool, schema }));
     const queues = stores.map((store) => new Queue('q', { store, namespace: ns, logger: false }));
-    const before = await deadlocks();
     try {
       queues[0]!.process(async () => 'ok', { concurrency: 4 });
       const failures: unknown[] = [];
@@ -64,8 +79,6 @@ describe('add under contention on postgres', () => {
       await Promise.all(stores.map((s) => s.close()));
       await Promise.all(pools.map((p) => p.end()));
     }
-    // a backend reports its counts when it goes idle or exits; give the exits a moment to land
-    await new Promise((r) => setTimeout(r, 1500));
-    expect((await deadlocks()) - before).toBe(0);
+    expect(seen.n).toBe(0);
   }, 110_000);
 });
