@@ -503,7 +503,7 @@ await queue.close({ timeoutMs: 10_000 })
 | `name` | `string` | The queue name. |
 | `namespace` | `string` | The namespace. |
 | `closed` | `boolean` | `true` once the queue is closed. |
-| `connectionState` | `ConnectionState` | `'connected'`, `'reconnecting'` or `'closed'`. |
+| `connectionState` | `ConnectionState` | `'connected'`, `'reconnecting'` or `'closed'`. It is also `'closed'` after `health()` finds that the application closed the store while the queue still used it. |
 | `formatVersion` | `number` | The stored record format this release writes (`1` in this release). |
 | `cluster` | `QueueCluster` | Events from every pod on this queue. See [Events: cluster events](06-events.md#cluster-events). |
 
