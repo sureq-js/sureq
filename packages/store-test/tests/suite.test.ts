@@ -117,4 +117,15 @@ describe('suite: real-time stores', { timeout: 120_000 }, () => {
     expect(run.skipped).toContain('clock: store follows the injected test clock');
     expect(run.report.conformant).toBe(true);
   });
+
+  it('suite: tests that measure elapsed time also pass against the real clock', async () => {
+    const titles = [
+      'batch: renew with started and batchId writes them to the open attempt record',
+      'progress: write with current token is stored with store-time updatedAt',
+      'sweep: lease expiring exactly at now is swept and one millisecond earlier is not',
+    ];
+    const run = await runAgainst(memory, titles, { realTime: true });
+    expect(run.failed).toEqual([]);
+    expect(run.passed).toEqual(expect.arrayContaining(titles));
+  });
 });
