@@ -47,6 +47,22 @@ describe('ready and store time', () => {
     await expect(new Queue('r', { store: refused, logger: silent }).ready({ timeoutMs: 5000 })).rejects.toBe(bad);
   });
 
+  it('ready: rejects at once on a non-retryable error with an unknown outcome, and waits out a retryable one', async () => {
+    vi.useFakeTimers();
+    const lasting = new StoreError('disk full', { operation: 'now', retryable: false, outcomeUnknown: true });
+    const refused = spyStore(new MemoryStore(), { now: () => Promise.reject(lasting) }).store;
+    await expect(new Queue('r', { store: refused, logger: silent }).ready({ timeoutMs: 60_000 })).rejects.toBe(lasting);
+
+    const passing = new StoreError('timeout', { operation: 'now', retryable: true, outcomeUnknown: true });
+    const spy = spyStore(new MemoryStore(), { now: () => Promise.reject(passing) });
+    let settled = false;
+    const waiting = new Queue('r', { store: spy.store, logger: silent }).ready({ timeoutMs: 60_000 }).catch((e: unknown) => ((settled = true), e));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(55_000);
+    expect(await waiting).toBeInstanceOf(StoreNotReadyError);
+  });
+
   it('ready: concurrent calls share one attempt', async () => {
     const spy = spyStore(new MemoryStore());
     const q = new Queue('r', { store: spy.store, logger: silent });

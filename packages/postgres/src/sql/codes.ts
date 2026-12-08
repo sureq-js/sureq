@@ -33,6 +33,12 @@ export const TRANSIENT_CODES = new Set<string>([
   SQLSTATE.DATABASE_DROPPED,
 ]);
 
+/**
+ * The transient codes that do not clear by themselves: a full disk or a dropped database needs an operator. The error
+ * is not retryable (so `ready()` fails at once) but keeps its unknown outcome, so a worker still repeats its finishing write.
+ */
+export const LASTING_CODES = new Set<string>([SQLSTATE.DISK_FULL, SQLSTATE.DATABASE_DROPPED]);
+
 /** SQLSTATE classes: the first two characters of a code. */
 export const SQLSTATE_CLASS = { CONNECTION_EXCEPTION: '08', INTEGRITY_CONSTRAINT_VIOLATION: '23' } as const;
 

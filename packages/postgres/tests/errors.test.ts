@@ -8,14 +8,20 @@ const pgError = (code: string) => Object.assign(new globalThis.Error('canceling 
 
 describe('mapPgError transient codes', () => {
   it('errors: a statement timeout outside a transaction is a retryable StoreError', () => {
-    // 57014 statement timeout, 25P03 idle-in-transaction timeout, 53100 disk full, 57P04 database dropped,
-    // 57P05 idle-session timeout
-    for (const code of ['57014', '25P03', '53100', '57P04', '57P05']) {
+    // 57014 statement timeout, 25P03 idle-in-transaction timeout, 57P05 idle-session timeout
+    for (const code of ['57014', '25P03', '57P05']) {
       for (const sent of [true, false]) {
         const e = mapPgError(pgError(code), 'complete', sent) as StoreError;
         expect(e, code).toMatchObject({ name: 'StoreError', code: 'STORE_ERROR', retryable: true, outcomeUnknown: sent });
         expect(e.message).not.toMatch(/secret|SELECT/);
       }
+    }
+  });
+
+  it('errors: a full disk or a dropped database is not retryable but keeps its unknown outcome', () => {
+    for (const code of ['53100', '57P04']) {
+      expect(mapPgError(pgError(code), 'complete', true), code).toMatchObject({ code: 'STORE_ERROR', retryable: false, outcomeUnknown: true });
+      expect(mapPgError(pgError(code), 'complete', false), code).toMatchObject({ retryable: false, outcomeUnknown: false });
     }
   });
 
