@@ -880,6 +880,7 @@ export const workerOptionsSchema: Schema<ResolvedWorkerOptions> = /* @__PURE__ *
     const idIssue = v.workerId === undefined ? undefined : keyIssue(v.workerId, 'workerId', MAX_KEY_BYTES);
     if (idIssue) add(idIssue);
     if (v.host === '') add({ path: 'host', code: 'invalid_value', message: 'expected a non-empty string' });
+    else if (typeof v.host === 'string' && BAD_TEXT.test(v.host)) add({ path: 'host', code: 'invalid_value', message: 'expected text without U+0000 or an unpaired surrogate' });
     labelIssues(v.labels, add);
     if (v.heartbeatInterval < 1000 || v.heartbeatInterval > DAY_MS) add({ path: 'heartbeatInterval', code: 'out_of_range', message: 'expected 1 s to 1 d' });
     for (const issue of backoffStrategyIssues(v.backoffStrategies)) add(issue);

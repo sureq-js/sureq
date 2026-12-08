@@ -3,7 +3,7 @@
 // fencing token, which never repeats, so a refunded attempt number never merges two attempts.
 import type { GetAttemptsRequest, GetAttemptsResult, JobRecord, Payload, ReleaseReason, Scope, StoredAttempt } from '@sureq/core';
 import type { Tx } from './backend.js';
-import { check, int, isObj, text, type Pred } from './check.js';
+import { check, int, isObj, optText, text, type Pred } from './check.js';
 
 /** The `history` field of a request: absent means on with the default cap of 50 records per job. */
 export type HistoryExt = false | { max?: number; host?: string | null; pausedMs?: number } | undefined;
@@ -14,7 +14,7 @@ const MAX_PAGE = 1000;
 /** The `history` check: `false`, or `{ max?: integer >= 1 }`; the claim also names the `host`, every closer the `pausedMs` (integer >= 0). */
 export const historyOf = (claim: boolean): Pred => (v) => v === false || (isObj(v) &&
   Object.keys(v).every((k) => k === 'max' || (claim ? k === 'host' : k === 'pausedMs')) &&
-  (v['max'] === undefined || int(1)(v['max'])) && (v['pausedMs'] === undefined || int(0)(v['pausedMs'])) && (v['host'] === undefined || v['host'] === null || typeof v['host'] === 'string'));
+  (v['max'] === undefined || int(1)(v['max'])) && (v['pausedMs'] === undefined || int(0)(v['pausedMs'])) && (v['host'] === undefined || optText(v['host'])));
 
 /** Drop the oldest closed rows while the job has more than the cap; the running row stays. Returns how many went. */
 function cap(rows: StoredAttempt[], ext: HistoryExt): number {

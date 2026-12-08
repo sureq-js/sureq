@@ -64,6 +64,7 @@ export const workersGroup: ConformanceGroup = {
       }
       for (const v of text) {
         await rejectsRequest(w({ host: v }), `host ${JSON.stringify(v)}`);
+        await rejectsRequest(env.claim(s, { history: { host: v } }), `claim history.host ${JSON.stringify(v)}`);
         await rejectsRequest(w({ labels: { [v]: 'v' } }), `label key ${JSON.stringify(v)}`);
         await rejectsRequest(w({ labels: { k: v } }), `label value ${JSON.stringify(v)}`);
       }

@@ -67,7 +67,7 @@ export function heartbeatWorker(ns: NamespaceScope, req: HeartbeatWorkerRequest)
  * WHY: a graceful shutdown deletes the record; deleting one that is gone is not an error.
  */
 export function unregisterWorker(ns: NamespaceScope, req: { workerId: string }): Body<void> {
-  check('unregisterWorker', 'request', req, { workerId: text }, ['workerId']);
+  check('unregisterWorker', 'request', req, { workerId: name }, ['workerId']);
   return (tx) => tx.deleteWorker(ns.namespace, req.workerId);
 }
 

@@ -68,6 +68,8 @@ describe('workers', () => {
       [{ workerId: 'w\uDC00' }, 'workerId'],
       [{ labels: 'x' }, 'labels'],
       [{ host: '' }, 'host'],
+      [{ host: 'h\u0000' }, 'host'],
+      [{ host: 'h\uD800' }, 'host'],
       [{ heartbeatInterval: '500ms' }, 'heartbeatInterval'],
       [{ heartbeatInterval: '2d' }, 'heartbeatInterval'],
     ];
