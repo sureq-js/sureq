@@ -49,7 +49,7 @@ The freeze kept `contractVersion` at 1 but added required behaviour, so a store 
 4. **Refuse bad names and text:** a queue, name or worker id over 255 UTF-8 bytes, and text with U+0000 or an unpaired surrogate, in `registerWorker` and `listWorkers` (queues, names, host, labels; at most 10 labels of 1 to 64 characters) as in every other request.
 5. **Count superseded records in `obliterate`:** `removed` includes the superseded records of reused ids.
 
-The conformance kit's `reserved` group checks the first three, and the `workers` and `admin` groups check the last two. All run for every store and runs for every store; the groups of the flags that now have a meaning (`events`, `changefeed`, `listids`, `txenqueue`) run only for a store that declares the flag `true`. `events` and `listIds` are new, and a store may leave them out; `changeFeed` and `externalTransaction` are flags every store already declares, which a store sets to `true` only when it implements them. [UPGRADING.md](https://github.com/sureq-js/sureq/blob/main/UPGRADING.md#the-store-contract) lists the change by release.
+The conformance kit's `reserved` group checks the first three, and the `workers` and `admin` groups check the last two. All run for every store; the groups of the flags that now have a meaning (`events`, `changefeed`, `listids`, `txenqueue`) run only for a store that declares the flag `true`. `events` and `listIds` are new, and a store may leave them out; `changeFeed` and `externalTransaction` are flags every store already declares, which a store sets to `true` only when it implements them. [UPGRADING.md](https://github.com/sureq-js/sureq/blob/main/UPGRADING.md#the-store-contract) lists the change by release.
 
 ## The Store interface
 
