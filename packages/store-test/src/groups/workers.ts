@@ -50,6 +50,31 @@ export const workersGroup: ConformanceGroup = {
       await rejectsRequest(env.store.registerWorker(ns(s), { ...reg(s), extra: 1 } as never), 'an unknown field');
     });
 
+    t.test('workers: names and text follow the same rules as other names', async (env) => {
+      const s = env.scope();
+      const w = (over: Partial<RegisterWorkerRequest>): Promise<unknown> => env.store.registerWorker(ns(s), reg(s, over));
+      const long = 'é'.repeat(128); // 256 UTF-8 bytes
+      const fits = 'é'.repeat(127) + 'x'; // 255
+      const text = ['a\u0000b', 'a\uD800', '\uDC00a'];
+      for (const v of [long, ...text]) {
+        await rejectsRequest(w({ workerId: v }), `workerId ${JSON.stringify(v)}`);
+        await rejectsRequest(w({ queues: [v] }), `queue ${JSON.stringify(v)}`);
+        await rejectsRequest(w({ names: [v] }), `name ${JSON.stringify(v)}`);
+        await rejectsRequest(env.store.listWorkers(ns(s), { queue: v }), `listWorkers queue ${JSON.stringify(v)}`);
+      }
+      for (const v of text) {
+        await rejectsRequest(w({ host: v }), `host ${JSON.stringify(v)}`);
+        await rejectsRequest(w({ labels: { [v]: 'v' } }), `label key ${JSON.stringify(v)}`);
+        await rejectsRequest(w({ labels: { k: v } }), `label value ${JSON.stringify(v)}`);
+      }
+      await rejectsRequest(w({ labels: { k: 'x'.repeat(65) } }), 'a label value over 64 characters');
+      await rejectsRequest(w({ labels: { '': 'v' } }), 'an empty label key');
+      await rejectsRequest(w({ labels: Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`k${i}`, 'v'])) }), 'more than 10 labels');
+      assert.deepEqual(await listed(env, s), [], 'a refused registration stores nothing');
+      await w({ workerId: fits, queues: [fits, s.queue], names: [null, fits, '🚀'], host: '🚀', labels: { '🚀': '🚀', k: 'x'.repeat(64) } });
+      assert.deepEqual((await listed(env, s, fits)).map((r) => r.workerId), [fits]);
+    });
+
     t.test('workers: re-register keeps the first startedAt', async (env) => {
       const s = env.scope();
       const first = await env.store.registerWorker(ns(s), reg(s));

@@ -7,6 +7,7 @@ All notable changes to `@sureq/store-test`, the conformance suite for SureQ stor
 ## 1.1.0 - unreleased
 
 **Added**
+- `workers: names and text follow the same rules as other names`: `registerWorker` and `listWorkers` must refuse a queue, name or worker id over 255 UTF-8 bytes, U+0000 or an unpaired surrogate in a queue, name, host or label, and labels beyond 10 entries or 1 to 64 characters each, with `StoreRequestError`. A store that accepts them fails it.
 - `workers: re-register keeps the first startedAt`: registering again under the same id keeps the record's `startedAt` and replaces everything else; a record that is gone starts over.
 - The `reserved` group: reserved job and schedule fields and `ext` kept unchanged, release reasons, `dataVersion` patch, `pausedMs` on attempts, schedule `firstJob`, batch and ending fires (an ending fire ends the schedule even when its tick is skipped or queued), and unknown request fields and text with U+0000 or an unpaired surrogate rejected with `StoreRequestError`. A store written against 1.0 must keep the reserved fields and reject unknown fields to pass it.
 - The `events` group, run only for a store that declares `capabilities.events`: a record reaches a subscriber on another store object after the write, with the `op`, `from`, `to`, `reason`, `rev`, `attempt`, `workerId` and `podId` the store contract lists for each write; nothing for a refused write, a store opened with `publish: false`, or a `setProgress` with `publish: false`; and only the subscriber's own queue.

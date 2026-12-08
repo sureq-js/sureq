@@ -5,17 +5,21 @@
 // its one transaction with the one clock read.
 import type { HeartbeatWorkerRequest, ListWorkersResult, NamespaceScope, RegisterWorkerRequest, RegisterWorkerResult } from '@sureq/core';
 import type { TemplateBackend, Tx } from './backend.js';
-import { bool, check, int, isObj, oneOf, text } from './check.js';
+import { bool, check, idOf, int, isObj, oneOf, optText, text } from './check.js';
 
 type Body<T> = (tx: Tx, now: number) => T;
 
 const MAX_PURGE_LIMIT = 1000;
+const name = idOf(255);
+// Worker labels, as core limits them: at most 10, each key and value 1 to 64 characters of plain text.
+const label = (v: unknown): boolean => typeof v === 'string' && v.length >= 1 && v.length <= 64 && optText(v);
 const REGISTER = {
-  workerId: text, queues: (v: unknown) => Array.isArray(v) && v.every(text), names: (v: unknown) => Array.isArray(v) && v.every((n) => n === null || typeof n === 'string'),
-  concurrency: int(1), sureqVersion: text, formatVersion: int(1), heartbeatIntervalMs: int(1), host: (v: unknown) => typeof v === 'string',
-  pid: (v: unknown) => v === null || int(0)(v), labels: (v: unknown) => isObj(v) && Object.values(v).every((x) => typeof x === 'string'), scheduler: bool,
+  workerId: name, queues: (v: unknown) => Array.isArray(v) && v.every(name), names: (v: unknown) => Array.isArray(v) && v.every((n) => n === null || n === '' || name(n)),
+  concurrency: int(1), sureqVersion: text, formatVersion: int(1), heartbeatIntervalMs: int(1), host: (v: unknown) => typeof v === 'string' && optText(v),
+  pid: (v: unknown) => v === null || int(0)(v),
+  labels: (v: unknown) => isObj(v) && Object.keys(v).length <= 10 && Object.entries(v).every(([k, x]) => label(k) && label(x)), scheduler: bool,
 };
-const HEARTBEAT = { workerId: text, activeJobs: int(0), concurrency: int(1), status: oneOf('running', 'paused', 'draining'), scheduler: bool };
+const HEARTBEAT = { workerId: name, activeJobs: int(0), concurrency: int(1), status: oneOf('running', 'paused', 'draining'), scheduler: bool };
 
 /** A namespace-wide call (rules 1 and 2): open check, scope check, one transaction, one clock read; `ready` runs again inside it. */
 export function inNamespace<T>(backend: TemplateBackend, ready: () => void, op: string, ns: NamespaceScope, body: Body<T>): Promise<T> {
@@ -73,7 +77,7 @@ export function unregisterWorker(ns: NamespaceScope, req: { workerId: string }):
  * liveness as `now - lastHeartbeatAt` on the store's one clock, never a pod's.
  */
 export function listWorkers(ns: NamespaceScope, req: { queue?: string }): Body<ListWorkersResult> {
-  check('listWorkers', 'request', req, { queue: text });
+  check('listWorkers', 'request', req, { queue: name });
   return (tx, now) => {
     // REPLACE-ME: a read of the namespace's records: SQL SELECT ... WHERE namespace = $1 AND $queue = ANY(queues), Redis HGETALL on the namespace hash, Mongo find({ namespace, queues: queue }).
     const workers = tx.scanWorkers(ns.namespace).filter((w) => req.queue === undefined || w.queues.includes(req.queue));

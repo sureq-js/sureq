@@ -3,7 +3,7 @@ import type {
   ListSchedulesRequest, NamespaceScope, PutScheduleRequest, RegisterWorkerRequest,
 } from '@sureq/core';
 import {
-  INT32_MAX, MAX_NAME_BYTES, bad, checkExt, checkId, checkNewJob, checkScope, fields, int, isJson, oneOf, optional, payload,
+  INT32_MAX, MAX_NAME_BYTES, bad, checkExt, checkId, checkNewJob, checkScope, fields, int, isJson, oneOf, optional, payload, plainText,
 } from './validate.js';
 
 // Request checks of the worker registry, the namespace format record and schedules, as the memory store applies them.
@@ -22,6 +22,9 @@ const SCHEDULE_KEYS = [
 const REGISTER_WORKER_KEYS = [
   'workerId', 'queues', 'names', 'concurrency', 'sureqVersion', 'formatVersion', 'heartbeatIntervalMs', 'host', 'pid', 'labels', 'scheduler',
 ];
+// Worker labels, as core limits them: at most 10, each key and value 1 to 64 characters.
+const MAX_LABELS = 10;
+const MAX_LABEL_CHARS = 64;
 const WORKER_STATUS = ['running', 'paused', 'draining'];
 
 function nullable(v: unknown, check: () => void): void {
@@ -165,27 +168,48 @@ export function checkWorkerId(op: string, ns: unknown, req: unknown): asserts re
   checkId(op, req['workerId'], MAX_NAME_BYTES, 'workerId');
 }
 
+/** A queue or worker name list: strings, plain text, at most MAX_NAME_BYTES each; `null` is a name when `orNull`. */
+function nameList(op: string, what: string, v: unknown, orNull: boolean): void {
+  if (!Array.isArray(v) || !v.every((n) => typeof n === 'string' || (orNull && n === null))) {
+    bad(op, `${what} must be an array of ${orNull ? 'strings or null' : 'non-empty strings'}`);
+  }
+  for (const n of v as Array<string | null>) {
+    if (n === null) continue;
+    if (n === '' && !orNull) bad(op, `${what} must be an array of non-empty strings`);
+    if (new TextEncoder().encode(n).length > MAX_NAME_BYTES) bad(op, `${what} entries must be at most ${MAX_NAME_BYTES} UTF-8 bytes`);
+    plainText(op, what, n);
+  }
+}
+
+function checkLabels(op: string, labels: unknown): void {
+  if (typeof labels !== 'object' || labels === null || Array.isArray(labels) || !Object.values(labels).every((v) => typeof v === 'string')) {
+    bad(op, 'labels must be an object of strings');
+  }
+  const entries = Object.entries(labels);
+  if (entries.length > MAX_LABELS) bad(op, `labels must have at most ${MAX_LABELS} entries`);
+  for (const [k, v] of entries as Array<[string, string]>) {
+    for (const x of [k, v]) {
+      if (x.length < 1 || x.length > MAX_LABEL_CHARS) bad(op, `a label key and value must be 1 to ${MAX_LABEL_CHARS} characters`);
+      plainText(op, 'labels', x);
+    }
+  }
+}
+
 export function checkRegisterWorker(ns: unknown, req: unknown): asserts req is RegisterWorkerRequest {
   const op = 'registerWorker';
   checkNamespace(op, ns);
   fields(op, 'request', req, REGISTER_WORKER_KEYS);
   checkId(op, req['workerId'], MAX_NAME_BYTES, 'workerId');
-  const queues = req['queues'];
-  if (!Array.isArray(queues) || !queues.every((q) => typeof q === 'string' && q !== '')) bad(op, 'queues must be an array of non-empty strings');
-  const names = req['names'];
-  if (names !== undefined && (!Array.isArray(names) || !names.every((n) => n === null || typeof n === 'string'))) {
-    bad(op, 'names must be an array of strings or null');
-  }
+  nameList(op, 'queues', req['queues'], false);
+  if (req['names'] !== undefined) nameList(op, 'names', req['names'], true);
   int(op, 'concurrency', req['concurrency'], 1, INT32_MAX);
   checkId(op, req['sureqVersion'], undefined, 'sureqVersion');
   int(op, 'formatVersion', req['formatVersion'], 1, INT32_MAX);
   int(op, 'heartbeatIntervalMs', req['heartbeatIntervalMs'], 1);
   if (typeof req['host'] !== 'string') bad(op, 'host must be a string');
+  plainText(op, 'host', req['host']);
   nullable(req['pid'], () => int(op, 'pid', req['pid'], 0, INT32_MAX));
-  const labels = req['labels'];
-  if (typeof labels !== 'object' || labels === null || Array.isArray(labels) || !Object.values(labels).every((v) => typeof v === 'string')) {
-    bad(op, 'labels must be an object of strings');
-  }
+  checkLabels(op, req['labels']);
   oneOf(op, 'scheduler', req['scheduler'], [true, false]);
 }
 
@@ -203,7 +227,7 @@ export function checkHeartbeatWorker(ns: unknown, req: unknown): asserts req is 
 export function checkListWorkers(ns: unknown, req: unknown): asserts req is { queue?: string } {
   checkNamespace('listWorkers', ns);
   fields('listWorkers', 'request', req, ['queue']);
-  optional(req['queue'], () => checkId('listWorkers', req['queue'], undefined, 'queue'));
+  optional(req['queue'], () => checkId('listWorkers', req['queue'], MAX_NAME_BYTES, 'queue'));
 }
 
 export function checkPurgeWorkers(ns: unknown, req: unknown): asserts req is { staleIntervals: number; limit: number } {

@@ -35,7 +35,7 @@ export function bad(op: string, message: string): never {
 /** U+0000, or half of a surrogate pair: Postgres text refuses the first and silently replaces the second. */
 const BAD_TEXT = /\0|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
-function plainText(op: string, name: string, v: string): void {
+export function plainText(op: string, name: string, v: string): void {
   if (BAD_TEXT.test(v)) bad(op, `${name} must not contain U+0000 or an unpaired surrogate`);
 }
 
