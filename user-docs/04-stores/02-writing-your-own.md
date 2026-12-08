@@ -255,7 +255,9 @@ The freeze added required behaviour without raising `contractVersion`. An adapte
 
 - keeps the reserved fields: `tags`, `context`, `codec`, `meta`, `ext` and `missedTicks` on jobs (default `null`), `snoozeCount` on job records (default `0`), and `missed`, `tolerance`, `catchUp`, `startAt`, `endAt`, `limit`, `endedReason` and `ext` on schedules, each stored and returned unchanged, through claim, retry, release, sweep and redrive;
 - rejects every unknown request field and `NewJob` field with `StoreRequestError`, before it changes anything;
-- takes the new request shapes: the release reasons (only `'snooze'` increments `snoozeCount`), `dataVersion` in `update`'s patch, `pausedMs` on the closers, `firstJob` on `putSchedule`, and `fireSchedule` with `jobs`, `bypassOverlap` and `nextRunAt: null`.
+- takes the new request shapes: the release reasons (only `'snooze'` increments `snoozeCount`), `dataVersion` in `update`'s patch, `pausedMs` on the closers, `firstJob` on `putSchedule`, and `fireSchedule` with `jobs`, `bypassOverlap` and `nextRunAt: null`;
+- refuses over-long names and bad text in `registerWorker` and `listWorkers` (255 UTF-8 bytes, no U+0000 or unpaired surrogate, at most 10 labels of 1 to 64 characters);
+- counts the superseded records of reused ids in `obliterate`'s `removed`.
 
 The suite's `reserved` group checks all of it and runs for every store, so upgrade `@sureq/store-test`, run it, fix what fails, and publish a new version with the new report. [UPGRADING.md](https://github.com/sureq-js/sureq/blob/main/UPGRADING.md#the-store-contract) lists the change by release.
 

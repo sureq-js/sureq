@@ -21,9 +21,9 @@ export const SQLSTATE = {
 } as const;
 
 /**
- * Failures of one call that a later call can get past: a statement timeout (outside a caller's transaction), an idle
- * timeout of the session or its transaction, a full disk, or a database dropped under the connection. The server is up,
- * so they are not an outage.
+ * Failures of one call, with the server up (so no outage): a statement timeout (outside a caller's transaction), an idle
+ * timeout of the session or its transaction, a full disk, or a database dropped under the connection. All but the last
+ * two are worth repeating; see LASTING_CODES.
  */
 export const TRANSIENT_CODES = new Set<string>([
   SQLSTATE.QUERY_CANCELED,

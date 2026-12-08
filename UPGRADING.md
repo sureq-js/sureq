@@ -37,7 +37,7 @@ These settings worked on core 1.0 and throw `InvalidOptionError` when the queue 
 - `logger: null` and `retention: null`. Leave the option out for the default. Before, `null` was read as the default.
 - `retention.byName.<name>.failed` set to keep none while dead letters are on. Queue-wide `retention.failed` was already refused.
 - A `backoffStrategies` name that is empty or longer than 64 characters.
-- A worker `workerId` over 255 UTF-8 bytes, or a `workerId` or `labels` entry with U+0000 or an unpaired surrogate.
+- A worker `workerId` over 255 UTF-8 bytes, or a `workerId`, `host` or `labels` entry with U+0000 or an unpaired surrogate.
 
 `ready()` can now reject with `StoreNotReadyError` on a queue with cluster listeners (or `events.subscribe: true`) when its listeners never start hearing events within `timeoutMs`. Before, it resolved once the store answered. A start-up check that awaits `ready()` should handle the rejection, or check the store's event channel (for Postgres, the listening connection).
 
@@ -70,6 +70,7 @@ Core 1.1 also adds required behaviour that a store written against core 1.0 does
 - **Reject unknown fields.** A request field or `NewJob` field the store does not implement throws `StoreRequestError` and changes nothing. Ignoring it is no longer allowed.
 - **Take the new request shapes:** the release reasons `shutdown`, `pause`, `gate`, `rate-limit`, `snooze` and `data-version` (recorded on the attempt; only `snooze` increments `snoozeCount`; any other reason is `StoreRequestError`), `dataVersion` in `update`'s patch, `pausedMs` on the requests that close an attempt, `firstJob` on `putSchedule`, and the batch form of `fireSchedule` (`jobs`, `bypassOverlap`, and `nextRunAt: null` with `endedReason`).
 - **Refuse a repeated redrive id.** A `redrive` request that names one id twice throws `StoreRequestError` and changes nothing. The kit's new test `admin: redrive refuses a repeated id` checks it, and `dlq: redrive of a non-failed job is skipped not-failed` no longer sends a repeated id.
+- **Count superseded records in `obliterate`.** `removed` is the live jobs plus the superseded records of reused ids, which go with the last page. The kit's new test `admin: obliterate counts the superseded records of a reused id` checks it.
 - **Refuse bad text.** Text with U+0000 or an unpaired surrogate in any id, name, key, `tags` or `codec` entry, or `ext` key or string throws `StoreRequestError`. The same holds for the queues, names, host and labels of `registerWorker`: a queue, name or worker id is at most 255 UTF-8 bytes, and labels are at most 10, each key and value 1 to 64 characters. The kit's new test `workers: names and text follow the same rules as other names` checks it.
 
 `@sureq/store-test` 1.1 checks all of this in its new `reserved` group, which every store must pass. A 1.0 store fails it until it makes these changes. Two capability flags are new, `events` and `listIds`: a store may leave them out, and core reads a missing one as `false`. Two flags every store already declares (they are required since core 1.0), `changeFeed` and `externalTransaction`, now have a meaning: a store that sets one to `true` must implement it. The groups of all four run only for a store that declares the flag `true`.

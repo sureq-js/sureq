@@ -3,7 +3,7 @@ import type {
   ListSchedulesRequest, NamespaceScope, PutScheduleRequest, RegisterWorkerRequest,
 } from '@sureq/core';
 import {
-  INT32_MAX, MAX_NAME_BYTES, bad, checkExt, checkId, checkNewJob, checkScope, fields, int, isJson, oneOf, optional, payload, plainText,
+  INT32_MAX, MAX_NAME_BYTES, bad, checkExt, checkId, checkNewJob, checkScope, encoder, fields, int, isJson, oneOf, optional, payload, plainText,
 } from './validate.js';
 
 // Request checks of the worker registry, the namespace format record and schedules, as the memory store applies them.
@@ -176,7 +176,7 @@ function nameList(op: string, what: string, v: unknown, orNull: boolean): void {
   for (const n of v as Array<string | null>) {
     if (n === null) continue;
     if (n === '' && !orNull) bad(op, `${what} must be an array of non-empty strings`);
-    if (new TextEncoder().encode(n).length > MAX_NAME_BYTES) bad(op, `${what} entries must be at most ${MAX_NAME_BYTES} UTF-8 bytes`);
+    if (encoder.encode(n).length > MAX_NAME_BYTES) bad(op, `${what} entries must be at most ${MAX_NAME_BYTES} UTF-8 bytes`);
     plainText(op, what, n);
   }
 }

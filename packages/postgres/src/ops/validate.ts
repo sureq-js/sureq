@@ -25,7 +25,7 @@ export const INT32_MAX = 2147483647;
 /** `id#<seq>`: the key a superseded record moves to. */
 export const HISTORY_KEY = /#-?\d+$/;
 
-const encoder = new TextEncoder();
+export const encoder = new TextEncoder();
 type Fields = Record<string, unknown>;
 
 export function bad(op: string, message: string): never {

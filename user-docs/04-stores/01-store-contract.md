@@ -41,13 +41,15 @@ Each change to the contract is listed in the [core changelog](https://github.com
 
 ### A store written before the freeze
 
-The freeze kept `contractVersion` at 1 but added required behaviour, so a store written for the first release of the contract loads on a newer core and still has three things to add before it is conformant:
+The freeze kept `contractVersion` at 1 but added required behaviour, so a store written for the first release of the contract loads on a newer core and still has five things to add before it is conformant:
 
 1. **Keep the reserved fields:** see [Reserved fields](#reserved-fields).
 2. **Reject unknown fields** with `StoreRequestError`, in every request and in `NewJob`, before anything changes.
 3. **Take the new request shapes:** the release reasons, `dataVersion` in `update`'s patch, `pausedMs` on the closers, `firstJob` on `putSchedule`, and the batch form of `fireSchedule`.
+4. **Refuse bad names and text:** a queue, name or worker id over 255 UTF-8 bytes, and text with U+0000 or an unpaired surrogate, in `registerWorker` and `listWorkers` (queues, names, host, labels; at most 10 labels of 1 to 64 characters) as in every other request.
+5. **Count superseded records in `obliterate`:** `removed` includes the superseded records of reused ids.
 
-The conformance kit's `reserved` group checks all three and runs for every store; the groups of the flags that now have a meaning (`events`, `changefeed`, `listids`, `txenqueue`) run only for a store that declares the flag `true`. `events` and `listIds` are new, and a store may leave them out; `changeFeed` and `externalTransaction` are flags every store already declares, which a store sets to `true` only when it implements them. [UPGRADING.md](https://github.com/sureq-js/sureq/blob/main/UPGRADING.md#the-store-contract) lists the change by release.
+The conformance kit's `reserved` group checks the first three, and the `workers` and `admin` groups check the last two. All run for every store and runs for every store; the groups of the flags that now have a meaning (`events`, `changefeed`, `listids`, `txenqueue`) run only for a store that declares the flag `true`. `events` and `listIds` are new, and a store may leave them out; `changeFeed` and `externalTransaction` are flags every store already declares, which a store sets to `true` only when it implements them. [UPGRADING.md](https://github.com/sureq-js/sureq/blob/main/UPGRADING.md#the-store-contract) lists the change by release.
 
 ## The Store interface
 

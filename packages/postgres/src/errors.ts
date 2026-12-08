@@ -99,7 +99,7 @@ export function mapPgError(err: unknown, operation: string, sent: boolean, detai
   }
   if (isConflict(err)) return conflictError(err, operation, extra);
   if (code !== undefined && TRANSIENT_CODES.has(code)) {
-    // The server is up; this call failed, and a later one can get past it. A plain StoreError, so it is no outage.
+    // The server is up; this call failed. A plain StoreError, so it is no outage. Retryable unless the code is lasting.
     const lasting = LASTING_CODES.has(code);
     return new StoreError(`The store failed during ${operation} (${code})${lasting ? '' : '; it can be retried'}`, {
       operation,
