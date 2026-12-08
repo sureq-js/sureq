@@ -59,8 +59,8 @@ export default async function setup(project: TestProject): Promise<() => Promise
       password: 'postgres',
       port,
       persistent: false,
-      // test files run in parallel and several open tens of connections at once; the default of 100 is too few
-      postgresFlags: ['-c', 'max_connections=300'],
+      // test files run in parallel and the suite peaks near 300 connections; twice that leaves room, the default of 100 is too few
+      postgresFlags: ['-c', 'max_connections=600'],
       onLog: () => {},
       onError: () => {},
     });

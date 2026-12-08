@@ -53,7 +53,7 @@ jobs:
             return 1
           }
           ready || { echo "Postgres did not start"; exit 1; }
-          docker exec -e PGPASSWORD=postgres "$PG" psql -h localhost -U postgres -c "ALTER SYSTEM SET max_connections = 300" \
+          docker exec -e PGPASSWORD=postgres "$PG" psql -h localhost -U postgres -c "ALTER SYSTEM SET max_connections = 600" \
             -c "ALTER DATABASE postgres SET statement_timeout = '60s'" \
             -c "ALTER DATABASE postgres SET idle_in_transaction_session_timeout = '120s'"
           docker restart "$PG"
