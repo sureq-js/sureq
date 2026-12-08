@@ -111,6 +111,7 @@ const COLLATERAL: Record<string, { reason: string; titles: readonly string[] | '
     reason: 'each of these needs a larger token on a re-claim; the concurrent cancel tests see the token rewrite land after the claim returned, attempt records are keyed by token, and a reused token makes a new job\'s write match the old job\'s tombstone as a repeat',
     titles: [
       'admin: clean removes attempt history with the job',
+      'admin: obliterate counts the superseded records of a reused id',
       'admin: obliterate deletes schedules and settings but not worker records',
       "admin: token after forced obliterate and re-add of the same id is higher than the stale worker's",
       'contract: seq and token are never reused after remove, clean or forced obliterate',
@@ -304,6 +305,7 @@ const COLLATERAL: Record<string, { reason: string; titles: readonly string[] | '
   obliterateWithoutMarker: {
     reason: 'it deletes through public calls only: it never refuses active jobs, never sets the marker and leaves history, schedules and the pause flag behind',
     titles: [
+      'admin: obliterate counts the superseded records of a reused id',
       'admin: obliterate refuses with active jobs unless forced',
       'admin: obliterate with active jobs and no force sets no marker',
       'admin: obliterate marker blocks every other write path',
