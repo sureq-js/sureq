@@ -10,7 +10,7 @@ The checklist for every release, with its schema versions and manual steps, is [
 | Schema versions added | Postgres `0001`, the initial schema of the new `@sureq/postgres` package. |
 | Migration before rollout | Yes for `@sureq/postgres`; none for `MemoryStore`. |
 | Oldest release for a rolling upgrade | 1.0.x. |
-| Manual steps | Remove `logger: null`, `retention: null`, and a `retention.byName.<name>.failed` that keeps none while dead letters are on: 1.1 throws `InvalidOptionError` on them when the queue is built, so the pod crashes at start. Fix the TypeScript code below. A custom store must add the reserved fields and reject unknown fields; see [A store written before the freeze](../04-stores/01-store-contract.md#a-store-written-before-the-freeze). |
+| Manual steps | Remove `logger: null`, `retention: null`, and a `retention.byName.<name>.failed` that keeps none while dead letters are on; rename a `backoffStrategies` key that is empty or longer than 64 characters; shorten a worker `workerId` over 255 UTF-8 bytes, and remove U+0000 or an unpaired surrogate from a `workerId` or `labels` entry: 1.1 throws `InvalidOptionError` on them when the queue is built, so the pod crashes at start. Fix the TypeScript code below. A custom store must add the reserved fields, reject unknown fields, and refuse over-long names and bad text in `registerWorker`; see [A store written before the freeze](../04-stores/01-store-contract.md#a-store-written-before-the-freeze). |
 
 For every release, do it in this order:
 
