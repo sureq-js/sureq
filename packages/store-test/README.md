@@ -13,6 +13,9 @@ tokens, sweeping, release, cancel, pause, the store clock, and the duplicate rul
 `seq` for idempotency keys, revision-checked writes for merges). A store that passes it is safe to put under a
 SureQ queue.
 
+With `realTime: true` the kit skips six tests that race two actions at the exact moment a lease expires, because they
+need a clock the test controls. Run the kit once with a fake clock (the default) to cover them.
+
 ```
 npm install --save-dev @sureq/store-test @sureq/core
 ```
