@@ -1721,7 +1721,7 @@ export interface ObliterateRequest {
  */
 export interface ObliterateResult {
   /**
-  * How many records were deleted.
+  * How many job records were deleted: the live jobs and the superseded records of reused ids, which go once no live job is left. Every store counts both.
   * @public
   */
   removed: number;

@@ -185,7 +185,7 @@ await queue.obliterate({ force: true })
 await queue.obliterate({ pageSize: 1000 })
 ```
 
-- `removed` counts job records, not schedules. On Postgres it includes the history records of ids that were reused (superseded records). `MemoryStore` does not count them: it keeps those in its history, which `obliterate` clears without counting, so there `removed` is the number of jobs.
+- `removed` counts job records, not schedules. It includes the records of ids that were reused (superseded records), on every store: a job id added and finished three times counts three.
 - With jobs running and no `force`, it throws `QueueNotIdleError`.
 - While it runs, adds, claims, sweeps, redrives, progress writes and schedule writes on the queue throw `QueueObliteratingError`. Workers just idle.
 - If it dies part way, the queue stays blocked until you call `obliterate()` again, which finishes the job.

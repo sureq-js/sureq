@@ -99,6 +99,17 @@ export const adminGroup: ConformanceGroup = {
       }
     });
 
+    t.test('admin: obliterate counts the superseded records of a reused id', async (env) => {
+      const s = env.scope();
+      const n = 3;
+      for (let i = 0; i < n; i++) {
+        const c = await claimed(env, s, { id: 'same' });
+        assert.ok((await env.store.complete(s, { id: 'same', token: c.token, result: null })).ok);
+      }
+      assert.deepEqual(await env.store.obliterate(s, { limit: 100 }), { removed: n, done: true }, 'the live record and every superseded one');
+      assert.deepEqual(await env.store.counts(s), ZERO_COUNTS);
+    });
+
     t.test('admin: obliterate refuses with active jobs unless forced', async (env) => {
       const s = env.scope();
       await claimed(env, s);

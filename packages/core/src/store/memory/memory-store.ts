@@ -525,6 +525,7 @@ export class MemoryStore implements Store {
         removed++;
       }
       for (const id of data.history.keys()) data.attempts.delete(id);
+      removed += data.history.size;
       data.history.clear();
       data.schedules.clear();
       data.paused = false;
