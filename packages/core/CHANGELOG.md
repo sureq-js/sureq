@@ -55,6 +55,7 @@ The store contract grows with fields and rules that later features and database 
 - A `redrive` request to a store must not repeat an id: a store refuses a repeat with `StoreRequestError`. `MemoryStore` and the store kit now do. `queue.redrive` still answers one outcome per id given, and sends each id to the store once.
 
 **Fixed**
+- The scheduler counts a store failure with an unknown outcome as an outage even when the store marks it not retryable (a full disk, for one): reported once per outage, not as a broken schedule.
 - A worker `host` with U+0000 or an unpaired surrogate is an `InvalidOptionError` when the worker is created, like `workerId` and `labels`. Stores refuse such text, so before, the worker's registration failed on every heartbeat.
 - `MemoryStore.obliterate` counts the superseded records of reused ids in `removed`, as Postgres does. Before, a queue where an id was added and finished three times reported 1. The conformance suite checks it.
 - The memory store refuses a worker registration the way Postgres does: a queue, name or worker id over 255 UTF-8 bytes, text with U+0000 or an unpaired surrogate in a queue, name, host or label, and labels beyond core's own limits (10 labels, 1 to 64 characters each) are a `StoreRequestError`. Before, only the type was checked.

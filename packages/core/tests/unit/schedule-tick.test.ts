@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { InvalidOptionError, StoreRequestError, StoreUnavailableError } from '../../src/errors/catalog.js';
+import { InvalidOptionError, StoreError, StoreRequestError, StoreUnavailableError } from '../../src/errors/catalog.js';
 import type { ErrorEvent } from '../../src/events/types.js';
 import { Queue } from '../../src/queue/queue.js';
 import type { QueueOptions } from '../../src/queue/options.js';
@@ -493,6 +493,26 @@ describe('scheduler loop', () => {
     outage = true;
     for (let i = 0; i < 2; i++) await step();
     expect(errors.map((e) => [e.source, e.context.operation])).toEqual([['store', 'fireSchedule'], ['store', 'listDueSchedules']]);
+  });
+
+  it('schedule-tick: a non-retryable fire failure with an unknown outcome is an outage, reported once with the outage that follows', async () => {
+    let outage = false;
+    const faults = {
+      before: (op: string) => {
+        if (op === 'fireSchedule') throw new StoreError('disk full', { operation: op, retryable: false, outcomeUnknown: true });
+        if (outage && op === 'listDueSchedules') throw new StoreUnavailableError('down', { operation: op, retryable: true, outcomeUnknown: false });
+      },
+    };
+    const { pod, step } = setup({ faults });
+    const q = pod();
+    const errors: ErrorEvent[] = [];
+    q.on('error', (e) => void errors.push(e));
+    await q.upsertSchedule('k', every());
+    q.startScheduler();
+    for (let i = 0; i < 3; i++) await step();
+    outage = true;
+    for (let i = 0; i < 2; i++) await step();
+    expect(errors.map((e) => [e.source, e.context.operation])).toEqual([['store', 'fireSchedule']]);
   });
 
   it('schedule-tick: a broken schedule does not hold back the rest of a full batch, nor spin', async () => {

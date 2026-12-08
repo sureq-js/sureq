@@ -218,8 +218,8 @@ export class Scheduler {
    * schedule never hides a later store outage.
    */
   #failed(e: unknown, source: ErrorSource, operation: string, key?: string): void {
-    // a store refusal no retry can fix belongs to the schedule, not to an outage
-    const outage = source === 'store' && !(key !== undefined && isStoreError(e) && !e.retryable);
+    // a store refusal no retry can fix belongs to the schedule, not to an outage; one whose outcome is unknown is an outage
+    const outage = source === 'store' && !(key !== undefined && isStoreError(e) && !e.retryable && !e.outcomeUnknown);
     if (outage) {
       this.#storeFailedThisTurn = true;
       if (!this.#storeOutage) this.#host.report(e, source, operation);
