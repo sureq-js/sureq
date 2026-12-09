@@ -135,6 +135,7 @@ describe('lifecycle', () => {
       { applicationName: 3 },
       { clock: 1 },
       { onWarning: 'log' },
+      { onWarning: null },
       { statementTimeoutMs: null },
       { wakeCoalesceMs: null },
       { finalsTtlMs: null },
