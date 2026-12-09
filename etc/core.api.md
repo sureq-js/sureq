@@ -1496,7 +1496,7 @@ export class Queue<D = unknown, R = unknown, Names extends NameMap = Record<stri
     add<K extends keyof Names & string>(data: NameData<Names, K>, opts: AddOptions<NameData<Names, K>> & {
         name: K;
     }): Promise<AddResult<NameData<Names, K>, NameResult<Names, K>>>;
-    add(data: D, opts?: string extends keyof Names ? AddOptions<D> : AddOptions<D> & {
+    add(data: string extends keyof Names ? D : unknown extends D ? never : D, opts?: string extends keyof Names ? AddOptions<D> : AddOptions<D> & {
         name?: undefined;
     }): Promise<AddResult<D, R>>;
     get cluster(): QueueCluster;
