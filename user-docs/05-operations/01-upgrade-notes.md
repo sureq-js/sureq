@@ -10,7 +10,7 @@ The checklist for every release, with its schema versions and manual steps, is [
 | Schema versions added | Postgres `0001`, the initial schema of the new `@sureq/postgres` package. |
 | Migration before rollout | Yes for `@sureq/postgres`; none for `MemoryStore`. |
 | Oldest release for a rolling upgrade | 1.0.x. |
-| Manual steps | Remove `logger: null`, `retention: null`, and a `retention.byName.<name>.failed` that keeps none while dead letters are on; rename a `backoffStrategies` key that is empty or longer than 64 characters; shorten a worker `workerId` over 255 UTF-8 bytes, and remove U+0000 or an unpaired surrogate from a `workerId`, `host` or `labels` entry: 1.1 throws `InvalidOptionError` on them when the queue is built, so the pod crashes at start. Make a start-up check that awaits `ready()` handle `StoreNotReadyError`: on a queue with cluster listeners it can now reject when the listeners hear no events within `timeoutMs`. Fix the TypeScript code below. A custom store must add the reserved fields, reject unknown fields, and refuse over-long names and bad text in `registerWorker`; see [A store written before the freeze](../04-stores/01-store-contract.md#a-store-written-before-the-freeze). |
+| Manual steps | Remove `logger: null`, `retention: null`, and a `retention.byName.<name>.failed` that keeps none while dead letters are on; rename a `backoffStrategies` key that is empty or longer than 64 characters; lower a `maxAttempts`, `concurrency` or `maxCrashes` above 2147483647; shorten a worker `workerId` over 255 UTF-8 bytes, and remove U+0000 or an unpaired surrogate from a `workerId`, `host` or `labels` entry: 1.1 throws `InvalidOptionError` on them when the queue is built, so the pod crashes at start. Make a start-up check that awaits `ready()` handle `StoreNotReadyError`: on a queue with cluster listeners it can now reject when the listeners hear no events within `timeoutMs`. Fix the TypeScript code below. A custom store must add the reserved fields, reject unknown fields, and refuse over-long names and bad text in `registerWorker`; see [A store written before the freeze](../04-stores/01-store-contract.md#a-store-written-before-the-freeze). |
 
 For every release, do it in this order:
 
@@ -30,6 +30,14 @@ The 1.1 option types are stricter, so some TypeScript code that compiled on 1.0 
 - An options variable whose own type has both an optional `delay` and an optional `runAt` becomes `AddOptions`.
 - An explicit type argument such as `upsertSchedule<Other>(…)` must be the queue's data type or a subtype of it. Drop it, or change it to one that is.
 - On a queue that declares job names, such as `new Queue<unknown, unknown, Names>(…)`, an `add` without a `name` no longer compiles: no handler of that queue ran such a job, so it stayed `waiting`. Give it its `name`. A queue that also runs unnamed jobs with `process(handler)` declares their data type as its first type argument.
+
+Some behaviour changed in ways a check of yours may notice:
+
+- `pollMin` above `pollMax` is refused when the queue is built, not at `process()`.
+- An id, singleton key or idempotency key with U+0000 or an unpaired surrogate makes `add` throw `InvalidOptionError`.
+- `getJob('')`, `cancel('')`, `remove('')`, `redrive('')` and `getAttempts('')` throw `InvalidOptionError`, not `StoreRequestError` (`STORE_BAD_REQUEST`).
+- `ready()` waits through a retryable store error that is no outage, such as a conflict, instead of rejecting with it.
+- `health().store.state` is `'closed'`, not `'connected'`, after the application closes the store while the queue still uses it.
 
 ## Mixed-version pods
 

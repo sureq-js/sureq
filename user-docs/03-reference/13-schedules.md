@@ -234,7 +234,6 @@ queue.process(async (job) => {
 | `formatVersion` | `number` | The record format. |
 | `createdAt` | `number` | When the schedule was first stored, in store time. |
 | `updatedAt` | `number` | When the schedule was last changed, in store time. |
-| `rev` | `number` | The revision, raised on each write. |
 
 ```ts
 const s = await queue.getSchedule('digest')

@@ -35,6 +35,8 @@ server.listen(8080)
 
 **Fix.** Check that the store is reachable and its settings are right, then call `ready()` again. Pass a longer wait with `ready({ timeoutMs })` if the store is slow to start.
 
+`ready()` waits only through an outage. A store error that is not one, such as `StoreRequestError` (`STORE_BAD_REQUEST`, "the store is not open") after your application closed the store, is thrown at once.
+
 ### `new Queue(...)` throws `INVALID_OPTION`
 
 **Cause.** An option has a bad type, is out of range, is unknown, or conflicts with another.

@@ -54,7 +54,7 @@ SureQ cannot see a blocked event loop: `health()` simply does not run. The probe
 | `ready` | `boolean` | Use for readiness probes. |
 | `status` | `'ok' \| 'degraded' \| 'down'` | `'down'` when not live. `'degraded'` when not ready, a lease renewal is late, the queue is paused, or there is any warning or firing alert. Else `'ok'`. |
 | `checkedAt` | `number` | Pod time of the check, in epoch ms. |
-| `store` | object | `ok`, `latencyMs` (`null` when not probed), `state` (`ConnectionState`), `durable` (the store's capability flag) and `error`, set only when `ok` is `false`: `'store is <state>'` when the store is not connected, `'timeout'` when the check ran out, the thrown error's description when the check failed, or `'unknown'` when the health check itself failed. `state` is `'closed'` also when the application closed the store while the queue still uses it. |
+| `store` | object | `ok`, `latencyMs` (`null` when not probed), `state` (`ConnectionState`), `durable` (the store's capability flag) and `error`, set only when `ok` is `false`: `'store is <state>'` when the store is not connected, `'timeout'` when the check ran out, the thrown error's description when the check failed, or `'unknown'` when the health check itself failed. `state` is `'closed'` also when the application closed the store while the queue still uses it; `warnings` then stays empty, since the queue is not reconnecting, and `ready()` throws the store's `StoreRequestError` (`STORE_BAD_REQUEST`) at once. |
 | `workers` | array | One entry per worker of this queue object on this pod. See below. |
 | `queue` | `{ paused: boolean }` | The pause flag as this pod last saw it. |
 | `format` | object | `storeFormat` (`null` before it was read), `supported` (`{ min, max }`) and `degraded` (the pod stopped claiming because the store moved to a newer format). |
@@ -143,7 +143,7 @@ The registry is for display only. Claims, renewals and sweeps never read it.
 | `scope` | `Record<string, 'cluster' \| 'pod'>` | For each metric name: `'cluster'` (read from the store, the same on every pod) or `'pod'` (what this pod did since it started). |
 | `samples` | `MetricSample[]` | The values. |
 
-A `MetricSample` is `{ name, labels, value }` for a gauge or counter, or `{ name, labels, count, sum, buckets }` for a histogram. `buckets` is a list of `{ le, count }` with cumulative counts; the `+Inf` bucket is `count`.
+A `MetricSample` is `{ name, labels, value }` for a gauge or counter, or `{ name, labels, count, sum, buckets }` for a histogram. `buckets` is a list of `{ le, count }` with cumulative counts, one per bound; it has no `+Inf` entry. An observation above the largest bound is in `count` and `sum` only, so `count` is the `+Inf` bucket's value.
 
 ```ts
 for (const s of snapshot.samples) if ('value' in s) console.log(s.name, s.labels, s.value)

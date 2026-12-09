@@ -3,6 +3,13 @@
 Pass `transaction` to `add` or `addBulk` and the job is stored in your database transaction. It becomes real when you commit and never exists if you roll back. This is the transactional outbox: the row you write and the job that follows it succeed or fail together.
 This page needs a store that can do it. The Postgres store can; `MemoryStore` cannot.
 
+Before you run the example, create the store's schema once, and the `orders` table it writes to:
+
+```sh
+npx sureq-postgres migrate --url "$DATABASE_URL"
+psql "$DATABASE_URL" -c 'CREATE TABLE orders (id serial PRIMARY KEY, customer_id int NOT NULL, total int NOT NULL)'
+```
+
 ## Example
 
 ```ts

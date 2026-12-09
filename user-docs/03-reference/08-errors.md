@@ -244,7 +244,7 @@ A result larger than `maxErrorBytes` is then cut in this order, and the cutting 
 3. An `AggregateError` keeps its first 10 inner errors.
 4. All fields are dropped.
 5. A message is cut to 2048 characters.
-6. Stacks are cut to fit, then causes and inner errors are dropped, innermost first.
+6. Stacks are cut to fit. Then, from the innermost error outwards, each error loses its `cause` and all its inner errors at once.
 7. The root message is cut to fit, then the `code`, then the `name`.
 
 ```ts

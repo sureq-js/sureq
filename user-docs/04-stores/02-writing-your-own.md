@@ -253,7 +253,7 @@ Read the [core changelog](https://github.com/sureq-js/sureq/blob/main/packages/c
 
 The freeze added required behaviour without raising `contractVersion`. An adapter written for the first release of the contract still loads, but it is conformant only once it:
 
-- keeps the reserved fields: `tags`, `context`, `codec`, `meta`, `ext` and `missedTicks` on jobs (default `null`), `snoozeCount` on job records (default `0`), and `missed`, `tolerance`, `catchUp`, `startAt`, `endAt`, `limit`, `endedReason` and `ext` on schedules, each stored and returned unchanged, through claim, retry, release, sweep and redrive;
+- keeps the reserved fields: `tags`, `context`, `codec`, `meta`, `ext` and `missedTicks` on jobs (default `null`), `snoozeCount` on job records (default `0`), and `missed`, `toleranceMs`, `catchUp`, `startAt`, `endAt`, `limit`, `endedReason` and `ext` on schedules, each stored and returned unchanged, through claim, retry, release, sweep and redrive;
 - rejects every unknown request field and `NewJob` field with `StoreRequestError`, before it changes anything;
 - takes the new request shapes: the release reasons (only `'snooze'` increments `snoozeCount`), `dataVersion` in `update`'s patch, `pausedMs` on the closers, `firstJob` on `putSchedule`, and `fireSchedule` with `jobs`, `bypassOverlap` and `nextRunAt: null`;
 - refuses over-long names and bad text in `registerWorker` and `listWorkers` (255 UTF-8 bytes, no U+0000 or unpaired surrogate, at most 10 labels of 1 to 64 characters);
