@@ -45,6 +45,7 @@ export class ClusterHub {
   #retains = 0;
   readonly #sinks = new Set<(e: ClusterEvent) => void>();
   readonly #reporters = new Set<(e: SureQError, operation: string) => void>();
+  readonly #connects = new Set<() => void>();
   /** Event id → when it was first seen (pod-monotonic ms), oldest first; at most DEDUPE_CAP entries. */
   readonly #seen = new Map<string, number>();
   /** Undelivered events from `#head` on. */
@@ -121,6 +122,12 @@ export class ClusterHub {
   onEvent(fn: (e: ClusterEvent) => void): Unsubscribe {
     this.#sinks.add(fn);
     return () => void this.#sinks.delete(fn);
+  }
+
+  /** Called each time the subscription comes up, so a reader can check what happened before it listened. Must not throw. */
+  onConnect(fn: () => void): Unsubscribe {
+    this.#connects.add(fn);
+    return () => void this.#connects.delete(fn);
   }
 
   /** Receive the store failures of the subscription and of polling (one per failure streak), with the failed operation. */
@@ -266,8 +273,10 @@ export class ClusterHub {
 
   /** The subscription is up: the polling fallback stops. */
   #onConnected(): void {
+    const was = this.#connected;
     this.#connected = true;
     this.#stopFallback();
+    if (!was) for (const fn of [...this.#connects]) fn();
   }
 
   /** The subscription failed or dropped: polling starts once it has been down for the poll interval. */

@@ -267,6 +267,26 @@ describe('job watchers', () => {
     expect(release).toHaveBeenCalledTimes(1);
   });
 
+  it('jobevents: registration on a running job delivers active from the check, once', async () => {
+    const { w, mem, push } = await driven();
+    await claimJobs(mem, SCOPE, { limit: 10 });
+    const active = collect(w, 'j1', 'active');
+    await settle();
+    expect(active).toMatchObject([{ jobId: 'j1', event: 'active', attempt: 1 }]);
+    await push(claim(2));
+    expect(active).toHaveLength(1);
+  });
+
+  it('jobevents: a job claimed before the subscription connects delivers active once it connects', async () => {
+    const { w, mem, status } = await driven();
+    const active = collect(w, 'j1', 'active');
+    await settle();
+    expect(active).toHaveLength(0);
+    await claimJobs(mem, SCOPE, { limit: 10 });
+    await status(false);
+    expect(active).toMatchObject([{ jobId: 'j1', event: 'active', attempt: 1 }]);
+  });
+
   it('jobevents: a resync after a missed completion delivers it from the record and drops the handlers', async () => {
     const { w, mem, release, status } = await driven();
     const done = collect(w, 'j1', 'completed');
@@ -275,10 +295,11 @@ describe('job watchers', () => {
     expect(release).not.toHaveBeenCalled();
     await completeQuietly(mem, 'j1');
     await status(true);
-    // j1 ended in the gap: its handlers get its completion from the record and go; j2 still waits, so the hub stays held.
+    // j1 ended in the gap: its handlers get its completion from the record and go; j2 was claimed in the gap, so it gets
+    // its missed `active` and still runs, so the hub stays held.
     expect(release).not.toHaveBeenCalled();
     expect(done).toHaveLength(1);
-    expect(other).toHaveLength(0);
+    expect(other).toMatchObject([{ jobId: 'j2', event: 'active', attempt: 1 }]);
     await completeQuietly(mem, 'j2');
     await status(true);
     expect(release).toHaveBeenCalledTimes(1);

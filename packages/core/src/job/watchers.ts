@@ -47,6 +47,8 @@ interface Registration {
   once: boolean;
   /** How many checks were sent before it registered: only a later check drops it. */
   after: number;
+  /** The attempt whose `active` it received, from an event or a check: each attempt is delivered once. */
+  activeAttempt?: number;
 }
 
 const NAMES: readonly string[] = ['active', 'progress', 'completed', 'failed'];
@@ -65,6 +67,7 @@ export class JobWatchers {
   readonly #byId = new Map<string, Registration[]>();
   #count = 0;
   #unsubscribe: Unsubscribe | undefined;
+  #unsubscribeConnect: Unsubscribe | undefined;
   #warned = false;
   #closed = false;
   /** Ids to check at the next flush. */
@@ -137,12 +140,16 @@ export class JobWatchers {
     }
     hub.retain();
     this.#unsubscribe = hub.onEvent((e) => this.#onEvent(e));
+    // A job claimed between the registration check and the subscription coming up sent its `active` to no one.
+    this.#unsubscribeConnect = hub.onConnect(() => this.#check(this.#byId.keys()));
   }
 
   #letGo(): void {
     if (!this.#unsubscribe) return;
     this.#unsubscribe();
     this.#unsubscribe = undefined;
+    this.#unsubscribeConnect?.();
+    this.#unsubscribeConnect = undefined;
     this.#deps.hub?.release();
   }
 
@@ -155,7 +162,9 @@ export class JobWatchers {
     if (e.jobId === undefined) return;
     const list = this.#byId.get(e.jobId);
     if (!list) return;
-    const hits = list.filter((r) => r.event === e.event);
+    const attempt = e.attempt ?? 0;
+    const hits = list.filter((r) => r.event === e.event && !(e.event === 'active' && r.activeAttempt === attempt));
+    if (e.event === 'active') for (const r of hits) r.activeAttempt = attempt;
     if (ENDS.includes(e.event)) {
       this.#byId.delete(e.jobId);
       this.#dropped(list.length);
@@ -163,7 +172,7 @@ export class JobWatchers {
       for (const r of hits) if (r.once) this.#remove(e.jobId, r);
     }
     const event: JobEvent = {
-      jobId: e.jobId, event: e.event as JobEventName, at: e.at, attempt: e.attempt ?? 0, ...(e.progress !== undefined && { progress: e.progress }),
+      jobId: e.jobId, event: e.event as JobEventName, at: e.at, attempt, ...(e.progress !== undefined && { progress: e.progress }),
     };
     for (const r of hits) this.#run(r, event);
   }
@@ -192,6 +201,7 @@ export class JobWatchers {
       for (const id of ids) {
         const rec = byId.get(id);
         if (!rec || isTerminal(rec.state)) this.#dropEnded(id, checkNo, rec);
+        else if (rec.state === 'active') this.#deliverActive(id, checkNo, rec);
       }
     } catch {
       // Nothing changes: the handlers stay and the next registration or resync checks again. The client reports
@@ -219,6 +229,17 @@ export class JobWatchers {
     if (rec?.state !== 'completed' && rec?.state !== 'failed') return;
     const event: JobEvent = { jobId: id, event: rec.state, at: rec.finishedAt ?? rec.startedAt ?? rec.createdAt, attempt: rec.attempt };
     for (const r of ended) if (r.event === rec.state) this.#run(r, event);
+  }
+
+  /** The record is running: its `active` handlers registered before check `checkNo` get it, unless they already did. */
+  #deliverActive(id: string, checkNo: number, rec: JobRecord): void {
+    const hits = (this.#byId.get(id) ?? []).filter((r) => r.event === 'active' && r.after < checkNo && r.activeAttempt !== rec.attempt);
+    const event: JobEvent = { jobId: id, event: 'active', at: rec.startedAt ?? rec.createdAt, attempt: rec.attempt };
+    for (const r of hits) {
+      r.activeAttempt = rec.attempt;
+      if (r.once) this.#remove(id, r);
+      this.#run(r, event);
+    }
   }
 
   #run(reg: Registration, event: JobEvent): void {

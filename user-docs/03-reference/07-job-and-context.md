@@ -125,7 +125,7 @@ const outcome = await job.finished({ signal: AbortSignal.timeout(5000) })
 | `progress` | `JobProgress`, optional | The stored progress, on a `progress` event that carries it. |
 
 - Events are hints: they carry no job data and no result. Read the job for those.
-- A job's handlers are removed after its terminal event (completed, failed for good, or cancelled) reaches this pod. This pod also reads the job when handlers are registered and after a `resync`: handlers on a job that has already ended get its `completed` or `failed` event once, built from the stored job, and are then removed; a cancelled job, or one with no record left, delivers nothing.
+- A job's handlers are removed after its terminal event (completed, failed for good, or cancelled) reaches this pod. This pod also reads the job when handlers are registered, when its event subscription comes up and after a `resync`: handlers on a job that has already ended get its `completed` or `failed` event once, built from the stored job, and are then removed; a cancelled job, or one with no record left, delivers nothing. Handlers on a job that is already running get its `active` event from that read, once per attempt.
 - Handlers match the job id only: a later job that takes the same id reaches handlers still registered for the earlier one.
 - A handler that throws or rejects becomes a queue `error` event (`source: 'listener'`, `context.event` `'job.<name>'`). The others still run.
 - In polling mode `progress` is not delivered, and a job shorter than one poll may not show `active`. With `events: { subscribe: false }` handlers never run and stay until removed or the queue closes, and one warning is logged.
