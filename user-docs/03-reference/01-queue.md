@@ -529,6 +529,7 @@ mail.process({ welcome: async (job) => job.data.to.includes('@'), digest: async 
 - `NameMap` is `Record<string, { data: unknown; result?: unknown }>`. `NameData<N, K>` and `NameResult<N, K>` read one name's types.
 - `HandlerMap<N>` is the object `process` takes: one optional handler per name.
 - A job name is 1 to 128 characters from `A-Z a-z 0-9 . _ : / -`.
+- On such a queue `add` without a `name` compiles only when the queue declares the unnamed jobs' data type as its first type argument, `new Queue<Ping, void, Names>(…)`. Those jobs run on `process(handler)`; a queue whose first type argument stays `unknown` refuses them, since no handler of its would run them.
 
 ## QueueClient
 

@@ -271,8 +271,15 @@ export class Queue<D = unknown, R = unknown, Names extends NameMap = Record<stri
     data: NameData<Names, K>,
     opts: AddOptions<NameData<Names, K>> & { name: K },
   ): Promise<AddResult<NameData<Names, K>, NameResult<Names, K>>>;
-  /** Store one unnamed job, or a named one when the queue declares no job names. */
-  override add(data: D, opts?: string extends keyof Names ? AddOptions<D> : AddOptions<D> & { name?: undefined }): Promise<AddResult<D, R>>;
+  /**
+   * Store one unnamed job, or a named one when the queue declares no job names. A queue that declares job names takes
+   * an unnamed job only when it also declares its data type `D`: with `D` left `unknown`, a job added without a name is
+   * one no handler of that queue was written for.
+   */
+  override add(
+    data: string extends keyof Names ? D : unknown extends D ? never : D,
+    opts?: string extends keyof Names ? AddOptions<D> : AddOptions<D> & { name?: undefined },
+  ): Promise<AddResult<D, R>>;
   override add(data: unknown, opts?: object): Promise<AddResult<unknown, unknown>> {
     return super.add(data as D, opts as AddOptions<D>) as Promise<AddResult<unknown, unknown>>;
   }

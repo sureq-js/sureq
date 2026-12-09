@@ -29,6 +29,7 @@ The 1.1 option types are stricter, so some TypeScript code that compiled on 1.0 
 - A wrapper parameter typed `Omit<AddOptions, …>` or `Pick<AddOptions, 'delay' | 'runAt'>` and passed on to `add` becomes `AddOptions`, or `AddJobOptions & AddTiming`.
 - An options variable whose own type has both an optional `delay` and an optional `runAt` becomes `AddOptions`.
 - An explicit type argument such as `upsertSchedule<Other>(…)` must be the queue's data type or a subtype of it. Drop it, or change it to one that is.
+- On a queue that declares job names, such as `new Queue<unknown, unknown, Names>(…)`, an `add` without a `name` no longer compiles: no handler of that queue ran such a job, so it stayed `waiting`. Give it its `name`. A queue that also runs unnamed jobs with `process(handler)` declares their data type as its first type argument.
 
 ## Mixed-version pods
 
