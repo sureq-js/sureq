@@ -193,6 +193,13 @@ describe('job watchers', () => {
     expect(() => w.on('j1', 'nope' as never, () => {}, false)).toThrow(expect.objectContaining({ code: 'INVALID_OPTION', issues: [expect.objectContaining({ path: 'event' })] }));
   });
 
+  it('jobevents: a handler that is not a function throws InvalidOptionError at fn', async () => {
+    const { w } = await driven();
+    for (const fn of [null, undefined, 'x']) {
+      expect(() => w.on('j1', 'completed', fn as never, false)).toThrow(expect.objectContaining({ code: 'INVALID_OPTION', issues: [expect.objectContaining({ path: 'fn' })] }));
+    }
+  });
+
   it('jobevents: without a hub on warns once and holds nothing', () => {
     logs.length = 0;
     const w = new JobWatchers({ hub: null, client: new StoreClient(new MemoryStore()), scope: SCOPE, reportError: () => {}, queue: 'q', logger });

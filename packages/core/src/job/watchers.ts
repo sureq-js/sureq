@@ -86,6 +86,9 @@ export class JobWatchers {
     if (!NAMES.includes(event)) {
       throw new InvalidOptionError('job.on', [{ path: 'event', code: 'invalid_value', message: `expected ${EXPECTED}`, expected: EXPECTED }]);
     }
+    if (typeof fn !== 'function') {
+      throw new InvalidOptionError('job.on', [{ path: 'fn', code: 'invalid_type', message: 'expected a function' }]);
+    }
     const reg: Registration = { event, fn, once, after: this.#sent };
     if (this.#closed) return () => {};
     const list = this.#byId.get(id) ?? [];
