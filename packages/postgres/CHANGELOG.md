@@ -1,6 +1,6 @@
 # @sureq/postgres
 
-## 1.0.0 - unreleased
+## 1.0.0 - 2026-12-10
 
 First release of the Postgres store.
 
