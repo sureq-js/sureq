@@ -22,7 +22,9 @@ export const historyGroup: ConformanceGroup = {
       const res = await env.claim(s, { history: { max: 50, host: 'h1' } });
       const job = oneJob(res);
       const row = await only(env, s, job.id);
-      const { waitMs, ...rest } = row;
+      // the contract lets a store leave reason and pausedMs out while unset
+      const { waitMs, reason = null, pausedMs = null, ...fields } = row;
+      const rest = { ...fields, reason, pausedMs };
       assert.deepEqual(rest, {
         formatVersion: 1, jobId: added!.id, outcome: 'running', attempt: 1, cycle: 0, token: job.token, workerId: 'w1', host: 'h1',
         startedAt: res.now, lastRenewAt: res.now, finishedAt: null, durationMs: null, error: null, endedBy: null, reason: null, pausedMs: null, batchId: null, heldMs: null,

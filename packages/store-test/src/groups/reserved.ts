@@ -189,7 +189,7 @@ export const reservedGroup: ConformanceGroup = {
     t.test('reserved: pausedMs on a closer is saved on the attempt record; a negative value is a StoreRequestError', async (env) => {
       const s = env.scope();
       const { job, token } = await claimed(env, s);
-      assert.equal((await env.store.getAttempts(s, { id: job.id })).attempts[0]!.pausedMs, null);
+      assert.equal((await env.store.getAttempts(s, { id: job.id })).attempts[0]!.pausedMs ?? null, null, 'unset pausedMs is null or absent');
       await rejectsRequest(env.store.complete(s, { id: job.id, token, result: null, history: { pausedMs: -1 } }));
       await rejectsRequest(env.store.complete(s, { id: job.id, token, result: null, history: { pausedMs: 1.5 } }));
       assert.ok((await env.store.complete(s, { id: job.id, token, result: null, history: { pausedMs: 250 } })).ok);
