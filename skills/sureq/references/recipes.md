@@ -1,6 +1,6 @@
 # Recipes
 
-Nine common tasks, each with a complete sample for `@sureq/core` 1.0.0.
+Eleven common tasks, each with a complete sample for `@sureq/core` 1.1.0.
 A sample whose first line is `// runs: memory` needs no database: it runs as it is, on the in-memory store, and exits.
 The other samples need a durable store; they show it as a `store` value you create once per process.
 
@@ -258,6 +258,83 @@ process.once('SIGTERM', async () => {
 ```
 
 The queue name and `namespace` must match the worker pods exactly, or the jobs wait where no worker looks; and create the producer once, not per request.
+
+### Wait for a job's result from a web pod
+
+Add a job from a web server and answer with its result, or with the job id when it takes too long.
+
+```ts
+import { createServer } from 'node:http'
+import type { Store } from '@sureq/core'
+import { FinishedTimeoutError, JobFailedError } from '@sureq/core'
+import { Producer } from '@sureq/core/producer'
+
+type Report = { account: string }
+type Done = { rows: number }
+
+// Your durable store, created once per process.
+declare const store: Store
+
+const producer = new Producer<Report, Done>('reports', { store, namespace: 'production' })
+producer.on('error', ({ error }) => console.error('producer error', error))
+await producer.ready()
+
+const server = createServer(async (req, res) => {
+  const account = new URL(req.url ?? '/', 'http://localhost').searchParams.get('account')
+  if (!account) return void res.writeHead(400).end()
+  const { job } = await producer.add({ account })
+  try {
+    // Always pass timeoutMs: without it the request waits as long as the job takes.
+    const result = await job.finished({ timeoutMs: 30_000 })
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(result))
+  } catch (e) {
+    if (e instanceof FinishedTimeoutError) res.writeHead(202, { 'content-type': 'application/json' }).end(JSON.stringify({ id: e.jobId }))
+    else if (e instanceof JobFailedError) res.writeHead(422).end(e.error.message)
+    else res.writeHead(500).end()
+  }
+})
+server.listen(3000)
+```
+
+A timeout does not cancel the job. Keep finished jobs longer than the longest wait, because a job that retention deleted before the call read it rejects `JobNotFoundError`.
+
+### Add a job in the same transaction as your own rows
+
+Write a row and its follow-up job together, so either both exist or neither does (a transactional outbox).
+This needs a store that declares `externalTransaction`, such as the Postgres store; `MemoryStore` throws `CapabilityError`.
+
+```ts
+import type { Queue, SqlExecutor } from '@sureq/core'
+
+type Receipt = { orderId: number }
+
+// A pg client: query(text, values) resolves { rows, rowCount }.
+type Client = SqlExecutor & { release(): void }
+
+// Your pool (the one the Postgres store uses) and your queue, created once per process.
+declare const pool: { connect(): Promise<Client> }
+declare const queue: Queue<Receipt>
+
+export async function placeOrder(customerId: number, total: number): Promise<number> {
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    const { rows } = await client.query('INSERT INTO orders (customer_id, total) VALUES ($1, $2) RETURNING id', [customerId, total])
+    const orderId = (rows[0] as { id: number }).id
+    // A fixed id makes a retried transaction add the same job, not a second one.
+    await queue.add({ orderId }, { id: `receipt:${orderId}`, transaction: client })
+    await client.query('COMMIT')
+    return orderId
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {})
+    throw error
+  } finally {
+    client.release()
+  }
+}
+```
+
+Pass the client that ran `BEGIN`, never the pool: a pool runs each query as its own transaction and the add throws `InvalidTransactionError`. `added: true` means inserted in your transaction, durable only at commit. Attach `job.on` and call `job.finished()` after the transaction commits: before it, `job.finished()` may reject `JobNotFoundError` or settle after the commit, depending on timing, and `job.on` handlers may be dropped. Await each add before your next query on that client, pass the same handle object to every add on it (not a new wrapper per call), and give the pool a spare client. A merge function as `onDuplicate` is refused with `transaction`, and `addBulk` takes `transaction` in its second argument, not on items.
 
 ### A health endpoint
 

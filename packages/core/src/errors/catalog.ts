@@ -1,6 +1,8 @@
 import { SureQError, isSureQError, registerError, type SureQErrorClass } from './base.js';
 import { formatIssues } from './format-issues.js';
 import type { JobState } from '../job/states.js';
+import { deserializeError, type SerializedError } from '../serialize/error.js';
+import { POISON_PILL, STORE_UNAVAILABLE } from './codes.js';
 
 /** What kind of problem a `ConfigIssue` reports. */
 export type ConfigIssueCode =
@@ -197,7 +199,7 @@ export class StoreError extends SureQError {
 /** The store could not be reached; always retryable. */
 export class StoreUnavailableError extends StoreError {
   /** Always `'STORE_UNAVAILABLE'`. */
-  override readonly code = 'STORE_UNAVAILABLE';
+  override readonly code = STORE_UNAVAILABLE;
   constructor(message: string, opts: StoreErrorOptions) {
     super(message, { ...opts, retryable: true });
   }
@@ -245,10 +247,54 @@ export class StoreNotReadyError extends StoreError {
     });
   }
 }
-const STORE_CODES = new Set(['STORE_ERROR', 'STORE_UNAVAILABLE', 'STORE_BAD_REQUEST', 'STORE_CONTRACT_VERSION', 'STORE_NOT_READY']);
+/** The database server is older than the oldest version the store supports; upgrading the server fixes it. */
+export class StoreVersionError extends StoreError {
+  /** Always `'STORE_VERSION'`. */
+  override readonly code = 'STORE_VERSION';
+  /** The version the server reported. */
+  readonly found: string;
+  /** The oldest version the store supports. */
+  readonly minimum: string;
+  constructor(message: string, opts: { found: string; minimum: string; cause?: unknown }) {
+    super(message, {
+      operation: 'open',
+      retryable: false,
+      outcomeUnknown: false,
+      cause: opts.cause,
+      details: { found: opts.found, minimum: opts.minimum },
+    });
+    this.found = opts.found;
+    this.minimum = opts.minimum;
+  }
+}
+const STORE_CODES = new Set(['STORE_ERROR', 'STORE_UNAVAILABLE', 'STORE_BAD_REQUEST', 'STORE_CONTRACT_VERSION', 'STORE_NOT_READY', 'STORE_VERSION']);
 /** A store failure by brand and code, so it also recognises errors from another copy of the package. */
 export function isStoreError(e: unknown): e is StoreError {
   return isSureQError(e) && STORE_CODES.has((e as { code?: unknown }).code as string);
+}
+
+/** An applied migration no longer matches the one this release ships; the database was changed by hand or by another release. */
+export class MigrationChecksumError extends SureQError {
+  /** Always `'MIGRATION_CHECKSUM'`. */
+  override readonly code = 'MIGRATION_CHECKSUM';
+  /** The version of the migration whose checksum differs. */
+  readonly version: number;
+  constructor(opts: { version: number }) {
+    super(`Migration ${opts.version} was changed after it was applied`, { details: { ...opts } });
+    this.version = opts.version;
+  }
+}
+
+/** The migration lock was not free within the wait; another process is migrating, and trying again later can succeed. */
+export class MigrationLockTimeoutError extends SureQError {
+  /** Always `'MIGRATION_LOCK_TIMEOUT'`. */
+  override readonly code = 'MIGRATION_LOCK_TIMEOUT';
+  /** How long the call waited for the lock, in milliseconds. */
+  readonly waitedMs: number;
+  constructor(opts: { waitedMs: number }) {
+    super(`The migration lock was not free after ${opts.waitedMs} ms`, { details: { ...opts } });
+    this.waitedMs = opts.waitedMs;
+  }
 }
 
 /** A user event listener threw; reported through the `error` event, never propagated. */
@@ -264,7 +310,7 @@ export class ListenerError extends SureQError {
 }
 
 /** The kind of stored record a StoreFormatError is about. */
-export type RecordKind = 'job' | 'attempt' | 'schedule' | 'settings' | 'meta';
+export type RecordKind = 'job' | 'attempt' | 'schedule' | 'settings' | 'meta' | 'schema';
 /** Why a StoreFormatError was raised: the record's format is newer, older or missing. */
 export type FormatReason = 'too-new' | 'too-old' | 'missing';
 /** A stored record's formatVersion is newer, older or missing; for the namespace record, the store's format and this release's range. */
@@ -356,6 +402,25 @@ export class CapabilityError extends SureQError {
   }
 }
 
+/** The handle given as `transaction` cannot carry the add. */
+export class InvalidTransactionError extends SureQError {
+  /** Always `'INVALID_TRANSACTION'`. */
+  override readonly code = 'INVALID_TRANSACTION';
+  /** `'foreign-transaction'`: the handle is not on the store's database; `'no-transaction'`: it is not inside a transaction. */
+  readonly reason: 'foreign-transaction' | 'no-transaction';
+  /** Always `false`: the add is refused before it writes. */
+  readonly retryable = false;
+  /** Always `false`: nothing was applied. */
+  readonly outcomeUnknown = false;
+  constructor(opts: { reason: 'foreign-transaction' | 'no-transaction'; message?: string }) {
+    super(
+      opts.message ?? (opts.reason === 'foreign-transaction' ? "The transaction handle is not on the store's database" : 'The transaction handle is not inside a transaction'),
+      { details: { reason: opts.reason } },
+    );
+    this.reason = opts.reason;
+  }
+}
+
 /** The job's lease is gone, so this worker may no longer write to it. */
 export class LeaseLostError extends SureQError {
   /** Always `'LEASE_LOST'`. */
@@ -404,6 +469,36 @@ export class JobCancelledError extends SureQError {
   }
 }
 
+/** A job finished as failed; `job.finished()` rejects with it. `cause` is the job's stored error, rebuilt. */
+export class JobFailedError extends SureQError {
+  /** Always `'JOB_FAILED'`. */
+  override readonly code = 'JOB_FAILED';
+  /** The job that failed. */
+  readonly jobId: string;
+  /** The error the job failed with, as stored. */
+  readonly error: SerializedError;
+  constructor(opts: { jobId: string; error: SerializedError }) {
+    super(`Job "${opts.jobId}" failed: ${opts.error.message}`, { details: { ...opts }, cause: deserializeError(opts.error) });
+    ({ jobId: this.jobId, error: this.error } = opts);
+  }
+}
+
+/** `job.finished()` waited its `timeoutMs` and the job had not finished. The job itself is not cancelled. */
+export class FinishedTimeoutError extends SureQError {
+  /** Always `'FINISHED_TIMEOUT'`. */
+  override readonly code = 'FINISHED_TIMEOUT';
+  /** The job that was waited for. */
+  readonly jobId: string;
+  /** The wait limit, in ms. */
+  readonly timeoutMs: number;
+  /** The state the call last read (up to one `finishedPollMs` period old), or `null` when the job was not read yet. */
+  readonly state: JobState | null;
+  constructor(opts: { jobId: string; timeoutMs: number; state: JobState | null }) {
+    super(`Job "${opts.jobId}" did not finish within ${opts.timeoutMs} ms (last seen ${opts.state ?? 'none'})`, { details: { ...opts } });
+    ({ jobId: this.jobId, timeoutMs: this.timeoutMs, state: this.state } = opts);
+  }
+}
+
 /** The worker is shutting down. */
 export class ShutdownError extends SureQError {
   /** Always `'SHUTDOWN'`. */
@@ -425,7 +520,7 @@ export class StalledJobError extends SureQError {
 /** A job kept crashing its worker and is failed without further retries. */
 export class PoisonPillError extends UnrecoverableError {
   /** Always `'POISON_PILL'`. */
-  override readonly code = 'POISON_PILL';
+  override readonly code = POISON_PILL;
   /** The job that kept crashing its worker. */
   readonly jobId: string;
   /** How many times its lease expired while running. */
@@ -646,9 +741,12 @@ const CATALOGUE: Array<[SureQErrorClass, string]> = [
   [StoreContractVersionError, 'STORE_CONTRACT_VERSION'],
   [StoreNotReadyError, 'STORE_NOT_READY'],
   [CapabilityError, 'UNSUPPORTED_CAPABILITY'],
+  [InvalidTransactionError, 'INVALID_TRANSACTION'],
   [LeaseLostError, 'LEASE_LOST'],
   [JobTimeoutError, 'JOB_TIMEOUT'],
   [JobCancelledError, 'JOB_CANCELLED'],
+  [JobFailedError, 'JOB_FAILED'],
+  [FinishedTimeoutError, 'FINISHED_TIMEOUT'],
   [ShutdownError, 'SHUTDOWN'],
   [StalledJobError, 'JOB_STALLED'],
   [PoisonPillError, 'POISON_PILL'],
@@ -665,5 +763,8 @@ const CATALOGUE: Array<[SureQErrorClass, string]> = [
   [QueueObliteratingError, 'QUEUE_OBLITERATING'],
   [QueueNotIdleError, 'QUEUE_NOT_IDLE'],
   [UnsupportedRuntimeError, 'UNSUPPORTED_RUNTIME'],
+  [StoreVersionError, 'STORE_VERSION'],
+  [MigrationChecksumError, 'MIGRATION_CHECKSUM'],
+  [MigrationLockTimeoutError, 'MIGRATION_LOCK_TIMEOUT'],
 ];
 for (const [cls, code] of CATALOGUE) registerError(cls, code);

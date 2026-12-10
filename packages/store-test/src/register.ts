@@ -5,12 +5,12 @@ import { makeEnv, newId, type GroupRun, type TestEnv } from './harness.js';
 import type { ConformanceOptions, ConformanceReport, RunnerHooks, StoreHandle } from './types.js';
 
 /** Options with every default applied. */
-export type ResolvedOptions = Required<Omit<ConformanceOptions, 'runner' | 'core' | 'report'>> & { runner: RunnerHooks } & Pick<
+export type ResolvedOptions = Required<Omit<ConformanceOptions, 'runner' | 'core' | 'report' | 'externalTransactions'>> & { runner: RunnerHooks } & Pick<
   ConformanceOptions,
-  'core' | 'report'
+  'core' | 'report' | 'externalTransactions'
 >;
 
-export const GATED_SKIPS = ['transactions', 'skipLocked', 'notify', 'durable', 'shared'].map((f) => `capabilities:${f}`);
+export const GATED_SKIPS = ['transactions', 'skipLocked', 'notify', 'durable', 'shared', 'events', 'changeFeed', 'listIds', 'externalTransaction'].map((f) => `capabilities:${f}`);
 const DEFAULT_TIMEOUT_MS = 120_000;
 
 /**
@@ -38,9 +38,10 @@ export class ReportCollector {
   started = 0;
   /** Groups whose store could not be created or opened; each counts as one failure, and their tests are not counted. */
   readonly brokenGroups: string[] = [];
-  skip(group: string, gate?: string): void {
+  /** A skipped test; one gated by a missing flag lists `capabilities:<flag>`, whatever group it is in. */
+  skip(gate?: string): void {
     this.skipped++;
-    if (group === 'capabilities' && gate) this.skippedGroups.add(`capabilities:${gate}`);
+    if (gate) this.skippedGroups.add(`capabilities:${gate}`);
   }
   /** Failures for the report: failed tests, tests that never finished, and groups that could not start. */
   failures(): number {
@@ -110,7 +111,7 @@ function registerGroup(opts: ResolvedOptions, group: ConformanceGroup, collector
         const gate = skipReason(group, o, run, opts, skipped);
         if (gate !== false) {
           // a gate is recorded only when the flag was needed and missing; the "flag is false" variants skip when it is set
-          collector.skip(group.name, o.requires ? (gate ?? undefined) : undefined);
+          collector.skip(o.requires ? (gate ?? undefined) : undefined);
           markSkipped(args[0]);
           return;
         }
@@ -139,6 +140,7 @@ const pick = (o: ResolvedOptions) => ({
   iterations: o.iterations,
   timeScale: o.timeScale,
   core: o.core,
+  externalTransactions: o.externalTransactions,
 });
 
 /** `false` to run; else the capability that gated it (`null` when the whole group is skipped). */

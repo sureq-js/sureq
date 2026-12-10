@@ -181,7 +181,7 @@ describe('memstore (shell)', () => {
     for (const m of methods) expect(m[3]!.trim(), m[1]).toMatch(/^return this\.#run\(/);
   });
 
-  it('memstore: exposes exactly the contract methods plus subscribe', () => {
+  it('memstore: exposes exactly the contract methods plus subscribe, subscribeEvents and changedSince', () => {
     const own = Object.getOwnPropertyNames(MemoryStore.prototype).filter((n) => !['constructor', 'dump', 'unsafeMutate'].includes(n));
     const contract: Array<keyof Store> = [
       'open', 'close', 'now', 'add', 'claim', 'renew', 'complete', 'fail', 'release', 'sweep', 'cancel', 'remove', 'update', 'get',
@@ -189,7 +189,7 @@ describe('memstore (shell)', () => {
       'registerWorker', 'heartbeatWorker', 'unregisterWorker', 'listWorkers', 'purgeWorkers', 'ensureNamespaceMeta', 'getNamespaceMeta',
       'putSchedule', 'getSchedule', 'listSchedules', 'deleteSchedule', 'listDueSchedules', 'fireSchedule',
     ];
-    expect(own.sort()).toEqual([...contract, 'subscribe'].sort());
+    expect(own.sort()).toEqual([...contract, 'subscribe', 'subscribeEvents', 'changedSince'].sort());
     expect(new MemoryStore().capabilities.notify).toBe(true);
   });
 

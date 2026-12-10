@@ -10,7 +10,7 @@ Node.js 22 or later. Install with `npm ci` at the repository root; it installs e
 | --- | --- |
 | `npm run build` | Build the published packages |
 | `npm run typecheck` | Type-check every workspace |
-| `npm run lint` | ESLint, plus the runtime-neutrality check on the source |
+| `npm run lint` | ESLint, the runtime-neutrality check on the source, and the Postgres migrations lint |
 | `npm test` | Unit and integration tests |
 | `npm run test:types` | Type-level tests of the public API |
 | `npm run test:dist` | Tests against the built ESM and CommonJS output |
@@ -31,7 +31,8 @@ Run `npm test`, `npm run lint`, `npm run typecheck` and `npm run check:pkg` befo
   `SUREQ_SKIP_PREPUSH=1` skips it in an emergency; CI still runs on GitHub.
 - **On a pull request:** CI runs every job, except for a pull request that changes only documentation
   (`user-docs/`, `docs-site/`, `skills/`, `brand/` or `*.md` files), which runs the unit tests alone, since they check
-  the docs against the code. The `ci` job reports the result as one check, and it is the check `main` requires. A new
+  the docs against the code. The API reports under `etc/` and the Postgres migrations and permissions page, whose
+  `GRANT` script a Postgres test runs, count as code. The `ci` job reports the result as one check, and it is the check `main` requires. A new
   push to a pull request cancels its run that is still going.
 
 ## Skipped tests
@@ -56,12 +57,43 @@ Some tests are reported as skipped on purpose:
 - **What is committed.** Source, tests, config, scripts and each package's `CHANGELOG.md` are committed; every
   user-visible change gets a line in the changelog of the package it changes. Planning documents are kept outside the
   repository.
+- **Migrations.** A Postgres migration is a new file under `packages/postgres/src/migrations/sql/`; an applied file
+  is never edited, because its checksum is recorded. Its leading comment lines carry the header: `-- sureq:additive`
+  for a migration pods of the previous release can run on, `-- sureq:breaking` for one they cannot, and
+  `-- sureq:no-transaction` for statements Postgres refuses inside a transaction, such as `CREATE INDEX CONCURRENTLY`.
+  Migrations are expand-only: new tables, nullable columns or columns with a default, and indexes. `npm run lint`
+  refuses `DROP`, `RENAME`, a column type change, `SET NOT NULL` and `ADD COLUMN ... NOT NULL` without `DEFAULT`, in
+  plain statements and in `DO` blocks, and refuses a file with neither header; the build refuses one too. A
+  `no-transaction` file cannot use dollar quotes (`$$` or `$tag$`): it is split into statements at each `;` that ends
+  a line. `-- sureq:breaking` is allowed only in a
+  major release of `@sureq/postgres`.
+
+## Store contract versioning
+
+The store contract (`Store`, `StoreCapabilities`, the request and record types, and `SqlExecutor`) is frozen at
+`contractVersion` 1. Stores written against it keep working with every 1.x core, so a change to the contract follows
+these rules:
+
+- **Add only what an existing store can leave out.** A new method or request field is either gated by a new
+  capability flag (core reads a flag a store's capabilities object lacks as `false`, and degrades or throws
+  `CapabilityError` without it), emulated by core from existing methods when the store lacks a native version, or
+  carried in a reserved field that stores already store and return unchanged.
+- **No new required method or required capability flag in 1.x.** The flags a store must declare stay the ones it
+  must declare today; every flag added since is optional.
+- **`contractVersion` changes only in a major release.** Changing a method's meaning, removing a method, making an
+  optional field required or tightening a rule is breaking: it needs a major core version and a new
+  `contractVersion`, and core may accept the old and new versions side by side for a deprecation period.
+- **Stores reject unknown fields.** A request or `NewJob` field a store does not know is refused with
+  `StoreRequestError`, never ignored, so a store cannot silently drop a field core relies on. The conformance suite
+  checks it.
+
+A contract change comes with a conformance test in `@sureq/store-test`, gated by its flag when it is optional.
 
 ## Releases
 
 Each package under `packages/` is versioned and published on its own. A change to `@sureq/core` does not republish
-`@sureq/store-test` or a store adapter: their `@sureq/core` peer range (`^1.0.1`) already accepts a newer compatible
-core.
+`@sureq/store-test` or a store adapter: their `@sureq/core` peer range (`^1.1.0` today) already accepts a newer
+compatible core.
 
 1. Bump `version` in that package's `package.json` (and, for core, `SUREQ_VERSION` and the agent skill's
    `metadata.version`, which tests keep equal to it). Move its changelog's notes under `## <version> - <date>`.

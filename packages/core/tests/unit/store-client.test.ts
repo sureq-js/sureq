@@ -97,6 +97,30 @@ describe('StoreClient', () => {
     expect(flaky.calls.filter((x) => x.op === 'open')).toHaveLength(2);
   });
 
+  it('contract: a failed re-open for a new publish setting is never an unhandled rejection and the next open retries it', async () => {
+    const raw = new MemoryStore();
+    let fail = false;
+    const flaky = spyStore(raw, { open: (opts) => (fail ? Promise.reject(new Error('down')) : raw.open(opts)) });
+    const c = clientFor(flaky.store);
+    await c.open();
+    const unhandled: unknown[] = [];
+    const onUnhandled = (e: unknown) => void unhandled.push(e);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      fail = true;
+      // Opened with publish true; the first queue of a new generation wants false: the store is re-opened at once.
+      c.configureEvents(false, 'q');
+      await new Promise((r) => setTimeout(r, 10));
+      expect(unhandled).toEqual([]);
+      fail = false;
+      await expect(c.open()).resolves.toBeUndefined();
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+    const opens = flaky.calls.filter((x) => x.op === 'open').map((x) => x.args[0]);
+    expect(opens).toEqual([{ publish: true, podId: c.podId }, { publish: false, podId: c.podId }, { publish: false, podId: c.podId }]);
+  });
+
   it('contract: queue closes only a store it created', async () => {
     const owned = spyStore(new MemoryStore());
     const c = clientFor(owned.store);
@@ -119,5 +143,24 @@ describe('StoreClient', () => {
     await s.close();
     await s.close();
     expect(shared.calls.filter((x) => x.op === 'close')).toHaveLength(0);
+  });
+
+  it('contract: an event subscription that never answers times out like an unreachable store', async () => {
+    vi.useFakeTimers();
+    try {
+      const inner = new MemoryStore();
+      const { store } = spyStore(inner, { subscribeEvents: () => new Promise(() => {}) });
+      const q = new Queue('q', { store, logger: silent, storeCallTimeout: 500, reconnect: { initialDelay: 60_000, maxDelay: 60_000 } });
+      const client = q.internals.client;
+      const sub = client.subscribeEvents(SCOPE, { onEvent: () => {}, onStatus: () => {} });
+      const failed = sub.catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(await failed).toBeInstanceOf(StoreUnavailableError);
+      expect(client.state).toBe('reconnecting');
+      vi.useRealTimers();
+      await q.close({ timeoutMs: 0 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

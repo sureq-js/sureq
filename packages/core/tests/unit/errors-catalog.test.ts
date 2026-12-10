@@ -5,6 +5,8 @@ import { devDocsRoot, hasDevDocs } from '../helpers/dev-docs.js';
 import * as ns from '../../src/index.js';
 import {
   SureQError,
+  JobFailedError,
+  FinishedTimeoutError,
   errorCatalogue,
   PayloadTooLargeError,
   ResultTooLargeError,
@@ -29,6 +31,7 @@ import {
   StoreContractVersionError,
   StoreNotReadyError,
   CapabilityError,
+  InvalidTransactionError,
   LeaseLostError,
   JobTimeoutError,
   JobCancelledError,
@@ -48,6 +51,9 @@ import {
   QueueObliteratingError,
   QueueNotIdleError,
   UnsupportedRuntimeError,
+  StoreVersionError,
+  MigrationChecksumError,
+  MigrationLockTimeoutError,
 } from '../../src/index.js';
 
 const root = resolve(import.meta.dirname, '../..');
@@ -56,10 +62,11 @@ const EXPECTED_CODES = [
   'RESULT_TOO_LARGE', 'INVALID_JOB_STATE', 'QUEUE_CLOSED', 'WORKER_CLOSED', 'UNRECOVERABLE', 'BACKOFF_STRATEGY_ERROR',
   'RETRY_IF_ERROR', 'STORE_ERROR', 'STORE_UNAVAILABLE', 'LISTENER_ERROR', 'STORE_FORMAT_UNSUPPORTED',
   'DUPLICATE_HANDLER', 'BULK_ADD_FAILED', 'INTERNAL_ERROR',
-  'STORE_BAD_REQUEST', 'STORE_CONTRACT_VERSION', 'UNSUPPORTED_CAPABILITY', 'STORE_NOT_READY', 'LEASE_LOST', 'JOB_TIMEOUT',
-  'JOB_CANCELLED', 'SHUTDOWN', 'JOB_STALLED', 'POISON_PILL', 'DUPLICATE_JOB', 'MERGE_CONFLICT', 'INVALID_MERGE_RESULT',
+  'STORE_BAD_REQUEST', 'STORE_CONTRACT_VERSION', 'UNSUPPORTED_CAPABILITY', 'INVALID_TRANSACTION', 'STORE_NOT_READY', 'LEASE_LOST', 'JOB_TIMEOUT',
+  'JOB_CANCELLED', 'JOB_FAILED', 'FINISHED_TIMEOUT', 'SHUTDOWN', 'JOB_STALLED', 'POISON_PILL', 'DUPLICATE_JOB', 'MERGE_CONFLICT', 'INVALID_MERGE_RESULT',
   'JOB_NOT_FOUND', 'JOB_REJECTED', 'FILTER_ERROR', 'ALREADY_SETTLED', 'BATCH_RESULT_MISMATCH', 'SCHEDULE_NOT_FOUND',
   'SCHEDULE_CONFLICT', 'QUEUE_OBLITERATING', 'QUEUE_NOT_IDLE', 'UNSUPPORTED_RUNTIME',
+  'STORE_VERSION', 'MIGRATION_CHECKSUM', 'MIGRATION_LOCK_TIMEOUT',
 ];
 
 const srcFiles = (dir: string): string[] =>
@@ -86,8 +93,8 @@ describe('errors (catalogue)', () => {
     expect(Object.keys(errorCatalogue).sort()).toEqual([...EXPECTED_CODES].sort());
   });
 
-  it('errors: the catalogue lists 42 codes and an unsupported runtime is not retryable', () => {
-    expect(Object.keys(errorCatalogue)).toHaveLength(42);
+  it('errors: the catalogue lists 48 codes and an unsupported runtime is not retryable', () => {
+    expect(Object.keys(errorCatalogue)).toHaveLength(48);
     const e = new UnsupportedRuntimeError();
     expect(e.code).toBe('UNSUPPORTED_RUNTIME');
     expect(e.message).toBe('SureQ requires Node.js; this runtime is not supported');
@@ -119,6 +126,25 @@ describe('errors (catalogue)', () => {
     const f = new StoreFormatError({ reason: 'too-new', found: 2, supported: 1, recordKind: 'job', recordId: 'x' });
     expect([f.reason, f.found, f.supported, f.recordKind, f.recordId]).toEqual(['too-new', 2, 1, 'job', 'x']);
     expect(f.toJSON().details).toEqual({ reason: 'too-new', found: 2, supported: 1, recordKind: 'job', recordId: 'x' });
+  });
+
+  it('errors: the version and migration errors carry their code and fields', () => {
+    const v = new StoreVersionError('too old', { found: '9.6', minimum: '12' });
+    expect([v.code, v.found, v.minimum, v.operation, v.retryable]).toEqual(['STORE_VERSION', '9.6', '12', 'open', false]);
+    expect(v).toBeInstanceOf(StoreError);
+    expect(isStoreError(v)).toBe(true);
+    expect(v.toJSON().details).toMatchObject({ found: '9.6', minimum: '12' });
+    const c = new MigrationChecksumError({ version: 3 });
+    expect([c.code, c.version]).toEqual(['MIGRATION_CHECKSUM', 3]);
+    expect(c).toBeInstanceOf(SureQError);
+    expect(c).not.toBeInstanceOf(StoreError);
+    expect(c.toJSON().details).toEqual({ version: 3 });
+    const l = new MigrationLockTimeoutError({ waitedMs: 5000 });
+    expect([l.code, l.waitedMs]).toEqual(['MIGRATION_LOCK_TIMEOUT', 5000]);
+    expect(l).toBeInstanceOf(SureQError);
+    expect(l.toJSON().details).toEqual({ waitedMs: 5000 });
+    const s = new StoreFormatError({ reason: 'missing', found: null, supported: 1, recordKind: 'schema' });
+    expect(s.recordKind).toBe('schema');
   });
 
   it('errors: StoreUnavailableError is a StoreError with retryable true', () => {
@@ -204,9 +230,12 @@ function sampleArgs(cls: typeof SureQError): unknown[] {
     [StoreContractVersionError, [{ core: [1, 1], store: 2 }]],
     [StoreNotReadyError, ['m', { timeoutMs: 5 }]],
     [CapabilityError, ['transactions']],
+    [InvalidTransactionError, [{ reason: 'no-transaction' }]],
     [LeaseLostError, [{ jobId: 'SECRET-12345', token: 1, reason: 'expired' }]],
     [JobTimeoutError, [{ jobId: 'SECRET-12345', attempt: 1, timeoutMs: 1, graceMs: 1, abandoned: false }]],
     [JobCancelledError, [{ jobId: 'SECRET-12345' }]],
+    [JobFailedError, [{ jobId: 'SECRET-12345', error: { v: 1, name: 'Error', message: 'm' } }]],
+    [FinishedTimeoutError, [{ jobId: 'SECRET-12345', timeoutMs: 1, state: null }]],
     [PoisonPillError, [{ jobId: 'SECRET-12345', crashCount: 3, maxCrashes: 3 }]],
     [DuplicateJobError, [{ jobId: 'SECRET-12345', existingState: 'waiting', by: 'id' }]],
     [MergeConflictError, [{ jobId: 'SECRET-12345' }]],
@@ -220,6 +249,9 @@ function sampleArgs(cls: typeof SureQError): unknown[] {
     [ScheduleConflictError, [{ key: 'SECRET-12345' }]],
     [QueueObliteratingError, [{ queue: 'q' }]],
     [QueueNotIdleError, [{ queue: 'q', active: 2 }]],
+    [StoreVersionError, ['m', { found: '9.6', minimum: '12' }]],
+    [MigrationChecksumError, [{ version: 3 }]],
+    [MigrationLockTimeoutError, [{ waitedMs: 5000 }]],
   ]);
   for (const c of [SureQError, SerializationError, DeserializationError, QueueClosedError, WorkerClosedError, InternalError, UnrecoverableError, RetryIfError, ShutdownError, StalledJobError, UnsupportedRuntimeError]) {
     table.set(c, ['m']);

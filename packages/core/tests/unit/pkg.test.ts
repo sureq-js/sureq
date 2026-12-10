@@ -22,6 +22,11 @@ const NAMES: Record<string, readonly string[]> = { '.': PUBLIC_NAMES, './produce
 const subpaths = Object.entries(pkg['exports'] as Record<string, Entry | string>)
   .filter((e): e is [string, Entry] => e[0] !== './package.json')
   .map(([key, entry]) => ({ key, entry, esm: join(root, entry.import.default), cjs: join(root, entry.require.default) }));
+/** The tarball check from the shared package-check script. */
+const checkPkg = async () =>
+  (await import(pathToFileURL(join(repoRoot, 'scripts/check-pkg.mjs')).href)) as {
+    packProblems: (paths: string[], pkg: { bin?: string | Record<string, string> }) => string[];
+  };
 const names = (key: string): string[] => {
   expect(NAMES[key], `public names of ${key}`).toBeDefined();
   return [...NAMES[key]!].sort();
@@ -107,14 +112,29 @@ describe('pkg', () => {
     expect(out.trim().split('\n')).toEqual(Array(4).fill('ERR_PACKAGE_PATH_NOT_EXPORTED'));
   }, 30_000);
 
-  it('pkg: pack contents are limited to dist, README, LICENSE, package.json', () => {
+  it('pkg: pack contents are limited to dist, README, LICENSE, CHANGELOG, package.json', async () => {
     const [report] = JSON.parse(execFileSync('npm', ['pack', '--dry-run', '--json'], { cwd: root, encoding: 'utf8' })) as Array<{
       files: Array<{ path: string }>;
     }>;
     const paths = report!.files.map((f) => f.path);
     expect(paths).toContain('package.json');
-    for (const p of paths) expect(['package.json', 'README.md', 'LICENSE'].includes(p) || p.startsWith('dist/')).toBe(true);
+    for (const p of paths) expect(['package.json', 'README.md', 'LICENSE', 'CHANGELOG.md'].includes(p) || p.startsWith('dist/'), p).toBe(true);
+    const { packProblems } = await checkPkg();
+    expect(packProblems(paths, pkg as { bin?: string })).toEqual([]);
   }, 30_000);
+
+  it('pkg: the package check rejects stray files, missing top-level files and unpacked bins', async () => {
+    const { packProblems } = await checkPkg();
+    const base = ['package.json', 'README.md', 'LICENSE', 'dist/index.js'];
+    expect(packProblems([...base, 'CHANGELOG.md', 'dist/bin.js'], { bin: { x: './dist/bin.js' } })).toEqual([]);
+    expect(packProblems([...base, 'src/index.ts', 'tests/a.test.ts', 'docs/x.md'], {})).toEqual([
+      'unexpected file in tarball: src/index.ts',
+      'unexpected file in tarball: tests/a.test.ts',
+      'unexpected file in tarball: docs/x.md',
+    ]);
+    expect(packProblems(['package.json', 'dist/index.js'], {})).toEqual(['missing from tarball: README.md', 'missing from tarball: LICENSE']);
+    expect(packProblems(base, { bin: './dist/cli.js' })).toEqual(['bin not in tarball: dist/cli.js']);
+  });
 
   it('pkg: no source uses an API newer than Node 22.0 without a fallback', () => {
     const deny = ['Promise.try', 'RegExp.escape', 'Iterator.from', 'Float16Array', '.union(', '.intersection(', '.difference(', '.symmetricDifference('];

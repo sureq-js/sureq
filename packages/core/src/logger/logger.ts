@@ -71,8 +71,9 @@ const NOOP: Logger = { debug() {}, info() {}, warn() {}, error() {} };
  */
 export function createLogger(opt: Logger | false | undefined, level?: LogLevel): Logger {
   if (opt === false) return NOOP;
-  const target = opt ?? consoleLogger({ level: level ?? 'warn' });
-  const issues: ConfigIssue[] = LEVELS.filter((m) => typeof (target as unknown as Record<string, unknown>)[m] !== 'function').map((m) => ({
+  // null is not "unset": it is refused below like any other non-logger
+  const target = opt === undefined ? consoleLogger({ level: level ?? 'warn' }) : opt;
+  const issues: ConfigIssue[] = LEVELS.filter((m) => typeof (target as unknown as Record<string, unknown> | null)?.[m] !== 'function').map((m) => ({
     path: `logger.${m}`,
     code: 'invalid_type',
     message: 'expected function',

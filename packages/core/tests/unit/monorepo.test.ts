@@ -26,8 +26,21 @@ describe('monorepo', () => {
     }
   });
 
+  it('pkg: the root test scripts leave the Postgres store out; test:postgres runs it, and build and the API and package checks include it', () => {
+    const scripts = readJson('package.json')['scripts'];
+    for (const s of ['test', 'test:conformance', 'test:stress', 'test:gates', 'coverage']) {
+      expect(scripts[s], s).not.toMatch(/--workspaces|@sureq\/postgres/);
+    }
+    expect(scripts['test:postgres']).toBe('npm test -w @sureq/postgres && npm run test:conformance -w @sureq/postgres');
+    expect(scripts['build']).toContain('-w @sureq/postgres');
+    expect(scripts['api:check']).toContain('packages/postgres/api-extractor.json');
+    expect(scripts['check:pkg']).toContain('--workspaces');
+    // the package's own stress script runs the stress group of its conformance file
+    expect(readJson('packages/postgres/package.json')['scripts']['test:stress']).toBe('vitest run tests/conformance.test.ts -t "stress: "');
+  });
+
   it('pkg: test:gates runs the stress suite at 100k+ jobs across many pods, then chaos and shutdown', () => {
-    expect(readJson('package.json')['scripts']['test:gates']).toBe('npm run test:gates --workspaces --if-present');
+    expect(readJson('package.json')['scripts']['test:gates']).toBe('npm run test:gates -w @sureq/core -w @sureq/store-test -w store-template --if-present');
     const core = readJson('packages/core/package.json')['scripts'];
     const size = (key: string) => Number(new RegExp(`\\b${key}=(\\d+)`).exec(core['test:stress'])?.[1]);
     expect(size('SUREQ_STRESS_JOBS')).toBeGreaterThanOrEqual(100_000);
@@ -40,7 +53,7 @@ describe('monorepo', () => {
     expect(kit['test:stress']).toContain('tests/memory-store.test.ts');
   });
 
-  it.each(['core', 'store-test'])(
+  it.each(['core', 'store-test', 'postgres'])(
     'pkg: every package has the same shape (type module, sideEffects false, engines, exports, files dist, no runtime dependencies): %s',
     (dir) => {
       const p = readJson(`packages/${dir}/package.json`);
@@ -49,7 +62,7 @@ describe('monorepo', () => {
       expect(p['type']).toBe('module');
       expect(p['sideEffects']).toBe(false);
       expect(p['engines'].node).toBe('>=22');
-      expect(p['files']).toEqual(['dist']);
+      expect(p['files']).toEqual(['dist', 'CHANGELOG.md']);
       expect(p['dependencies'] ?? {}).toEqual({});
       expect(p['exports']['.'].import.types).toBe('./dist/index.d.ts');
       expect(p['exports']['.'].require.types).toBe('./dist/index.d.cts');
@@ -72,5 +85,13 @@ describe('monorepo', () => {
       expect(p['dependencies'] ?? {}, dir).toEqual({});
     }
     expect(readJson('examples/store-template/package.json')['private']).toBe(true);
+  });
+  it('pkg: the store template asks for the same core as the conformance kit it is tested with', () => {
+    const kit = readJson('packages/store-test/package.json')['peerDependencies']['@sureq/core'];
+    const template = readJson('examples/store-template/package.json');
+    expect(template['peerDependencies']['@sureq/core']).toBe(kit);
+    for (const [name, range] of Object.entries((template['devDependencies'] ?? {}) as Record<string, string>)) {
+      if (name.startsWith('@sureq/')) expect(range === '*' || range === kit, `${name} ${range}`).toBe(true);
+    }
   });
 });

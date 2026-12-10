@@ -164,7 +164,7 @@ describe('memstore (release, repeats, tombstones)', () => {
     const [a] = (await store.claim(SCOPE, claimReq())).jobs;
     const before = store.dump();
     for (const over of [
-      { reason: 'bogus' }, { reason: 'snooze' }, { started: true }, { refundAttempt: undefined }, { handlerStarted: 'yes' },
+      { reason: 'bogus' }, { reason: 'Snooze' }, { started: true }, { refundAttempt: undefined }, { handlerStarted: 'yes' },
       { delayMs: -1 }, { delayMs: 1.5 }, { delayMs: Number.MAX_SAFE_INTEGER - 999 },
     ]) {
       await expect(store.release(SCOPE, rel('a', a!.token, over) as never), JSON.stringify(over)).rejects.toBeInstanceOf(StoreRequestError);

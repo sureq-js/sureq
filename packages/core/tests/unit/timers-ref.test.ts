@@ -51,6 +51,15 @@ describe('runtime: timers and the process', { timeout: 60_000 }, () => {
     expect(r).toEqual({ out: 'queue 0\nworker 2\n', status: 0, signal: null });
   });
 
+  it('runtime: a pending job.finished() keeps the process alive until it settles', () => {
+    const r = child(`
+      const q = new Queue('q', { logger: silent });
+      const { job } = await q.add({});
+      await job.finished({ timeoutMs: 300 }).catch((e) => console.log(e.code));
+      await q.close();`);
+    expect(r).toEqual({ out: 'FINISHED_TIMEOUT\n', status: 0, signal: null });
+  });
+
   it('runtime: a pending add with a never-settling filter keeps the process alive until the filter timeout', () => {
     const r = child(`
       const q = new Queue('q', { logger: silent, filter: () => new Promise(() => {}), filterTimeoutMs: 300 });

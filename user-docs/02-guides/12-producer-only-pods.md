@@ -48,9 +48,21 @@ workers seen by the producer 1
 
 - Import `Producer` from `@sureq/core/producer`. That entry loads none of the worker, sweeper or scheduler code, so it starts fast and stays small.
 - A producer needs a `store`. Give it the store your worker pods use, and the same queue name and `namespace`.
-- It runs no timers. After each call nothing is left running, so a frozen serverless function costs nothing between calls.
+- It runs no timers of its own. After each call nothing is left running, so a frozen serverless function costs nothing between calls.
+- It can wait for a job's outcome with `job.finished()` and watch it with `job.on`, on the jobs it adds and reads. See [Waiting for results](18-waiting-for-results.md). While a call is pending, it holds a timer, and nothing is left running once it settles.
 - It can still read, cancel, redrive, clean and pause, and create schedules. Schedules fire on the worker pods.
 - `close()` only marks the producer closed. The store you passed in stays open, so close it yourself.
+
+## Add and wait
+
+An API pod can add a job and wait for a worker pod to finish it:
+
+```ts
+const { job } = await producer.add({ to: 'ada@example.com' })
+const result = await job.finished({ timeoutMs: 30_000 })
+```
+
+Always pass `timeoutMs` here. The call rejects `FinishedTimeoutError` when it passes, and the job keeps running. The full pattern, with the errors mapped to responses, is in [Waiting for results](18-waiting-for-results.md). A producer takes `events: { finishedPollMs }` too.
 
 ## Common questions
 

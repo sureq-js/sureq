@@ -43,7 +43,7 @@ export const poisonGroup: ConformanceGroup = {
       const [a, b] = await Promise.all([env.store.sweep(s, sweepReq()), env.store.sweep(s, sweepReq())]);
       assert.equal(a.swept.length + b.swept.length, 1);
       assert.equal((await get(env, s, job.id)).crashCount, 1);
-    });
+    }, { fakeClock: true });
 
     t.test('poison: sweep fails with attempts error when maxAttempts is used up first', async (env) => {
       const s = env.scope();

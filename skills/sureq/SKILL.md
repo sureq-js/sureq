@@ -2,7 +2,7 @@
 name: sureq
 description: Use when building or changing a SureQ job queue in Node.js or TypeScript - adding a queue, a job or a worker, background work, retries, delays, priorities, schedules, dead letters, graceful shutdown, or a custom SureQ store.
 metadata:
-  version: 1.0.3
+  version: 1.1.0
 ---
 
 # SureQ
@@ -50,7 +50,7 @@ Each line follows [Going to production](https://github.com/sureq-js/sureq/blob/m
 - Keep job data small and set `maxPayloadBytes` and `maxResultBytes`, because a bad caller then fails fast. See [Going to production](https://github.com/sureq-js/sureq/blob/main/user-docs/02-guides/16-going-to-production.md#checklist).
 - Make handlers safe to run twice and pass `job.idempotencyKey` to outside APIs, because a job can run again after a crash or a lost lease. See [Going to production](https://github.com/sureq-js/sureq/blob/main/user-docs/02-guides/16-going-to-production.md#checklist).
 - Check how long finished jobs and dead letters are kept, and decide who redrives dead letters, because nobody else will. See [Going to production](https://github.com/sureq-js/sureq/blob/main/user-docs/02-guides/16-going-to-production.md#checklist).
-- Pin SureQ and your store adapter together and read the CHANGELOG before you upgrade, because the store contract is experimental until 1.1. See [Going to production](https://github.com/sureq-js/sureq/blob/main/user-docs/02-guides/16-going-to-production.md#checklist).
+- Read the CHANGELOG and run your store's migrations before you roll pods when you upgrade, never after: new pods refuse an older schema. See [Going to production](https://github.com/sureq-js/sureq/blob/main/user-docs/02-guides/16-going-to-production.md#checklist).
 
 ## Mistakes to avoid
 
@@ -58,6 +58,9 @@ Each line follows [Going to production](https://github.com/sureq-js/sureq/blob/m
 - Do not share the in-memory store across processes, because each process gets its own copy and the other process never sees the jobs.
 - Do not create a `Queue` per request, because a queue with no `store` makes its own in-memory store, so jobs added to it never reach your worker; create the queue once at start-up and reuse it.
 - Do not leave out the `error` listener, because store and listener failures are reported as `error` events.
+- Do not treat `queue.cluster` events as the record of what happened, because they are hints that carry no job data and can be late or missed; read the job with `getJob`, and read again on `resync`.
+- Do not call `job.finished()` in a request path without `timeoutMs`, because it has no default and waits as long as the job takes; a timeout rejects `FinishedTimeoutError` and does not cancel the job. Keep finished jobs longer than the longest wait, or a waiter rejects `JobNotFoundError`. See [Waiting for results](https://github.com/sureq-js/sureq/blob/main/user-docs/02-guides/18-waiting-for-results.md).
+- Do not pass a `pg` pool as `transaction`, or send your own queries on the client while an add is in flight: pass the client that ran `BEGIN`, and `await` each add, because a pool fails with `InvalidTransactionError` and an interleaved query can be undone with a failed add. A job is durable only when you commit. See [Adding jobs inside your own transaction](https://github.com/sureq-js/sureq/blob/main/user-docs/02-guides/19-transactional-enqueue.md).
 - Do not call `close()` without `await`, because the process can exit before running jobs finish or are released.
 - Do not give job data or results a `Date`, `Map`, `Set` or class instance and expect it back, because jobs are stored as JSON and handlers read `job.data` as `Jsonify<D>`: a `Date` arrives as its ISO string and a `Map` or `Set` as `{}`; send dates as ISO strings or epoch ms and read them with `new Date(...)`, and use arrays or plain objects instead.
 - Do not pass a bare number as a job's `keep` value, because it is refused on a job (only `0`, meaning none, is accepted); `keep` is per outcome, so write `keep: { completed: '1d' }` or `keep: { completed: { age: 1000 } }`.

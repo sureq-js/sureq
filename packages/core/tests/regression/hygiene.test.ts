@@ -79,7 +79,7 @@ describe('repository hygiene', () => {
 
   it('repo: published packages name the GitHub repository, and their READMEs link only to files in it', () => {
     const REPO = 'https://github.com/sureq-js/sureq';
-    for (const pkg of ['core', 'store-test']) {
+    for (const pkg of ['core', 'store-test', 'postgres']) {
       const json = JSON.parse(read(`packages/${pkg}/package.json`)) as Record<string, unknown>;
       expect(json.repository, pkg).toEqual({ type: 'git', url: `git+${REPO}.git`, directory: `packages/${pkg}` });
       expect(json.bugs, pkg).toEqual({ url: `${REPO}/issues` });
@@ -94,7 +94,7 @@ describe('repository hygiene', () => {
 
   it('repo: every public declaration and member has a doc comment, so editors show it on hover', () => {
     // api:check keeps the reports equal to the built types, so a member added without /** */ shows up here as "(undocumented)".
-    for (const report of ['etc/core.api.md', 'etc/core-producer.api.md', 'etc/store-test.api.md']) {
+    for (const report of ['etc/core.api.md', 'etc/core-producer.api.md', 'etc/store-test.api.md', 'etc/postgres.api.md']) {
       const text = read(report);
       expect(text, report).not.toBe('');
       const lines = text.split('\n');
@@ -153,6 +153,8 @@ describe('repository hygiene', () => {
       expect(code(['README.md'], '')).toBe('code=true');
       // the api-extractor reports under etc/ are checked by api:check, so they are not documentation
       expect(code(['etc/core.api.md'])).toBe('code=true');
+      // the Postgres permissions page holds the GRANT statements the runtime-role test runs
+      expect(code(['user-docs/04-stores/05-postgres-migrations-and-permissions.md'])).toBe('code=true');
       // a rename out of the source counts the deleted path too
       expect(run(['user-docs/foo.md'], { RENAMED_FROM: 'packages/core/src/foo.ts' })).toMatchObject({ status: 0, output: 'code=true' });
       // a git failure fails the step instead of passing as documentation-only
@@ -163,11 +165,11 @@ describe('repository hygiene', () => {
       rmSync(dir, { recursive: true, force: true });
     }
     // the heavy jobs follow the detection; docs runs otherwise; ci needs them all and always reports
-    for (const job of ['test', 'conformance', 'stress', 'types']) {
+    for (const job of ['test', 'conformance', 'stress', 'types', 'postgres']) {
       expect(yml, job).toMatch(new RegExp(`^  ${job}:\\n    needs: changes\\n    if: needs\\.changes\\.outputs\\.code == 'true'$`, 'm'));
     }
     expect(yml).toMatch(/^  docs:\n    needs: changes\n    if: needs\.changes\.outputs\.code == 'false'$/m);
-    expect(yml).toMatch(/^  ci:\n    if: always\(\)\n    needs: \[changes, docs, test, conformance, stress, types\]$/m);
+    expect(yml).toMatch(/^  ci:\n    if: always\(\)\n    needs: \[changes, docs, test, conformance, stress, types, postgres\]$/m);
     // every other job is in ci's needs, so a job added later is part of the one required check
     const jobs = [...(yml.split(/^jobs:\n/m)[1] ?? '').matchAll(/^ {2}([a-z][\w-]*):$/gm)].map((m) => m[1]!).filter((j) => j !== 'ci');
     const needs = /^  ci:\n(?: {4}.*\n)*? {4}needs: \[(.*)\]$/m.exec(yml)?.[1]?.split(/,\s*/) ?? [];

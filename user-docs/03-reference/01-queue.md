@@ -34,8 +34,9 @@ Every key of `QueueOptions`. Options marked "worker default" are the defaults fo
 |---|---|---|---|
 | `store` | `Store` | a private in-memory store | Where jobs live. Pass one store to share it between queues. |
 | `namespace` | `string` | `'default'` | Keeps apps or environments apart in one store. 1 to 64 characters from `A-Z a-z 0-9 _ . -`. |
-| `storeCallTimeout` | `Duration` | `'30s'` | Longest one store call may take. A late call fails with a retryable `StoreUnavailableError`. At least 1 ms. The first queue on a store object sets it for that store. |
+| `storeCallTimeout` | `Duration` | `'30s'` | Longest one store call may take. It caps each store call an `add` makes, not the whole `add`. A late call fails with a retryable `StoreUnavailableError`, and a write past the limit may still commit. At least 1 ms. The first queue on a store object sets it for that store. |
 | `reconnect` | `ReconnectOptions` | see [reconnect](#reconnect) | How the store is probed while it is unreachable. |
+| `events` | `EventsOptions` | see [events](#events) | Cluster events: publishing this pod's job changes and listening to other pods'. |
 | `onDisconnected` | `'reject' \| 'wait'` | `'reject'` | What `add` does while the store is unreachable: fail at once, or wait in a buffer. |
 | `maxWait` | `Duration` | `'10s'` | Longest an `add` waits for the store in `'wait'` mode. |
 | `maxBufferedAdds` | `number` | `1000` | Most adds waiting for the store in `'wait'` mode. An `addBulk` counts as one. |
@@ -45,6 +46,7 @@ new Queue('emails', { store: new MemoryStore() })
 new Queue('emails', { namespace: 'shop' })
 new Queue('emails', { storeCallTimeout: '10s' })
 new Queue('emails', { reconnect: { initialDelay: 200, maxDelay: '1m' } })
+new Queue('emails', { events: { publish: false } })
 new Queue('emails', { onDisconnected: 'wait' })
 new Queue('emails', { onDisconnected: 'wait', maxWait: '30s' })
 new Queue('emails', { onDisconnected: 'wait', maxBufferedAdds: 5000 })
@@ -58,7 +60,7 @@ new Queue('emails', { onDisconnected: 'wait', maxBufferedAdds: 5000 })
 | `id` | `(data: D) => string` | none: a UUIDv7 per job | Makes the job id from the data, for adds without their own `id`. Must be synchronous. |
 | `onDuplicate` | `DuplicateRule<D>` | `'ignore'` | What `add` does when the id is taken. See [Job options](02-job-options.md#duplicates). |
 | `uniqueWhile` | `'pending' \| 'retained'` | `'pending'` | How long a job holds its id. See [Job options](02-job-options.md#duplicates). |
-| `order` | `'fifo' \| 'lifo'` | `'fifo'` | Claim order among jobs of equal priority. |
+| `order` | `'fifo' \| 'lifo'` | `'fifo'` | Claim order among jobs of equal priority. Under `'lifo'` a job's `first` has no effect: the newest job already runs first. |
 | `filter` | `FilterFn<D>` | none | Checks every add before it is stored. A rejection throws `JobRejectedError`. |
 | `filterTimeoutMs` | `number` | `5000` | Longest the filter may take, in ms. Past it the add fails with `FilterError`. |
 | `maxPayloadBytes` | `number` | `1048576` (1 MiB) | Largest job data, in UTF-8 bytes of its JSON. A larger add throws `PayloadTooLargeError`. |
@@ -125,7 +127,7 @@ All polling options are worker defaults. See [Worker options](04-worker-options.
 | Name | Type | Default | Meaning |
 |---|---|---|---|
 | `pollMin` | `Duration` | `100` ms | Shortest wait between claims. |
-| `pollMax` | `Duration` | `'5s'` | Longest wait while idle. |
+| `pollMax` | `Duration` | `'5s'` | Longest wait while idle. At least `pollMin`, the default included: `new Queue` refuses a `pollMin` above it. |
 | `pollFactor` | `number` | `2` | Growth of the wait after each empty claim. Above 1. |
 | `pollJitter` | `number` | `0.2` | Random spread of each wait, 0 to 1. |
 | `notify` | `boolean` | `true` | Wake on the store's change notifications, when the store has them. |
@@ -142,7 +144,7 @@ new Queue('emails', { notify: false })
 
 | Name | Type | Default | Meaning |
 |---|---|---|---|
-| `logger` | `Logger \| false` | console at `warn` | Where log lines go. `false` turns logging off. See [Logging](12-logging.md). |
+| `logger` | `Logger \| false` | console at `warn` | Where log lines go. `false` turns logging off. `null` is an `InvalidOptionError`. See [Logging](12-logging.md). |
 
 ```ts
 new Queue('emails', { logger: consoleLogger({ level: 'info' }) })
@@ -154,7 +156,7 @@ new Queue('emails', { logger: consoleLogger({ level: 'info' }) })
 |---|---|---|---|
 | `history` | `boolean \| { maxRecordsPerJob?: number }` | on, 50 records per job | One record per attempt. `false` writes none. See [history](#history). |
 | `deadLetter` | `boolean \| { warnAbove?: number \| false; keep?: Keep }` | on | Keep jobs that failed for good as dead letters. See [deadLetter](#deadletter). |
-| `retention` | `RetentionOptions` | see [retention](#retention) | How long finished jobs are kept. |
+| `retention` | `RetentionOptions` | see [retention](#retention) | How long finished jobs are kept. `null` is an `InvalidOptionError`; leave it out for the defaults. |
 
 ```ts
 new Queue('emails', { history: { maxRecordsPerJob: 10 } })
@@ -194,6 +196,25 @@ new Queue('emails', { reconnect: { factor: 3 } })
 new Queue('emails', { reconnect: { jitter: 0 } })
 ```
 
+### events
+
+`EventsOptions`. `publish` is one setting per store object: the first queue or producer on it sets it, and a later one that gives another value throws `InvalidOptionError` (path `events.publish`) until the last one closes. This check holds on every store, also one that does not support events: two queues with different `events.publish` on one store object throw even there, though the store publishes nothing either way. See [Cluster events](../02-guides/17-cluster-events.md).
+
+| Name | Type | Default | Meaning |
+|---|---|---|---|
+| `publish` | `boolean` | `true` | Tell other pods about this pod's job changes. |
+| `subscribe` | `boolean \| 'auto'` | `'auto'` | Listen to other pods' job changes. `'auto'` follows what the store offers. |
+| `pollIntervalMs` | `Duration` | `2000` | How often a store without live events is asked for changes. At least 250 ms. One value per store object and queue name: the first queue sets it (to `2000` when it leaves it out), and a producer sets it only when it gives it. It holds until the last queue or producer on that store closes. |
+| `progressThrottleMs` | `Duration` | `1000` | Least time between two progress events of one job. |
+| `finishedPollMs` | `Duration` | not set | How often `job.finished()` re-reads a job it waits for. At least 250 ms. Not set: 10 s while live events flow, else 1 s. |
+
+```ts
+new Queue('emails', { events: { publish: false } })
+new Queue('emails', { events: { subscribe: false } })
+new Queue('emails', { events: { pollIntervalMs: '500ms' } })
+new Queue('emails', { events: { progressThrottleMs: '5s' } })
+```
+
 ### history
 
 | Name | Type | Default | Meaning |
@@ -222,7 +243,7 @@ new Queue('emails', { deadLetter: { keep: { age: '30d' } } })
 
 ### retention
 
-`RetentionOptions`. Cleanup runs on pods that run a worker, from the worker's sweep: a pass starts at a sweep tick once `interval` has passed, so an `interval` shorter than the worker's `sweepInterval` runs once per sweep.
+`RetentionOptions`. Cleanup runs on pods that run a worker, from the worker's sweep: a pass starts at a sweep tick once `interval` has passed, so an `interval` shorter than the worker's `sweepInterval` runs once per sweep. The first pass runs at the first sweep tick, whatever `interval` is.
 
 | Name | Type | Default | Meaning |
 |---|---|---|---|
@@ -233,7 +254,7 @@ new Queue('emails', { deadLetter: { keep: { age: '30d' } } })
 | `interval` | `Duration` | `'60s'` | How often the cleanup pass runs, at most once per worker `sweepInterval`. |
 | `pageSize` | `number` | `500` | Jobs deleted per store call, 1 to 5000. |
 | `resultGrace` | `Duration` | `'30s'` | How long a "keep none" job stays readable. `0` deletes it as it finishes. A count (`n` or `{ count }`) also spares jobs finished within it, so a burst can stay above the count for this long. |
-| `retainedAge` | `Duration` | `'7d'` | Age kept for jobs added with `uniqueWhile: 'retained'` when no rule gives one. |
+| `retainedAge` | `Duration` | `'7d'` | Age kept for jobs added with `uniqueWhile: 'retained'` when no rule gives one. Keep none and counts are not ages: such jobs skip those rules and are kept for `retainedAge`. |
 
 ```ts
 new Queue('emails', { retention: { completed: 100 } })
@@ -255,7 +276,7 @@ A `Keep` is one of:
 | a number `n` | keep the newest `n` (jobs finished within `resultGrace` are not counted out) |
 | `{ count?, age? }` | remove a job when either limit is hit |
 
-The policy is chosen when the job finishes: the job's own `keep`, then `byName[name]`, then the queue's, then the default. Setting `retention.failed` to keep none while dead letters are on is an `InvalidOptionError`.
+The policy is chosen when the job finishes: the job's own `keep`, then `byName[name]`, then the queue's, then the default. Setting `retention.failed`, or `failed` in `byName`, to keep none while dead letters are on is an `InvalidOptionError`.
 
 ### scheduler
 
@@ -289,9 +310,10 @@ const { job, added, duplicate } = await queue.add({ to: 'ada@example.com' }, { d
 const outcomes = await queue.addBulk([{ data: { to: 'ada@example.com' } }, { data: { to: 'alan@example.com' }, opts: { priority: 5 } }], { atomic: true })
 ```
 
-- `add` options are listed in [Job options](02-job-options.md).
+- `add` options are listed in [Job options](02-job-options.md). With `transaction`, the add runs in your database transaction: see [Adding jobs inside your own transaction](../02-guides/19-transactional-enqueue.md).
 - `AddResult` is `{ job, added, duplicate? }`. `added` is `false` when the id was taken; `duplicate` is then `{ action, existingState, by }`.
 - `addBulk` takes `{ data, opts? }` items. Each `BulkOutcome` is `{ ok: true, job, added, duplicate? }` or `{ ok: false, error }`, in input order.
+- `BulkOptions.transaction`: add every job inside this database transaction, as `add` does with `transaction`. An item that carries `transaction` in its own `opts` refuses the whole call with `InvalidOptionError` at `items[i].opts.transaction`. Needs a store that declares `externalTransaction`. See [Adding jobs inside your own transaction](../02-guides/19-transactional-enqueue.md).
 - `BulkOptions.atomic` (default `false`): with `true`, one refused input refuses the whole call with `BulkAddError` (its `index` names the input) and nothing is stored. Only a write whose outcome is unknown, or a merge into an already stored job that fails after the write, can leave inputs stored; read the ids in `jobIds` back with `getJob` to see which. A store without `transactions` throws `CapabilityError`.
 
 ### Running jobs
@@ -441,6 +463,7 @@ const workers = await queue.getWorkers({ includeStale: true })
 ```
 
 - `ready` resolves once the store is open and answers. It rejects with `StoreNotReadyError` after `timeoutMs` (default `'30s'`).
+- With cluster listeners (or `events.subscribe: true`), `ready` also waits until they hear events: the subscription is connected, or the queue has fallen back to polling. This counts against the same `timeoutMs`.
 - `health` never rejects. Its store check is bounded by `timeoutMs` (default `2000`).
 - `getWorkers` lists live workers of this queue from every pod; `includeStale` (default `false`) adds the ones not heard from.
 - Details: [Health and metrics](11-health-and-metrics.md).
@@ -480,8 +503,9 @@ await queue.close({ timeoutMs: 10_000 })
 | `name` | `string` | The queue name. |
 | `namespace` | `string` | The namespace. |
 | `closed` | `boolean` | `true` once the queue is closed. |
-| `connectionState` | `ConnectionState` | `'connected'`, `'reconnecting'` or `'closed'`. |
+| `connectionState` | `ConnectionState` | `'connected'`, `'reconnecting'` or `'closed'`. It shows SureQ's connection to the store. It does not notice a store your app closed itself; `health().store.state` does. |
 | `formatVersion` | `number` | The stored record format this release writes (`1` in this release). |
+| `cluster` | `QueueCluster` | Events from every pod on this queue. See [Events: cluster events](06-events.md#cluster-events). |
 
 ```ts
 console.log(queue.name, queue.namespace, queue.closed, queue.connectionState, queue.formatVersion)
@@ -505,6 +529,7 @@ mail.process({ welcome: async (job) => job.data.to.includes('@'), digest: async 
 - `NameMap` is `Record<string, { data: unknown; result?: unknown }>`. `NameData<N, K>` and `NameResult<N, K>` read one name's types.
 - `HandlerMap<N>` is the object `process` takes: one optional handler per name.
 - A job name is 1 to 128 characters from `A-Z a-z 0-9 . _ : / -`.
+- On such a queue `add` without a `name` compiles only when the queue declares the unnamed jobs' data type as its first type argument, `new Queue<Ping, void, Names>(…)`. Those jobs run on `process(handler)`; a queue whose first type argument stays `unknown` refuses them, since no handler of its would run them.
 
 ## QueueClient
 

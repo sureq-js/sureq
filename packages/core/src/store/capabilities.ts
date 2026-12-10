@@ -28,9 +28,16 @@ export interface StoreCapabilities {
   readonly audit: boolean;
   /** Reserved for a later release; leave it `false`. */
   readonly metricsHistory: boolean;
-  /** Reserved for a later release; leave it `false`. */
+  /**
+   * The store implements `changedSince`, the change feed core polls for cluster events when it cannot push them. Core
+   * reads the flag as `false` when the store has no `changedSince` method.
+   */
   readonly changeFeed: boolean;
-  /** Reserved for a later release; leave it `false`. */
+  /**
+   * `add` can run on a caller-supplied SQL transaction handle (`add(scope, jobs, { transaction })`), inserting inside the
+   * caller's own transaction; see the store contract docs. It needs `transactions` too. Without it, a `transaction` on
+   * `add` is refused.
+   */
   readonly externalTransaction: boolean;
   /** Reserved for a later release; leave it `false`. */
   readonly migrations: boolean;
@@ -42,6 +49,16 @@ export interface StoreCapabilities {
   readonly deadlines: boolean;
   /** Reserved for a later release; leave it `false`. */
   readonly queueRecords: boolean;
+  /**
+   * `list(scope, { ids })` reads the current records of up to `MAX_LIST_IDS` ids in one call. A store written before this flag existed may leave it out, and core then reads it as `false`;
+   * `defineCapabilities` always sets it, so the object it returns has a boolean here.
+   */
+  readonly listIds?: boolean;
+  /**
+   * The store implements `subscribeEvents`. A store written before this flag existed may leave it out, and core then reads it
+   * as `false`; `defineCapabilities` always sets it, so the object it returns has a boolean here.
+   */
+  readonly events?: boolean;
   /** `maxIdBytes`: longest job id in UTF-8 bytes (default 255, at least 36). `maxClaimLimit`: most jobs one `claim` returns (default 1000). */
   readonly limits: { readonly maxIdBytes: number; readonly maxClaimLimit: number };
 }
@@ -54,6 +71,8 @@ const FLAGS = [
   'archive', 'audit', 'metricsHistory', 'changeFeed', 'externalTransaction', 'migrations', 'singleNode', 'patch', 'deadlines',
   'queueRecords',
 ] as const;
+/** Flags added after the first release: a store may leave them out, and core reads a missing one as `false`. */
+export const LATER_FLAGS = ['listIds', 'events'] as const;
 const DEFAULT_MAX_ID_BYTES = 255;
 const DEFAULT_MAX_CLAIM_LIMIT = 1000;
 const MIN_MAX_ID_BYTES = 36;
@@ -73,6 +92,9 @@ function issuesOf(value: unknown, mustBeFrozen: boolean): ConfigIssue[] {
     for (const flag of FLAGS) {
       if (value[flag] === undefined) add(flag, 'missing_option', `${flag} is required`);
       else if (typeof value[flag] !== 'boolean') add(flag, 'invalid_type', `${flag} must be a boolean`);
+    }
+    for (const flag of LATER_FLAGS) {
+      if (value[flag] !== undefined && typeof value[flag] !== 'boolean') add(flag, 'invalid_type', `${flag} must be a boolean`);
     }
     const limits = value['limits'];
     if (!isObject(limits)) {
@@ -111,13 +133,22 @@ export function validateCapabilities(value: unknown, scope: string): StoreCapabi
   return value as StoreCapabilities;
 }
 
+/** What core reads: a frozen copy in which every later flag the store left out is `false` and every other value is kept. */
+export type ReadCapabilities = StoreCapabilities & { readonly listIds: boolean; readonly events: boolean };
+
+export function readCapabilities(c: StoreCapabilities): ReadCapabilities {
+  const draft: Record<string, unknown> = { ...c };
+  for (const flag of LATER_FLAGS) if (draft[flag] === undefined) draft[flag] = false;
+  return Object.freeze(draft) as unknown as ReadCapabilities;
+}
+
 /** Build a store's capabilities: missing flags are false, limits default, and the result is deeply frozen. */
-export function defineCapabilities(c: CapabilitiesInput): StoreCapabilities {
+export function defineCapabilities(c: CapabilitiesInput): StoreCapabilities & { readonly listIds: boolean; readonly events: boolean } {
   const src: Record<string, unknown> = isObject(c) ? c : {};
   // Only a left-out value is defaulted; anything given, `null` included, goes to `check` as it is.
   const orDefault = (v: unknown, fallback: unknown): unknown => (v === undefined ? fallback : v);
   const draft: Record<string, unknown> = {};
-  for (const flag of FLAGS) draft[flag] = orDefault(src[flag], false);
+  for (const flag of [...FLAGS, ...LATER_FLAGS]) draft[flag] = orDefault(src[flag], false);
   const given = src['limits'];
   if (given === undefined || isObject(given)) {
     const limits: Record<string, unknown> = {};
@@ -127,5 +158,5 @@ export function defineCapabilities(c: CapabilitiesInput): StoreCapabilities {
     draft['limits'] = given; // not an object: `check` reports it
   }
   check(isObject(c) ? draft : c, 'defineCapabilities', false);
-  return Object.freeze(draft) as unknown as StoreCapabilities;
+  return Object.freeze(draft) as unknown as StoreCapabilities & { readonly listIds: boolean; readonly events: boolean };
 }

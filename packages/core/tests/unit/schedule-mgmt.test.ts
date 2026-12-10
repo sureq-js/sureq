@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { InvalidOptionError, QueueClosedError, ScheduleNotFoundError } from '../../src/errors/catalog.js';
 import { Queue } from '../../src/queue/queue.js';
 import { MemoryStore } from '../../src/store/memory/memory-store.js';
-import type { FireScheduleRequest, Scope } from '../../src/store/contract.js';
+import type { FireScheduleBatchRequest, FireScheduleRequest, Scope } from '../../src/store/contract.js';
 import { useFakeTime } from '../helpers/fake-time.js';
 import { silent } from '../helpers/harness.js';
 import { poll } from '../helpers/poll.js';
@@ -299,7 +299,7 @@ describe('schedule management while firing', () => {
       const inFire = new Promise<void>((r) => (entered = r));
       const gate = new Promise<void>((r) => (open = r));
       const ref: { raw?: MemoryStore } = {};
-      const f = firing(1, { fireSchedule: async (s: Scope, r: FireScheduleRequest) => {
+      const f = firing(1, { fireSchedule: async (s: Scope, r: FireScheduleRequest | FireScheduleBatchRequest) => {
         entered();
         await gate;
         return ref.raw!.fireSchedule(s, r);

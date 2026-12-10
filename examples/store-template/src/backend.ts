@@ -56,6 +56,8 @@ export interface ScheduleScan {
   afterKey?: string;
   dueAtMost?: number;
   paused?: false;
+  /** `false` leaves out schedules that have ended (`endedReason` set); `true` keeps only those. */
+  ended?: boolean;
   order?: 'key' | 'nextRunAt';
   limit?: number;
 }
@@ -353,11 +355,12 @@ export class ToyBackend implements TemplateBackend {
         undo.push(() => void schedules.set(key, before));
         redo.push(['unsched', scopeKey(scope), key]);
       },
-      scanSchedules: (scope, { afterKey, dueAtMost, paused, order = 'key', limit }) =>
+      scanSchedules: (scope, { afterKey, dueAtMost, paused, ended, order = 'key', limit }) =>
         [...this.#data(scope).schedules.values()]
           .filter((rec) => afterKey === undefined || rec.key > afterKey)
           .filter((rec) => dueAtMost === undefined || rec.nextRunAt <= dueAtMost || rec.queuedTicks.length > 0)
           .filter((rec) => paused === undefined || !rec.paused)
+          .filter((rec) => ended === undefined || ((rec.endedReason ?? null) !== null) === ended)
           .sort((a, b) => (order === 'nextRunAt' && a.nextRunAt !== b.nextRunAt ? a.nextRunAt - b.nextRunAt : a.key < b.key ? -1 : 1))
           .slice(0, limit)
           .map((rec) => structuredClone(rec)),

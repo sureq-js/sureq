@@ -37,7 +37,7 @@ console.log(JSON.stringify(new JobNotFoundError({ jobId: 'a' })))
 
 ## Catalogue
 
-`errorCatalogue` maps each code to its class. It has 42 entries.
+`errorCatalogue` maps each code to its class. It has 48 entries.
 
 ```ts
 import { errorCatalogue } from '@sureq/core'
@@ -57,7 +57,7 @@ const ErrorClass = errorCatalogue['JOB_NOT_FOUND'] // JobNotFoundError
 | `DeserializationError` | `DESERIALIZATION_FAILED` | A job's stored data, result or error is not valid JSON, for example after a store adapter bug or a hand edit in the database. Reading the job (`getJob`, `getJobs` and the like) throws it. A worker that claims such a job fails it for good with this error, without running the handler and without retries, so it becomes a dead letter with reason `unrecoverable`; a batch worker leaves it out of the batch. The failed job shows `data: null`. `details` has `jobId` and `field` (`'data'` or `'result'`). The message never quotes the stored text. | Fix or remove the stored record, then redrive the job if it should run. |
 | `PayloadTooLargeError` | `PAYLOAD_TOO_LARGE` | Job data (or a schedule template's data) is over `maxPayloadBytes`, or a progress value is over its limit. `field` is `'data'` or `'progress'`; `size`, `limit` and `queue` say by how much. | Send a smaller payload, such as an id to look up, or raise the limit. |
 | `ResultTooLargeError` | `RESULT_TOO_LARGE` | A handler returned a result over `maxResultBytes`. The attempt fails with it. | Return less, or store the result elsewhere and return a reference. |
-| `QueueClosedError` | `QUEUE_CLOSED` | `add`, `process`, `cancel` or another call on a queue or producer that is closing or closed. | Make the call before `close()`, or create a new queue. |
+| `QueueClosedError` | `QUEUE_CLOSED` | `add`, `process`, `cancel`, `job.finished()`, `job.on()` or another call on a queue or producer that is closing or closed. A pending `job.finished()` rejects with it when its queue or producer closes. | Make the call before `close()`, or create a new queue. |
 | `WorkerClosedError` | `WORKER_CLOSED` | `run`, `pause` or `resume` on a worker that is closing or closed. | Start a new worker with `queue.process`. |
 | `DuplicateHandlerError` | `DUPLICATE_HANDLER` | `process` with a handler for a job name that another running worker of this queue object already handles. `jobName` names it. | Use one worker per job name, or close the old worker first. |
 | `UnsupportedRuntimeError` | `UNSUPPORTED_RUNTIME` | A `Queue` or `Producer` was made on a runtime without Node's `process`. Importing SureQ does not throw, and the Node version is not checked. | Run on Node.js 22 or newer. |
@@ -73,7 +73,8 @@ const ErrorClass = errorCatalogue['JOB_NOT_FOUND'] // JobNotFoundError
 | `JobRejectedError` | `JOB_REJECTED` | The queue `filter` rejected the add. `reason`, `reasonCode` and `operation` (`'add'`, `'replace'`, `'merge'` or `'schedule'`) come from the verdict; the filter's own details are under `details.details`. | Expected for bad input. Fix the data or show the reason to the caller. |
 | `FilterError` | `FILTER_ERROR` | The queue `filter` threw, returned something that is not a verdict, or ran past `filterTimeoutMs` (`timedOut: true`). The add is refused. | Fix the filter. A timed-out add may be retried. |
 | `BulkAddError` | `BULK_ADD_FAILED` | An `addBulk` with `atomic: true` refused an input (`index`), or an `addBulk` write ended with an unknown outcome. `jobIds` lists the ids it sent. | With an `index`, fix that input. Otherwise read `jobIds` back with `getJob` before you retry. |
-| `CapabilityError` | `UNSUPPORTED_CAPABILITY` | A call needs a store feature the store does not declare, such as `addBulk` with `atomic: true` on a store without `transactions`. `capability` names it. | Drop the option, or use a store that has the feature. |
+| `CapabilityError` | `UNSUPPORTED_CAPABILITY` | A call needs a store feature the store does not declare, such as `addBulk` with `atomic: true` on a store without `transactions`, or an add with `transaction` on a store without `externalTransaction`. `capability` names it. | Drop the option, or use a store that has the feature. |
+| `InvalidTransactionError` | `INVALID_TRANSACTION` | The `transaction` of an add cannot carry it. `reason` is `'foreign-transaction'` (the handle is on another database, or does not see the store's schema) or `'no-transaction'` (the handle is not inside a transaction, as with a `pool`). `retryable` and `outcomeUnknown` are `false`: nothing was written. | Pass the client that ran `BEGIN`, taken from the store's database. See [Adding jobs inside your own transaction](../02-guides/19-transactional-enqueue.md). |
 
 ### Running jobs
 
@@ -85,7 +86,9 @@ These usually reach you as `ctx.signal.reason`, as the `error` of a `failed` or 
 | `PoisonPillError` | `POISON_PILL` | A job's lease expired `maxCrashes` times (its worker kept crashing or hanging). The job fails for good; `crashCount` and `maxCrashes` say why. A subclass of `UnrecoverableError`. | Find what crashes the worker on this job, then redrive it. |
 | `StalledJobError` | `JOB_STALLED` | A job's lease expired and it had no attempts left. The sweeper fails the job with this error. | Check why the worker stopped; raise `leaseDuration` for long jobs. |
 | `JobTimeoutError` | `JOB_TIMEOUT` | A handler ran past its `timeout`. `ctx.signal` aborts with it; past `timeoutGrace` the attempt fails with it (`abandoned: true`). | Honour `ctx.signal`, or raise `timeout`. |
-| `JobCancelledError` | `JOB_CANCELLED` | The running job was cancelled. `ctx.signal` aborts with it and the attempt's outcome is discarded. | Stop work when `ctx.signal` aborts. |
+| `JobCancelledError` | `JOB_CANCELLED` | The running job was cancelled. `ctx.signal` aborts with it and the attempt's outcome is discarded. `job.finished()` of a cancelled job rejects with it. | Stop work when `ctx.signal` aborts. |
+| `JobFailedError` | `JOB_FAILED` | `job.finished()` found the job failed (dead-lettered included). `jobId` and `error` (the stored error) say which; `cause` is the error rebuilt. | Handle the failure, or redrive the job. |
+| `FinishedTimeoutError` | `FINISHED_TIMEOUT` | `job.finished({ timeoutMs })` waited that long and the job had not finished. `state` is the state the call last read, which can be up to one `finishedPollMs` period old. The job is not cancelled. | Wait longer, or check why the job is stuck. |
 | `LeaseLostError` | `LEASE_LOST` | This worker no longer holds the job's lease: it `'expired'`, was `'superseded'` by a newer claim, or the job is `'not-active'`. `ctx.signal` aborts with it and none of the worker's writes land. | Stop work. Another worker may run the job again. |
 | `ShutdownError` | `SHUTDOWN` | The worker is shutting down and its shutdown timeout passed. `ctx.signal` aborts with it and the job is released. | Stop work. The job runs again later. |
 | `BackoffStrategyError` | `BACKOFF_STRATEGY_ERROR` | A backoff strategy is unknown, threw, or returned a bad value (`reason`). Reported through the `error` event; the default backoff is used instead. | Fix the strategy. |
@@ -97,7 +100,7 @@ These usually reach you as `ctx.signal.reason`, as the `error` of a `failed` or 
 
 | Class | Code | When thrown | What to do |
 |---|---|---|---|
-| `JobNotFoundError` | `JOB_NOT_FOUND` | `cancel` (or `job.cancel()`) of an unknown id, or `job.retry()` of a job that was removed. `jobId` names it. | Treat the job as gone. |
+| `JobNotFoundError` | `JOB_NOT_FOUND` | `cancel` (or `job.cancel()`) of an unknown id, `job.retry()` of a job that was removed, or `job.finished()` when no record of the job is left (removed, or its id now held by a later job). `jobId` names it. | Treat the job as gone. |
 | `InvalidJobStateError` | `INVALID_JOB_STATE` | A call not allowed in the job's state, such as `remove` of an active job or `job.retry()` of a job that is not failed. `jobId` and `state` say which. | Wait for the job to finish, or cancel it first. |
 | `ScheduleNotFoundError` | `SCHEDULE_NOT_FOUND` | `pauseSchedule`, `resumeSchedule` or `nextRuns` of an unknown key. `key` names it. | Create it with `upsertSchedule`, or check the key. |
 | `ScheduleConflictError` | `SCHEDULE_CONFLICT` | A schedule kept changing under other writers while this call tried to write it. `key` names it. | Retry the call. |
@@ -113,12 +116,22 @@ These usually reach you as `ctx.signal.reason`, as the `error` of a `failed` or 
 
 | Class | Code | When thrown | What to do |
 |---|---|---|---|
-| `StoreError` | `STORE_ERROR` | A store call failed. The base class of the store errors below. `operation`, `retryable` and `outcomeUnknown` describe it. | Retry when `retryable`. When `outcomeUnknown`, read the job back before you retry a write. |
+| `StoreError` | `STORE_ERROR` | A store call failed. The base class of the store errors below. `operation`, `retryable` and `outcomeUnknown` describe it. | Retry when `retryable`. When `outcomeUnknown`, read the job back before you retry a write. A retryable one from an add with `transaction` (a deadlock, a serialization failure, or your statement or lock timeout): roll back and run your whole transaction again. |
 | `StoreUnavailableError` | `STORE_UNAVAILABLE` | The store could not be reached, or a call ran past `storeCallTimeout`. Any non-SureQ error a store throws becomes this, with the original as `cause`. Always `retryable`. | Retry later. The queue reconnects by itself. |
 | `StoreRequestError` | `STORE_BAD_REQUEST` | The store refused a malformed request, or a call before `open` or after `close`. Never retryable. | Fix the call. In a store adapter, this is the error for bad input. |
 | `StoreContractVersionError` | `STORE_CONTRACT_VERSION` | The store implements a contract version this core does not accept. `core` lists the versions accepted; `store` is the store's. | Use a store adapter built for this SureQ release. |
-| `StoreNotReadyError` | `STORE_NOT_READY` | `ready()` timed out before the store opened and answered. Retryable. | Check the store, then call `ready()` again. |
-| `StoreFormatError` | `STORE_FORMAT_UNSUPPORTED` | A stored record, or the namespace's format record, was written in a format this release cannot read. `reason` is `'too-new'`, `'too-old'` or `'missing'`; `recordKind` is `'job'`, `'attempt'`, `'schedule'`, `'settings'` or `'meta'`. | Deploy a release that reads the store's format. |
+| `StoreNotReadyError` | `STORE_NOT_READY` | `ready()` timed out before the store opened and answered, or before its cluster listeners could start hearing events. Retryable. | Check the store and its event channel (for Postgres, the listening connection), then call `ready()` again. |
+| `StoreFormatError` | `STORE_FORMAT_UNSUPPORTED` | A stored record, or the namespace's format record, was written in a format this release cannot read. `reason` is `'too-new'`, `'too-old'` or `'missing'`; `recordKind` is `'job'`, `'attempt'`, `'schedule'`, `'settings'`, `'meta'` or `'schema'` (a database store's schema: missing, older than the release needs, or migrated past what it reads). | Deploy a release that reads the store's format. For `'schema'`, run the store's migrations, or deploy a release that reads the schema. |
+| `StoreVersionError` | `STORE_VERSION` | The store's `open()` found a database server older than the oldest version the store supports, such as Postgres 14 for `@sureq/postgres`. `found` is the server's version, `minimum` the oldest supported. A `StoreError`, never retryable. | Upgrade the database server. |
+
+### Migrations
+
+A database store's migration tools throw these, never a queue.
+
+| Class | Code | When thrown | What to do |
+|---|---|---|---|
+| `MigrationChecksumError` | `MIGRATION_CHECKSUM` | `migrate()` found an applied migration that differs from the file this build ships: the database was changed by hand or by another release. `version` names the migration. | Never edit an applied migration. Restore it, or run the release that applied it. |
+| `MigrationLockTimeoutError` | `MIGRATION_LOCK_TIMEOUT` | `migrate()` waited longer than `lockTimeoutMs` for the migration lock, because another process is migrating. Nothing was changed. `waitedMs` is how long it waited. | Try again later, or raise `lockTimeoutMs`. |
 
 ### Events
 
@@ -162,6 +175,9 @@ Each class also has its fields as properties.
 | `StoreError` and subclasses | `operation`, `retryable`, `outcomeUnknown`, `jobId?`, `jobIds?` |
 | `StoreContractVersionError` | `core`, `store` |
 | `StoreFormatError` | `reason` (`FormatReason`), `found`, `supported`, `recordKind` (`RecordKind`), `recordId?`, `storeFormat?`, `minReadable?`, `maxReadable?`, `sureqVersion?` |
+| `StoreVersionError` | `found`, `minimum` |
+| `MigrationChecksumError` | `version` |
+| `MigrationLockTimeoutError` | `waitedMs` |
 | `ListenerError` | `event` |
 | `DuplicateHandlerError` | `jobName` |
 | `BulkAddError` | `jobIds`, `index?` |
@@ -169,6 +185,8 @@ Each class also has its fields as properties.
 | `LeaseLostError` | `jobId`, `token`, `reason` |
 | `JobTimeoutError` | `jobId`, `attempt`, `timeoutMs`, `graceMs`, `abandoned` |
 | `JobCancelledError` | `jobId` |
+| `JobFailedError` | `jobId`, `error` (`SerializedError`) |
+| `FinishedTimeoutError` | `jobId`, `timeoutMs`, `state` (`JobState \| null`) |
 | `PoisonPillError` | `jobId`, `crashCount`, `maxCrashes` |
 | `DuplicateJobError` | `jobId`, `existingState`, `by`, `reason?` |
 | `MergeConflictError` | `jobId` |
@@ -212,6 +230,22 @@ Errors are stored as a `SerializedError` (see [Job and context](07-job-and-conte
 | `deserializeError(s)` | `Error` | Builds a plain `Error` (or `AggregateError`) with the stored name, message, code, stack, cause and fields. Never throws. It never rebuilds a SureQ class, so `instanceof` and `isSureQError` are `false`; check `code`. |
 
 `SerializeOptions` is `{ maxErrorBytes: number; storeStacks: boolean }`, the same meaning as the queue options of those names.
+
+`serializeError` always applies these caps, and sets `truncated` when `name`, `code`, a field name or the cause depth is cut:
+
+- `name` and a string `code` are cut to 128 characters, and the name of an own field to 64.
+- A `cause` chain stops after 5 levels; the rest becomes one `Truncated` entry.
+- An own field nests 3 levels; anything deeper is `'[Object]'` or `'[Array]'`.
+
+A result larger than `maxErrorBytes` is then cut in this order, and the cutting stops as soon as it fits:
+
+1. Each error keeps its first 32 fields, and a string in a field is cut to 1024 characters.
+2. A stack is cut to 8192 characters.
+3. An `AggregateError` keeps its first 10 inner errors.
+4. All fields are dropped.
+5. A message is cut to 2048 characters.
+6. Stacks are cut to fit. Then, from the innermost error outwards, each error loses its `cause` and all its inner errors at once.
+7. The root message is cut to fit, then the `code`, then the `name`.
 
 ```ts
 const stored = serializeError(new Error('smtp down'), { maxErrorBytes: 16_384, storeStacks: false })

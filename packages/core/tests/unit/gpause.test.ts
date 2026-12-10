@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { QueueClosedError } from '../../src/errors/catalog.js';
+import { QueueClosedError, StoreError } from '../../src/errors/catalog.js';
 import type { QueueOptions } from '../../src/queue/options.js';
 import { Queue } from '../../src/queue/queue.js';
 import type { Store } from '../../src/store/contract.js';
@@ -240,6 +240,23 @@ describe('gpause: global pause', () => {
     await b.close({ timeoutMs: 50 });
     expect(performance.now() - t0).toBeLessThan(1000);
     expect(errors).not.toHaveBeenCalled();
+  });
+
+  it('gpause: a pause check that fails with a retryable store error is waited out; any other failure is reported', async () => {
+    const run = async (failure: StoreError) => {
+      const spy = spyStore(new MemoryStore(), { isPaused: () => Promise.reject(failure) });
+      const q = new Queue('g', { store: spy.store, logger: silent, notify: false, ...poll(POLL) });
+      queues.push(q);
+      const errors = vi.fn();
+      q.on('error', errors);
+      q.process(() => {});
+      await q.pause();
+      await vi.waitFor(() => expect(spy.calls.filter((c) => c.op === 'isPaused').length).toBeGreaterThan(0));
+      await sleep(POLL * 3);
+      return errors;
+    };
+    expect(await run(new StoreError('conflict', { operation: 'isPaused', retryable: true, outcomeUnknown: false }))).not.toHaveBeenCalled();
+    expect(await run(new StoreError('broken', { operation: 'isPaused', retryable: false, outcomeUnknown: false }))).toHaveBeenCalled();
   });
 
   it('gpause: getCounts blocked equals waiting while paused', async () => {

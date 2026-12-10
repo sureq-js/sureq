@@ -4,31 +4,32 @@ import { defineCapabilities } from '../capabilities.js';
 import {
   STORE_CONTRACT_VERSION, type AddOutcome, type Store, type CancelRequest, type CancelResult, type ClaimRequest, type ClaimResult,
   type CleanRequest, type CleanResult, type CompleteRequest, type DeadLetterReason, type CompleteResult, type DeleteScheduleRequest, type DeleteScheduleResult,
-  type EnsureNamespaceMetaRequest, type EnsureNamespaceMetaResult, type FailRequest, type FailResult, type FireScheduleRequest,
+  type EnsureNamespaceMetaRequest, type EnsureNamespaceMetaResult, type FailRequest, type FailResult, type FireScheduleBatchRequest, type FireScheduleRequest,
   type FireScheduleResult, type GetAttemptsRequest, type GetAttemptsResult, type HeartbeatWorkerRequest, type JobCounts, type JobRecord,
-  type JobState, type ListDueSchedulesResult, type RetentionDirective, type ListRequest, type ListSchedulesRequest, type ListSchedulesResult,
+  type JobState, type ListDueSchedulesResult, type RetentionDirective, type ListByIdsRequest, type ListRequest, type ListSchedulesRequest, type ListSchedulesResult,
   type ListWorkersResult, type NamespaceScope, type NewJob, type ObliterateRequest, type ObliterateResult, type PutScheduleRequest,
   type PutScheduleResult, type RedriveOutcome, type RedriveRequest, type RegisterWorkerRequest, type RegisterWorkerResult,
   type ReleaseRequest, type ReleaseResult, type RemoveResult, type RenewRequest, type RenewResult, type ScheduleRecord, type Scope,
-  type SetProgressRequest, type SetProgressResult, type StatsResult, type StoreMeta, type StoredAttempt, type SweepRequest, type SweepResult,
-  type SweptJob, type UpdateRequest, type UpdateResult,
+  type SetProgressRequest, type SetProgressResult, type StatsResult, type StoreEvent, type StoreEventHandlers, type StoreOpenOptions, type StoreMeta, type StoredAttempt, type SweepRequest, type SweepResult,
+  type ChangedSinceRequest, type ChangedSinceResult, type SweptJob, type UpdateRequest, type UpdateResult,
 } from '../contract.js';
 import { cleansDeadLetters, selectClean } from './admin.js';
 import { RecordMap, applyReplace, findHolder, releaseHold, supersede, takeOrSkipHold, unsupersede, type DedupState } from './dedup.js';
 import { fence, type FinalKind, type Verdict } from './fence.js';
 import { closeAttempt, closeOpenAttempt, noteRenew, openAttempt, type AttemptEnd, type HistoryExt } from './history.js';
+import { MemoryChangeLog, MemoryEventBus, progressText } from './events.js';
 import { checkStamp } from './format.js';
 import type { FaultHooks, StoreOp, StoreSnapshot, Tombstone } from './hooks.js';
 import { DelayedHeap, OrderedIndex } from './ordered-index.js';
 import { canMove } from './transitions.js';
 import {
-  bad, checkAdd, checkCancel, checkClaim, checkClean, checkComplete, checkDeleteSchedule, checkEnsureMeta, checkFail, checkFire, checkGetAttempts, checkId,
-  checkIdRequest, checkList, checkListDue, checkListSchedules, checkNamespace, checkObliterate, checkPaused, checkPutSchedule, checkRedrive, checkRelease, checkRenew,
+  bad, checkAdd, checkCancel, checkChangedSince, checkClaim, checkClean, checkComplete, checkDeleteSchedule, checkEnsureMeta, checkFail, checkFire, checkGetAttempts, checkId,
+  checkIdRequest, checkList, checkListByIds, checkListDue, checkListSchedules, checkNamespace, checkObliterate, checkPaused, checkPodId, checkPutSchedule, checkRedrive, checkRelease, checkRenew,
   checkScheduleKey, checkScope, checkSetProgress, checkStats, checkSweep, checkUpdate, checkRegisterWorker, checkHeartbeatWorker, checkWorkerId,
-  checkListWorkers, checkPurgeWorkers,
+  checkListWorkers, checkPurgeWorkers, isBatchFire,
 } from './validate.js';
 import { heartbeatWorker, listWorkers, purgeWorkers, registerWorker, type WorkerTable } from './workers.js';
-import { deleteSchedule, fire, getSchedule, listDue, listSchedules, putSchedule, type ScheduleTable } from './schedules.js';
+import { deleteSchedule, fire, type FireContext, getSchedule, listDue, listSchedules, putSchedule, type ScheduleTable } from './schedules.js';
 
 /** Waiting jobs of one job name: one ordered bucket (by `seq`) per priority level. */
 interface NameIndex {
@@ -49,6 +50,8 @@ interface ScopeData extends DedupState {
   lowSeq: number;
   lastToken: number;
   paused: boolean;
+  /** Counts pause changes: the `rev` of a `setPaused` event. */
+  pauseRev: number;
   /** Set while an `obliterate` is under way: every write in `MARKED` (and a starting renew) is refused. */
   obliterating: boolean;
   subscribers: Set<Subscriber>;
@@ -88,6 +91,9 @@ const checkSafe = (op: StoreOp, at: number, what: string): void => {
 };
 const isTerminal = (state: JobState): boolean => state === 'completed' || state === 'failed' || state === 'cancelled';
 
+/** A list request that carries `ids`, whatever else it holds (the validator then refuses the rest). */
+const isByIds = (req: unknown): req is ListByIdsRequest => typeof req === 'object' && req !== null && 'ids' in req;
+
 type DeadLetterFilter = NonNullable<ListRequest['deadLetter']>;
 type DeadLetterExt = { reason?: DeadLetterReason; keepMs?: number } | false | undefined;
 /** Refuse a `keepMs` whose `retainUntil` would leave the safe integer range, before any write. */
@@ -117,7 +123,7 @@ const out = (rec: JobRecord): JobRecord => (checkStamp('job', rec), structuredCl
 /** Fields every new record starts with. */
 const NEW_RECORD_DEFAULTS = {
   deadLetter: null, retainUntil: null, keep: null, progress: null, batchProgress: null, redriveCount: 0, lastError: null,
-  attemptsTruncated: 0, scheduleKey: null, scheduledFor: null, cancelReason: null,
+  attemptsTruncated: 0, scheduleKey: null, scheduledFor: null, cancelReason: null, snoozeCount: 0,
 } as const satisfies Partial<JobRecord>;
 
 /** The writes an obliterating queue refuses, atomically with their own work. */
@@ -130,13 +136,15 @@ const UNSAFE_KEYS = ['state', 'lease', 'token', 'rev', 'crashCount', 'maxAttempt
 /**
  * The built-in in-memory store. Every operation is one synchronous critical section inside an
  * async method.
- * @beta It implements the store contract, which is experimental until 1.1.
+ * @public
  */
 export class MemoryStore implements Store {
   /** The contract version this store implements: `STORE_CONTRACT_VERSION`. */
   readonly contractVersion = STORE_CONTRACT_VERSION;
   /** Transactions, skip-locked claims and notify; not durable and not shared between processes. */
-  readonly capabilities = defineCapabilities({ transactions: true, skipLocked: true, notify: true, ttl: false, durable: false, shared: false });
+  readonly capabilities = defineCapabilities({ transactions: true, skipLocked: true, notify: true, events: true, changeFeed: true, listIds: true, ttl: false, durable: false, shared: false });
+  readonly #bus = new MemoryEventBus();
+  readonly #changes = new MemoryChangeLog();
   readonly #clock: () => number;
   readonly #faults: FaultHooks | undefined;
   readonly #finalsTtl: number;
@@ -159,26 +167,33 @@ export class MemoryStore implements Store {
 
   /**
    * Start serving calls. Nothing to connect to; calls before `open` throw `StoreRequestError`.
-   * @beta
+   * `publish` (default `false`) turns event publishing on; `podId` (default `'memory'`, at most 200 UTF-8 bytes) is
+   * stamped on every event.
+   * @public
    */
-  async open(): Promise<void> {
-    return this.#run('open', () => void (this.#opened = true));
+  async open(opts?: StoreOpenOptions): Promise<void> {
+    return this.#run('open', () => {
+      checkPodId(opts?.podId);
+      this.#bus.configure({ publish: opts?.publish ?? false, podId: opts?.podId ?? 'memory' });
+      this.#opened = true;
+    });
   }
 
   /**
    * Stops serving calls and drops every subscription; the data stays (the store object is the database).
-   * @beta
+   * @public
    */
   async close(): Promise<void> {
     return this.#run('close', () => {
       this.#opened = false;
       for (const ns of this.#namespaces.values()) for (const data of ns.queues.values()) data.subscribers.clear();
+      this.#bus.clear();
     });
   }
 
   /**
    * Store time in integer ms; never goes backwards.
-   * @beta
+   * @public
    */
   async now(): Promise<number> {
     return this.#run('now', () => {
@@ -190,7 +205,7 @@ export class MemoryStore implements Store {
   /**
    * Insert jobs in input order under the duplicate rules (`onDuplicate`, `uniqueWhile`). A finished record
    * whose id is reused moves to `id#<seq>`, where nothing reads it. `atomic`: a rejected input writes nothing.
-   * @beta
+   * @public
    */
   async add(scope: Scope, jobs: NewJob[], opts?: { atomic?: boolean }): Promise<AddOutcome[]> {
     return this.#run('add', () => this.#add(scope, jobs, opts));
@@ -198,7 +213,7 @@ export class MemoryStore implements Store {
 
   /**
    * One job by id, or null.
-   * @beta
+   * @public
    */
   async get(scope: Scope, id: string): Promise<JobRecord | null> {
     return this.#run('get', () => this.#get(scope, id));
@@ -206,15 +221,15 @@ export class MemoryStore implements Store {
 
   /**
    * One state's records, paged, by `orderBy` (default `seq`); ties by `seq` in the same direction.
-   * @beta
+   * @public
    */
-  async list(scope: Scope, req: ListRequest): Promise<JobRecord[]> {
+  async list(scope: Scope, req: ListRequest | ListByIdsRequest): Promise<JobRecord[]> {
     return this.#run('list', () => this.#list(scope, req));
   }
 
   /**
    * Jobs per state (due delayed jobs count as waiting); `blocked` is every waiting job while paused.
-   * @beta
+   * @public
    */
   async counts(scope: Scope): Promise<JobCounts> {
     return this.#run('counts', () => this.#counts(scope));
@@ -225,7 +240,7 @@ export class MemoryStore implements Store {
    * oldest (fifo) or newest (lifo) `seq`. A record with an unreadable format is skipped and left as it was.
    * A repeat with the same `workerId` and `claimId` returns that claim's still-live jobs (`recovered: true`)
    * and claims nothing new; a paused queue claims nothing and reports `blocked` when waiting jobs are held back.
-   * @beta
+   * @public
    */
   async claim(scope: Scope, req: ClaimRequest): Promise<ClaimResult> {
     return this.#run('claim', () => this.#claim(scope, req));
@@ -233,7 +248,7 @@ export class MemoryStore implements Store {
 
   /**
    * Extend a live lease to `now + leaseMs` (it may shrink); owner, token and attempt stay.
-   * @beta
+   * @public
    */
   async renew(scope: Scope, req: RenewRequest): Promise<RenewResult> {
     return this.#run('renew', () => this.#renew(scope, req));
@@ -241,7 +256,7 @@ export class MemoryStore implements Store {
 
   /**
    * Finish an active job. A repeat with the same token returns `repeated: true` and changes nothing.
-   * @beta
+   * @public
    */
   async complete(scope: Scope, req: CompleteRequest): Promise<CompleteResult> {
     return this.#run('complete', () => this.#complete(scope, req));
@@ -249,7 +264,7 @@ export class MemoryStore implements Store {
 
   /**
    * Fail an attempt: to `delayed` when `retryInMs` is given and attempts remain, else to `failed`.
-   * @beta
+   * @public
    */
   async fail(scope: Scope, req: FailRequest): Promise<FailResult> {
     return this.#run('fail', () => this.#fail(scope, req));
@@ -257,7 +272,7 @@ export class MemoryStore implements Store {
 
   /**
    * Give a claimed job back: `waiting` now, or `delayed` by `delayMs`; the token is kept.
-   * @beta
+   * @public
    */
   async release(scope: Scope, req: ReleaseRequest): Promise<ReleaseResult> {
     return this.#run('release', () => this.#release(scope, req));
@@ -266,7 +281,7 @@ export class MemoryStore implements Store {
   /**
    * Recover up to `limit` active jobs whose lease expired, oldest expiry first: each crash counts once;
    * the job is requeued, or failed with `poisonError` at `maxCrashes` (else `failError` when attempts are used up).
-   * @beta
+   * @public
    */
   async sweep(scope: Scope, req: SweepRequest): Promise<SweepResult> {
     return this.#run('sweep', () => this.#sweep(scope, req));
@@ -274,7 +289,7 @@ export class MemoryStore implements Store {
 
   /**
    * Edit a waiting or delayed job whose `rev` matches; `seq` is kept.
-   * @beta
+   * @public
    */
   async update(scope: Scope, req: UpdateRequest): Promise<UpdateResult> {
     return this.#run('update', () => this.#update(scope, req));
@@ -282,7 +297,7 @@ export class MemoryStore implements Store {
 
   /**
    * Delete a job that is not active, or a superseded dead letter by its `id#seq`; a finalised job leaves a tombstone for `finalsTtl`.
-   * @beta
+   * @public
    */
   async remove(scope: Scope, req: { id: string }): Promise<RemoveResult> {
     return this.#run('remove', () => this.#remove(scope, req));
@@ -290,7 +305,7 @@ export class MemoryStore implements Store {
 
   /**
    * Move a waiting, delayed or active job to cancelled and clear its lease; without `history` it only closes an open attempt row.
-   * @beta
+   * @public
    */
   async cancel(scope: Scope, req: CancelRequest): Promise<CancelResult> {
     return this.#run('cancel', () => this.#cancel(scope, req));
@@ -298,22 +313,23 @@ export class MemoryStore implements Store {
 
   /**
    * Set the queue's pause flag (queue state: no job `rev` changes).
-   * @beta
+   * @public
    */
   async setPaused(scope: Scope, paused: boolean): Promise<{ changed: boolean }> {
     return this.#run('setPaused', () => {
       checkPaused(paused);
-      const { data } = this.#begin('setPaused', scope);
+      const { now, data } = this.#begin('setPaused', scope);
       const changed = data.paused !== paused;
       data.paused = paused;
       if (changed && !paused) this.#wake(data);
+      if (changed) this.#emit(scope, { queue: scope.queue, op: 'setPaused', reason: paused ? 'paused' : 'resumed', rev: ++data.pauseRev, at: now });
       return { changed };
     });
   }
 
   /**
    * Read the queue's pause flag.
-   * @beta
+   * @public
    */
   async isPaused(scope: Scope): Promise<boolean> {
     return this.#run('isPaused', () => this.#begin('isPaused', scope).data.paused);
@@ -321,7 +337,7 @@ export class MemoryStore implements Store {
 
   /**
    * Counts, the oldest claimable waiting `runAt` (null while paused) and the dead-letter count, in one critical section.
-   * @beta
+   * @public
    */
   async stats(scope: Scope, req: Record<string, never>): Promise<StatsResult> {
     return this.#run('stats', () => this.#stats(scope, req));
@@ -329,19 +345,41 @@ export class MemoryStore implements Store {
 
   /**
    * Create (`expectedRev: null`) or replace a schedule whose `rev` matches; the store stamps scope, `rev` and timestamps.
-   * @beta
+   * @public
    */
   async putSchedule(scope: Scope, req: PutScheduleRequest): Promise<PutScheduleResult> {
     return this.#run('putSchedule', () => {
-      checkPutSchedule(req);
+      checkPutSchedule(req, this.capabilities.limits);
       const { now, data } = this.#begin('putSchedule', scope);
-      return putSchedule(data.schedules, scope, req, now);
+      if (req.firstJob) checkSafe('putSchedule', req.firstJob.runAt ?? now + (req.firstJob.delayMs ?? 0), 'job runAt');
+      const ctx = this.#scheduleJobs(scope, data, req.schedule.key, now, 'add');
+      const res = putSchedule(data.schedules, scope, req, now, ctx);
+      if (ctx.added()) this.#wake(data);
+      return res;
     });
+  }
+
+  /** The job side of a schedule write: inserts with `ignore` semantics and stamps the schedule fields on a new job. */
+  #scheduleJobs(scope: Scope, data: ScopeData, key: string, now: number, op: 'add' | 'fireSchedule'): FireContext & { added(): boolean } {
+    let added = false;
+    return {
+      insert: (job, scheduledFor) => {
+        const o = this.#addOne(scope, data, { ...job, onDuplicate: 'ignore' }, now, []) as Exclude<AddOutcome, { status: 'not-applied' }>;
+        if (o.status === 'added') {
+          added = true;
+          const rec = Object.assign(data.records.get(o.job.id)!, { scheduleKey: key, scheduledFor });
+          this.#emitJob(scope, now, rec, op, undefined, rec.state);
+        }
+        return o.job.id;
+      },
+      stateOf: (id) => data.records.get(id)?.state,
+      added: () => added,
+    };
   }
 
   /**
    * One schedule by key, or null.
-   * @beta
+   * @public
    */
   async getSchedule(scope: Scope, req: { key: string }): Promise<ScheduleRecord | null> {
     return this.#run('getSchedule', () => {
@@ -352,7 +390,7 @@ export class MemoryStore implements Store {
 
   /**
    * One page of schedules in key order.
-   * @beta
+   * @public
    */
   async listSchedules(scope: Scope, req: ListSchedulesRequest): Promise<ListSchedulesResult> {
     return this.#run('listSchedules', () => {
@@ -363,7 +401,7 @@ export class MemoryStore implements Store {
 
   /**
    * Delete a schedule, only when its `rev` matches if `expectedRev` is given.
-   * @beta
+   * @public
    */
   async deleteSchedule(scope: Scope, req: DeleteScheduleRequest): Promise<DeleteScheduleResult> {
     return this.#run('deleteSchedule', () => {
@@ -374,7 +412,7 @@ export class MemoryStore implements Store {
 
   /**
    * One page of a job's attempt records (live or history key), by token; `truncated` is the job's count of records the cap dropped.
-   * @beta
+   * @public
    */
   async getAttempts(scope: Scope, req: GetAttemptsRequest): Promise<GetAttemptsResult> {
     return this.#run('getAttempts', () => {
@@ -392,7 +430,7 @@ export class MemoryStore implements Store {
   /**
    * Move failed jobs back to waiting (or delayed by `delayMs`), by ids in request order or by a dead-letter filter,
    * oldest dead letter first. Each job is one conditional write: only a failed job moves; `seq`, `token` and attempt rows stay.
-   * @beta
+   * @public
    */
   async redrive(scope: Scope, req: RedriveRequest): Promise<RedriveOutcome[]> {
     return this.#run('redrive', () => this.#redrive(scope, req));
@@ -400,7 +438,7 @@ export class MemoryStore implements Store {
 
   /**
    * Due schedules by store time, plus the earliest `nextRunAt` of any schedule that is not paused.
-   * @beta
+   * @public
    */
   async listDueSchedules(scope: Scope, req: { limit: number }): Promise<ListDueSchedulesResult> {
     return this.#run('listDueSchedules', () => {
@@ -412,26 +450,16 @@ export class MemoryStore implements Store {
 
   /**
    * One tick in one critical section: the overlap read, the job insert and the schedule write.
-   * @beta
+   * @public
    */
-  async fireSchedule(scope: Scope, req: FireScheduleRequest): Promise<FireScheduleResult> {
+  async fireSchedule(scope: Scope, req: FireScheduleRequest | FireScheduleBatchRequest): Promise<FireScheduleResult> {
     return this.#run('fireSchedule', () => {
       checkFire(req, this.capabilities.limits);
       const { now, data } = this.#begin('fireSchedule', scope);
-      checkSafe('fireSchedule', req.job.runAt ?? now + (req.job.delayMs ?? 0), 'job runAt');
-      let added = false;
-      const res = fire(data.schedules, req, now, {
-        insert: (job, scheduledFor) => {
-          const o = this.#addOne(scope, data, { ...job, onDuplicate: 'ignore' }, now, []) as Exclude<AddOutcome, { status: 'not-applied' }>;
-          if (o.status === 'added') {
-            added = true;
-            Object.assign(data.records.get(o.job.id)!, { scheduleKey: req.key, scheduledFor });
-          }
-          return o.job.id;
-        },
-        stateOf: (id) => data.records.get(id)?.state,
-      });
-      if (added) this.#wake(data);
+      for (const job of isBatchFire(req) ? req.jobs : [req.job]) checkSafe('fireSchedule', job.runAt ?? now + (job.delayMs ?? 0), 'job runAt');
+      const ctx = this.#scheduleJobs(scope, data, req.key, now, 'fireSchedule');
+      const res = fire(data.schedules, req, now, ctx);
+      if (ctx.added()) this.#wake(data);
       return res;
     });
   }
@@ -440,7 +468,7 @@ export class MemoryStore implements Store {
    * Delete up to `limit` jobs of one state by the request's mode (age, `retainExpired` or `keepLast`), each with its
    * attempt rows and the superseded records of its id (`id#seq`) that are not dead letters; `retainExpired` also matches
    * those superseded records by their own expiry, and the age mode of `failed` matches superseded dead letters.
-   * @beta
+   * @public
    */
   async clean(scope: Scope, req: CleanRequest): Promise<CleanResult> {
     return this.#run('clean', () => {
@@ -479,7 +507,7 @@ export class MemoryStore implements Store {
    * Delete the whole queue, `limit` jobs per call. The first call checks for active jobs (refused without `force`)
    * and sets the marker; the call that deletes the last job also deletes history, schedules and settings and clears it.
    * The seq and token counters are kept, so a re-added id never reuses a token.
-   * @beta
+   * @public
    */
   async obliterate(scope: Scope, req: ObliterateRequest): Promise<ObliterateResult> {
     return this.#run('obliterate', () => {
@@ -497,6 +525,7 @@ export class MemoryStore implements Store {
         removed++;
       }
       for (const id of data.history.keys()) data.attempts.delete(id);
+      removed += data.history.size;
       data.history.clear();
       data.schedules.clear();
       data.paused = false;
@@ -507,14 +536,14 @@ export class MemoryStore implements Store {
 
   /**
    * Write an active job's progress, fenced by its token.
-   * @beta
+   * @public
    */
   async setProgress(scope: Scope, req: SetProgressRequest): Promise<SetProgressResult> { return this.#run('setProgress', () => this.#setProgress(scope, req)); }
 
   /**
    * Create the namespace's format record at `current`, or raise a readable older one to `current`; never lowers it,
    * and writes nothing when the stored format is outside what the caller reads.
-   * @beta
+   * @public
    */
   async ensureNamespaceMeta(ns: NamespaceScope, req: EnsureNamespaceMetaRequest): Promise<EnsureNamespaceMetaResult> {
     return this.#run('ensureNamespaceMeta', () => {
@@ -536,7 +565,7 @@ export class MemoryStore implements Store {
 
   /**
    * The namespace's format record, or null when none exists.
-   * @beta
+   * @public
    */
   async getNamespaceMeta(ns: NamespaceScope): Promise<StoreMeta | null> {
     return this.#run('getNamespaceMeta', () => {
@@ -548,7 +577,7 @@ export class MemoryStore implements Store {
 
   /**
    * Create or replace a worker's record; `startedAt` and `lastHeartbeatAt` are store now.
-   * @beta
+   * @public
    */
   async registerWorker(ns: NamespaceScope, req: RegisterWorkerRequest): Promise<RegisterWorkerResult> {
     return this.#run('registerWorker', () => {
@@ -560,7 +589,7 @@ export class MemoryStore implements Store {
 
   /**
    * Refresh a worker's record at store now; `ok: false` when it is gone.
-   * @beta
+   * @public
    */
   async heartbeatWorker(ns: NamespaceScope, req: HeartbeatWorkerRequest): Promise<{ ok: boolean }> {
     return this.#run('heartbeatWorker', () => {
@@ -572,7 +601,7 @@ export class MemoryStore implements Store {
 
   /**
    * Delete a worker's registry record.
-   * @beta
+   * @public
    */
   async unregisterWorker(ns: NamespaceScope, req: { workerId: string }): Promise<void> {
     return this.#run('unregisterWorker', () => {
@@ -583,7 +612,7 @@ export class MemoryStore implements Store {
 
   /**
    * The namespace's worker records (only those serving `queue` when given) and store now.
-   * @beta
+   * @public
    */
   async listWorkers(ns: NamespaceScope, req: { queue?: string }): Promise<ListWorkersResult> {
     return this.#run('listWorkers', () => {
@@ -595,7 +624,7 @@ export class MemoryStore implements Store {
 
   /**
    * Delete up to `limit` records not heard from for `staleIntervals` of their own heartbeat interval.
-   * @beta
+   * @public
    */
   async purgeWorkers(ns: NamespaceScope, req: { staleIntervals: number; limit: number }): Promise<{ removed: number }> {
     return this.#run('purgeWorkers', () => {
@@ -608,7 +637,7 @@ export class MemoryStore implements Store {
   /**
    * A hint that claimable work may exist: `onWake` is called (coalesced, after the write) on add, a release to
    * waiting, a sweep requeue and a resume. A throwing `onWake` is ignored. Resolves to an unsubscribe function.
-   * @beta
+   * @public
    */
   async subscribe(scope: Scope, onWake: () => void): Promise<() => Promise<void>> {
     return this.#run('subscribe', () => {
@@ -617,6 +646,51 @@ export class MemoryStore implements Store {
       const sub: Subscriber = { onWake, scheduled: false };
       data.subscribers.add(sub);
       return async () => void data.subscribers.delete(sub);
+    });
+  }
+
+  /**
+   * One record per job transition, delivered after the write when `open` was given `publish: true`; the first status is
+   * `{ connected: true, gap: false }`. A throwing handler is ignored. Resolves to an unsubscribe function.
+   * @public
+   */
+  async subscribeEvents(scope: Scope, handlers: StoreEventHandlers): Promise<() => Promise<void>> {
+    return this.#run('subscribeEvents', () => {
+      if (typeof handlers?.onEvent !== 'function' || typeof handlers.onStatus !== 'function') bad('subscribeEvents', 'handlers must have onEvent and onStatus functions');
+      this.#begin('subscribeEvents', scope);
+      const off = this.#bus.subscribe(scope, handlers);
+      return async () => off();
+    });
+  }
+
+  /**
+   * Changes of the scope's jobs in change order; see `Store.changedSince`. The log holds the last 10 000 writes per scope.
+   * @public
+   */
+  async changedSince(scope: Scope, req: ChangedSinceRequest): Promise<ChangedSinceResult> {
+    return this.#run('changedSince', () => {
+      checkChangedSince(req);
+      const { now } = this.#begin('changedSince', scope);
+      return this.#changes.query(scope, req, now);
+    });
+  }
+
+  /** Publish one job's record for `op` (store time `now`, the record's `rev` and `attempt` after the write). */
+  #emit(scope: Scope, event: Omit<StoreEvent, 'podId'>): void {
+    if (this.#bus.enabled) this.#bus.publish(scope, [{ ...event, podId: this.#bus.podId }]);
+  }
+
+  #emitJob(
+    scope: Scope, now: number, rec: JobRecord, op: StoreEvent['op'], from: JobState | undefined, to: JobState | undefined,
+    extra: { reason?: string | undefined; workerId?: string | undefined; progress?: string } = {},
+  ): void {
+    // A progress write changes no state, so the change feed leaves it out (as on Postgres, where it keeps `updated_at`).
+    if (op !== 'remove' && op !== 'setProgress') this.#changes.append(scope, { jobId: rec.id, state: rec.state, attempt: rec.attempt, rev: rec.rev, updatedAt: now });
+    if (!this.#bus.enabled) return;
+    const { reason, workerId, progress } = extra;
+    this.#emit(scope, {
+      queue: scope.queue, jobId: rec.id, op, ...(from && { from }), ...(to && { to }), ...(reason !== undefined && { reason }), rev: rec.rev,
+      ...(op !== 'remove' && { attempt: rec.attempt }), at: now, ...(workerId !== undefined && { workerId }), ...(progress !== undefined && { progress }),
     });
   }
 
@@ -689,6 +763,10 @@ export class MemoryStore implements Store {
       outcomes.push(outcome);
     }
     if (outcomes.some((o) => o.status === 'added' || (o.status === 'duplicate' && o.action === 'replaced'))) this.#wake(data);
+    for (const o of outcomes) {
+      if (o.status === 'added') this.#emitJob(scope, now, o.job, 'add', undefined, o.job.state);
+      else if (o.status === 'duplicate') this.#emitJob(scope, now, o.job, 'add', o.existingState, o.job.state, { reason: `duplicate:${o.action}` });
+    }
     return outcomes;
   }
 
@@ -764,6 +842,12 @@ export class MemoryStore implements Store {
       startedAt: null,
       finishedAt: null,
       keep: structuredClone(job.keep ?? null),
+      tags: structuredClone(job.tags ?? null),
+      context: structuredClone(job.context ?? null),
+      codec: structuredClone(job.codec ?? null),
+      meta: structuredClone(job.meta ?? null),
+      ext: structuredClone(job.ext ?? null),
+      missedTicks: job.missedTicks ?? null,
     };
     data.records.set(rec.id, rec);
     this.#index(data, rec);
@@ -791,7 +875,8 @@ export class MemoryStore implements Store {
     return rec ? out(rec) : null;
   }
 
-  #list(scope: Scope, req: ListRequest): JobRecord[] {
+  #list(scope: Scope, req: ListRequest | ListByIdsRequest): JobRecord[] {
+    if (isByIds(req)) return this.#listByIds(scope, req);
     checkList(req);
     const { now, data } = this.#begin('list', scope);
     const key = req.orderBy ?? 'seq';
@@ -804,6 +889,17 @@ export class MemoryStore implements Store {
       .sort((a, b) => dir * (value(a) - value(b) || a.seq - b.seq))
       .slice(req.offset, req.offset + req.limit)
       .map(out);
+  }
+
+  #listByIds(scope: Scope, req: ListByIdsRequest): JobRecord[] {
+    checkListByIds(req);
+    const { data } = this.#begin('list', scope);
+    const found: JobRecord[] = [];
+    for (const id of req.ids) {
+      const rec = data.records.get(id);
+      if (rec) found.push(out(rec));
+    }
+    return found;
   }
 
   #counts(scope: Scope): JobCounts {
@@ -875,6 +971,7 @@ export class MemoryStore implements Store {
       rec.lastFinal = null;
       if (req.history !== false) rec.attemptsTruncated += openAttempt(this.#rows(data, rec.id), rec, now, req.workerId, req.history);
       rec.rev += 1;
+      this.#emitJob(scope, now, rec, 'claim', 'waiting', 'active', { workerId: req.workerId });
       jobs.push(structuredClone(rec));
     }
     for (const rec of setAside) this.#index(data, rec);
@@ -912,6 +1009,7 @@ export class MemoryStore implements Store {
     if (verdict.verdict === 'reject') return { ok: false, reason: verdict.reason };
     verdict.rec[req.field ?? 'progress'] = { value: structuredClone(req.progress), updatedAt: now };
     verdict.rec.rev += 1;
+    if (req.publish !== false) this.#emitJob(scope, now, verdict.rec, 'setProgress', 'active', 'active', { workerId: verdict.rec.workerId ?? undefined, progress: progressText(req.progress) });
     return { ok: true, now };
   }
 
@@ -930,6 +1028,7 @@ export class MemoryStore implements Store {
     rec.lastFinal = { token: req.token, kind: 'complete', state: 'completed' };
     rec.rev += 1;
     this.#retain(scope, data, rec, now, req.retention);
+    this.#emitJob(scope, now, rec, 'complete', 'active', 'completed', { workerId: rec.workerId ?? undefined });
     return { ok: true, now };
   }
 
@@ -951,11 +1050,15 @@ export class MemoryStore implements Store {
     rec.error = structuredClone(req.error);
     rec.rev += 1;
     if (retry) {
-      this.#moveTo(data, rec, 'delayed');
+      // due at once: stored waiting, as a release does and as Postgres stores it; the result still says delayed
+      const stored = req.retryInMs! > 0 ? 'delayed' : 'waiting';
+      this.#moveTo(data, rec, stored);
       rec.runAt = now + req.retryInMs!;
       this.#index(data, rec);
       takeOrSkipHold(data, rec);
+      if (stored === 'waiting') this.#wake(data);
       rec.lastFinal = { token: req.token, kind: 'fail', state: 'delayed', runAt: rec.runAt };
+      this.#emitJob(scope, now, rec, 'fail', 'active', stored, { workerId: rec.workerId ?? undefined });
       return { ok: true, state: 'delayed', runAt: rec.runAt, now };
     }
     markDeadLetter(rec, now, req.deadLetter, req.deadLetter ? req.deadLetter.reason ?? 'exhausted' : 'exhausted');
@@ -963,6 +1066,7 @@ export class MemoryStore implements Store {
     rec.finishedAt = now;
     rec.lastFinal = { token: req.token, kind: 'fail', state: 'failed' };
     this.#retain(scope, data, rec, now, req.retention);
+    this.#emitJob(scope, now, rec, 'fail', 'active', 'failed', { workerId: rec.workerId ?? undefined, reason: rec.deadLetter === null ? undefined : 'dead-letter' });
     return { ok: true, state: 'failed', now };
   }
 
@@ -978,16 +1082,18 @@ export class MemoryStore implements Store {
     const delayMs = req.delayMs ?? 0;
     checkSafe('release', now + delayMs, 'delayMs puts runAt');
     const state = delayMs > 0 ? 'delayed' : 'waiting';
-    this.#close(data, rec, req.token, now, { outcome: 'released', endedBy: 'shutdown', error: null }, req.history);
+    this.#close(data, rec, req.token, now, { outcome: 'released', endedBy: 'shutdown', error: null, ...(req.reason === undefined ? {} : { reason: req.reason }) }, req.history);
     this.#setLease(data, rec, null);
     this.#moveTo(data, rec, state);
     rec.runAt = now + delayMs;
     if (req.refundAttempt) rec.attempt -= 1;
+    if (req.reason === 'snooze') rec.snoozeCount = (rec.snoozeCount ?? 0) + 1;
     rec.lastFinal = { token: req.token, kind: 'release', state, runAt: rec.runAt };
     rec.rev += 1;
     this.#index(data, rec);
     takeOrSkipHold(data, rec);
     if (state === 'waiting') this.#wake(data);
+    this.#emitJob(scope, now, rec, 'release', 'active', state, { workerId: rec.workerId ?? undefined, reason: req.reason });
     return { ok: true, state, runAt: rec.runAt, now };
   }
 
@@ -1028,6 +1134,7 @@ export class MemoryStore implements Store {
       rec.lastFinal = null;
       rec.rev += 1;
       if (failed) this.#retain(scope, data, rec, now, req.retention);
+      this.#emitJob(scope, now, rec, 'sweep', 'active', rec.state, { workerId: previousOwner, reason: failed && rec.deadLetter !== null ? 'dead-letter' : undefined });
       const { id, token, attempt, crashCount } = rec;
       swept.push({ id, token, previousOwner, action: failed ? 'failed' : 'requeued', attempt, crashCount });
     }
@@ -1057,6 +1164,7 @@ export class MemoryStore implements Store {
       rec.rev += 1;
       this.#index(data, rec);
       takeOrSkipHold(data, rec);
+      this.#emitJob(scope, now, rec, 'redrive', 'failed', state);
       return { id, status: 'redriven', state, viaDeadLetter };
     });
     if (outcomes.some((o) => o.status === 'redriven' && o.state === 'waiting')) this.#wake(data);
@@ -1099,11 +1207,13 @@ export class MemoryStore implements Store {
     if (rec.state !== 'waiting' && rec.state !== 'delayed') return { ok: false, reason: 'not-editable' };
     if (rec.rev !== req.expectedRev) return { ok: false, reason: 'conflict' };
     const { patch } = req;
+    const from = rec.state;
     const runAt = patch.runAt ?? (patch.delayMs === undefined ? undefined : now + patch.delayMs);
     if (runAt !== undefined && runAt > Number.MAX_SAFE_INTEGER) bad('update', 'delayMs puts runAt beyond the safe integer range');
     this.#unindex(data, rec);
     if (patch.data !== undefined) rec.data = structuredClone(patch.data);
     if (patch.priority !== undefined) rec.priority = patch.priority;
+    if (patch.dataVersion !== undefined) rec.dataVersion = patch.dataVersion;
     if (runAt !== undefined) {
       rec.runAt = runAt;
       const to = runAt > now ? 'delayed' : 'waiting';
@@ -1111,6 +1221,7 @@ export class MemoryStore implements Store {
     }
     rec.rev += 1;
     this.#index(data, rec);
+    this.#emitJob(scope, now, rec, 'update', from, rec.state);
     return { ok: true, job: structuredClone(rec) };
   }
 
@@ -1123,10 +1234,12 @@ export class MemoryStore implements Store {
       const old = data.history.get(req.id);
       if (!old || old.deadLetter === null) return { removed: false, reason: 'not-found' };
       this.#dropHistory(data, req.id);
+      this.#emitJob(scope, now, { ...old, id: req.id }, 'remove', old.state, undefined);
       return { removed: true, previousState: old.state };
     }
     if (rec.state === 'active') return { removed: false, reason: 'active' };
     this.#deleteJob(scope, data, rec, now);
+    this.#emitJob(scope, now, rec, 'remove', rec.state, undefined);
     return { removed: true, previousState: rec.state };
   }
 
@@ -1177,6 +1290,7 @@ export class MemoryStore implements Store {
     rec.cancelReason = 'user';
     rec.rev += 1;
     this.#retain(scope, data, rec, now, req.retention);
+    this.#emitJob(scope, now, rec, 'cancel', previousState, 'cancelled');
     return { ok: true, previousState: previousState as 'waiting' | 'delayed' | 'active' };
   }
 
@@ -1345,7 +1459,7 @@ export class MemoryStore implements Store {
     if (!data) {
       data = {
         records: new RecordMap(), history: new Map(), attempts: new Map(), holders: new Map(), names: new Map(), delayed: new DelayedHeap(), leases: new DelayedHeap(), claims: new Map(),
-        nextSeq: 0, lowSeq: 0, lastToken: 0, paused: false, obliterating: false, subscribers: new Set(), schedules: new Map(),
+        nextSeq: 0, lowSeq: 0, lastToken: 0, paused: false, pauseRev: 0, obliterating: false, subscribers: new Set(), schedules: new Map(),
       };
       ns.queues.set(scope.queue, data);
     }

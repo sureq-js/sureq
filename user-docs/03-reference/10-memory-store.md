@@ -44,6 +44,9 @@ new MemoryStore({ finalsTtl: '30m' })
 | `notify` | `true`: workers wake as soon as a job is added. |
 | `durable` | `false`: jobs are lost on restart. The first `process()` logs one warning; the worker option `acknowledgeVolatileStore: true` silences it. |
 | `shared` | `false`: one process only. |
+| `events` | `true`: cluster events and `job.on` work within the process. |
+| `changeFeed` | `true` |
+| `listIds` | `true` |
 | `limits` | `maxIdBytes: 255`, `maxClaimLimit: 1000` |
 
 Every other flag is `false`. The flags are explained in [Store contract](../04-stores/01-store-contract.md#capabilities).

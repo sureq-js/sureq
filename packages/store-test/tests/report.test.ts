@@ -5,6 +5,8 @@ import { defineCapabilities, MemoryStore, STORE_CONTRACT_VERSION } from '@sureq/
 import { describe, expect, it } from 'vitest';
 import type { ConformanceGroup } from '../src/groups/types.js';
 import { SUITE_VERSION } from '../src/index.js';
+import { changefeedGroup } from '../src/groups/changefeed.js';
+import { eventsGroup } from '../src/groups/events.js';
 import { ReportCollector } from '../src/register.js';
 import { runGroups } from '../src/run.js';
 import type { ConformanceOptions, ConformanceReport, HarnessContext } from '../src/types.js';
@@ -57,9 +59,31 @@ describe('report', () => {
     expect(bad.report.skippedGroups).toContain('claim');
     expect(bad.report.conformant).toBe(false);
     const ok = await run({ skip: ['capabilities:notify'] }, [green, lease]);
-    expect(ok.report.skippedGroups).toEqual(['capabilities:notify']);
+    // the memory store is not durable, so the harness's gated durable check is listed too
+    expect(ok.report.skippedGroups).toEqual(['capabilities:notify', 'capabilities:durable']);
     expect(ok.report.modes).toEqual({ clock: 'real', lease: 'real', rest: 'fake' });
     expect(ok.report.conformant).toBe(true);
+  });
+
+  it('suite: a store without events or changeFeed skips those groups and stays conformant', async () => {
+    class NoEvents extends MemoryStore {
+      override readonly capabilities = defineCapabilities({ ...new MemoryStore().capabilities, events: false, changeFeed: false });
+    }
+    const createStore = async (ctx: HarnessContext) => {
+      const store = new NoEvents(ctx.clock ? { clock: () => ctx.clock!.now() } : {});
+      return { store, cleanup: async () => {} };
+    };
+    const groups = [green, lease, eventsGroup, changefeedGroup];
+    const gated = await run({ createStore }, groups);
+    const eventTitles = Object.keys(gated.out.results).filter((t) => /^(events|changefeed): /.test(t));
+    expect(eventTitles).toHaveLength(11);
+    expect(eventTitles.filter((t) => gated.out.results[t] !== 'skip'), 'every events and changefeed test is skipped').toEqual([]);
+    expect(gated.report.failed).toBe(0);
+    expect(gated.report.skippedGroups).toEqual(expect.arrayContaining(['capabilities:events', 'capabilities:changeFeed']));
+    expect(gated.report.conformant).toBe(true);
+    const named = await run({ createStore, skip: ['capabilities:events', 'capabilities:changeFeed'] }, groups);
+    expect(named.report.skippedGroups).toEqual(['capabilities:events', 'capabilities:changeFeed', 'capabilities:durable']);
+    expect(named.report.conformant).toBe(true);
   });
 
   it('suite: concurrency below ten is not conformant', async () => {

@@ -3,6 +3,8 @@ import {
   CapabilityError,
   DuplicateJobError,
   InvalidMergeResultError,
+  InvalidTransactionError,
+  isSureQError,
   JobCancelledError,
   JobNotFoundError,
   JobTimeoutError,
@@ -20,6 +22,7 @@ import {
   isStoreError,
   isUnrecoverable,
 } from '../../src/index.js';
+import { PRODUCER_NAMES, PUBLIC_NAMES } from '../public-names.js';
 
 /** An error with a code and a JSON form. */
 type CodedError = Error & { code: string; toJSON(): { details?: Record<string, unknown>; code: string; name: string } };
@@ -89,5 +92,19 @@ describe('errors (store contract and worker safety)', () => {
     expect(e.capability).toBe('transactions');
     expect(e.message).toContain('transactions');
     expect(new CapabilityError('transactions', 'custom').message).toBe('custom');
+  });
+
+  it('errors: InvalidTransactionError carries its reason', () => {
+    const foreign = new InvalidTransactionError({ reason: 'foreign-transaction' });
+    expect(foreign.code).toBe('INVALID_TRANSACTION');
+    expect(foreign.reason).toBe('foreign-transaction');
+    expect(foreign.toJSON().details).toEqual({ reason: 'foreign-transaction' });
+    expect(foreign.message).toBe("The transaction handle is not on the store's database");
+    const none = new InvalidTransactionError({ reason: 'no-transaction' });
+    expect(none.message).toBe('The transaction handle is not inside a transaction');
+    expect(new InvalidTransactionError({ reason: 'no-transaction', message: 'custom' }).message).toBe('custom');
+    expect(isSureQError(none)).toBe(true);
+    expect(PUBLIC_NAMES).toContain('InvalidTransactionError');
+    expect(PRODUCER_NAMES).toContain('InvalidTransactionError');
   });
 });

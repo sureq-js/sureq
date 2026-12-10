@@ -1,20 +1,20 @@
 // Attempt records: one row per attempt of a job, opened by the claim and closed by the call that ends the attempt
 // (complete, fail, release, sweep, cancel), in the same transaction as the job change. Rows are keyed by the
 // fencing token, which never repeats, so a refunded attempt number never merges two attempts.
-import type { GetAttemptsRequest, GetAttemptsResult, JobRecord, Payload, Scope, StoredAttempt } from '@sureq/core';
+import type { GetAttemptsRequest, GetAttemptsResult, JobRecord, Payload, ReleaseReason, Scope, StoredAttempt } from '@sureq/core';
 import type { Tx } from './backend.js';
-import { check, int, isObj, text, type Pred } from './check.js';
+import { check, int, isObj, optText, text, type Pred } from './check.js';
 
 /** The `history` field of a request: absent means on with the default cap of 50 records per job. */
-export type HistoryExt = false | { max?: number; host?: string | null } | undefined;
+export type HistoryExt = false | { max?: number; host?: string | null; pausedMs?: number } | undefined;
 
 const DEFAULT_MAX = 50;
 const MAX_PAGE = 1000;
 
-/** The `history` check: `false`, or `{ max?: integer >= 1 }`; only the claim also names the `host`. */
+/** The `history` check: `false`, or `{ max?: integer >= 1 }`; the claim also names the `host`, every closer the `pausedMs` (integer >= 0). */
 export const historyOf = (claim: boolean): Pred => (v) => v === false || (isObj(v) &&
-  Object.keys(v).every((k) => k === 'max' || (claim && k === 'host')) &&
-  (v['max'] === undefined || int(1)(v['max'])) && (v['host'] === undefined || v['host'] === null || typeof v['host'] === 'string'));
+  Object.keys(v).every((k) => k === 'max' || (claim ? k === 'host' : k === 'pausedMs')) &&
+  (v['max'] === undefined || int(1)(v['max'])) && (v['pausedMs'] === undefined || int(0)(v['pausedMs'])) && (v['host'] === undefined || optText(v['host'])));
 
 /** Drop the oldest closed rows while the job has more than the cap; the running row stays. Returns how many went. */
 function cap(rows: StoredAttempt[], ext: HistoryExt): number {
@@ -39,7 +39,7 @@ export function openAttempt(tx: Tx, scope: Scope, rec: JobRecord, now: number, w
   rows.push({
     formatVersion: rec.formatVersion, jobId: rec.id, attempt: rec.attempt, cycle: rec.redriveCount, token: rec.token, workerId,
     host: ext?.host ?? null, startedAt: now, finishedAt: null, durationMs: null, waitMs: now - rec.runAt, batchId: null, heldMs: null,
-    outcome: 'running', error: null, endedBy: null, lastRenewAt: now,
+    outcome: 'running', error: null, endedBy: null, reason: null, pausedMs: null, lastRenewAt: now,
   });
   rec.attemptsTruncated += cap(rows, ext);
   tx.setAttempts(scope, rec.id, rows);
@@ -64,7 +64,7 @@ export function closeOpenAttempt(tx: Tx, scope: Scope, rec: JobRecord, token: nu
  */
 export function closeAttempt(
   tx: Tx, scope: Scope, rec: JobRecord, token: number, now: number,
-  end: { outcome: 'completed' | 'failed' | 'crashed' | 'cancelled' | 'released'; endedBy: 'worker' | 'sweeper' | 'cancel' | 'shutdown'; error: Payload | null },
+  end: { outcome: 'completed' | 'failed' | 'crashed' | 'cancelled' | 'released'; endedBy: 'worker' | 'sweeper' | 'cancel' | 'shutdown'; error: Payload | null; reason?: ReleaseReason },
   ext: HistoryExt,
 ): void {
   if (ext === false) return;
@@ -75,12 +75,15 @@ export function closeAttempt(
     row = {
       formatVersion: rec.formatVersion, jobId: rec.id, attempt: rec.attempt, cycle: rec.redriveCount, token, workerId: rec.lease?.owner ?? rec.workerId ?? '',
       host: null, startedAt, finishedAt: null, durationMs: null, waitMs: Math.max(0, startedAt - rec.runAt), batchId: null, heldMs: null,
-      outcome: 'running', error: null, endedBy: null, lastRenewAt: startedAt,
+      outcome: 'running', error: null, endedBy: null, reason: null, pausedMs: null, lastRenewAt: startedAt,
     };
     const at = rows.findIndex((r) => r.token > token);
     rows.splice(at < 0 ? rows.length : at, 0, row);
   }
-  if (row.outcome === 'running') Object.assign(row, { ...end, finishedAt: now, durationMs: now - row.startedAt });
+  if (row.outcome === 'running') {
+    Object.assign(row, { ...end, reason: end.reason ?? null, finishedAt: now, durationMs: now - row.startedAt });
+    if (ext && ext.pausedMs !== undefined) row.pausedMs = ext.pausedMs;
+  }
   rec.attemptsTruncated += cap(rows, ext);
   tx.setAttempts(scope, rec.id, rows);
 }

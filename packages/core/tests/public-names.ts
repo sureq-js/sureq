@@ -7,12 +7,14 @@ export const PUBLIC_NAMES: string[] = [
   'UnrecoverableError', 'BackoffStrategyError', 'RetryIfError', 'StoreError', 'StoreUnavailableError', 'isStoreError',
   'ListenerError', 'StoreFormatError', 'DuplicateHandlerError', 'BulkAddError', 'InternalError',
   // errors (store contract and worker safety)
-  'StoreRequestError', 'StoreContractVersionError', 'StoreNotReadyError', 'CapabilityError', 'LeaseLostError', 'JobTimeoutError', 'JobCancelledError', 'ShutdownError', 'StalledJobError', 'PoisonPillError', 'DuplicateJobError', 'MergeConflictError', 'InvalidMergeResultError', 'JobNotFoundError',
+  'StoreRequestError', 'StoreContractVersionError', 'StoreNotReadyError', 'CapabilityError', 'InvalidTransactionError', 'LeaseLostError', 'JobTimeoutError', 'JobCancelledError', 'JobFailedError', 'FinishedTimeoutError', 'ShutdownError', 'StalledJobError', 'PoisonPillError', 'DuplicateJobError', 'MergeConflictError', 'InvalidMergeResultError', 'JobNotFoundError',
   // errors (filter, batch, schedule and admin)
   'JobRejectedError', 'FilterError', 'AlreadySettledError', 'BatchResultMismatchError', 'ScheduleNotFoundError',
   'ScheduleConflictError', 'QueueObliteratingError', 'QueueNotIdleError',
   // errors (runtime)
   'UnsupportedRuntimeError',
+  // errors (store version and migrations)
+  'StoreVersionError', 'MigrationChecksumError', 'MigrationLockTimeoutError',
   // error serialization
   'serializeError', 'deserializeError',
   // logger
@@ -20,7 +22,7 @@ export const PUBLIC_NAMES: string[] = [
   // queue
   'Queue', 'Producer',
   // store contract
-  'STORE_CONTRACT_VERSION', 'SUPPORTED_CONTRACT_VERSIONS', 'defineCapabilities',
+  'STORE_CONTRACT_VERSION', 'SUPPORTED_CONTRACT_VERSIONS', 'EXT_MAX_BYTES', 'MAX_LIST_IDS', 'defineCapabilities',
   // memory store, unrecoverable brand check
   'MemoryStore', 'isUnrecoverable',
   // batches

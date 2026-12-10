@@ -2,6 +2,7 @@ import type { ConnectionState, StoreClient } from '../store/client.js';
 import type { WorkerState } from '../worker/lifecycle.js';
 import type { AlertEvent } from '../metrics/alerts.js';
 import { platform, type Timer } from '../platform/index.js';
+import { CLUSTER_EVENTS_UNAVAILABLE, STORE_BAD_REQUEST } from '../errors/codes.js';
 
 /** An advisory finding in a health report. */
 export interface HealthWarning {
@@ -75,6 +76,8 @@ export interface HealthHost {
   deadLetters(): { count: number; warnAbove: number } | undefined;
   /** This pod's running sweeper; the times are `platform.monotonicMs()` values. */
   sweeper(): { lastTickAt: number | undefined; startedAt: number; intervalMs: number } | undefined;
+  /** This queue object has cluster listeners and the store has neither live events nor a change feed. */
+  clusterUnavailable(): boolean;
 }
 
 /** A running worker whose loop has not ticked for longer than this is dead. */
@@ -116,7 +119,10 @@ async function checkStore(host: HealthHost, timeoutMs: number): Promise<Omit<Hea
     await Promise.race([call, new Promise((_, reject) => (timer = platform.setTimer(() => reject(TIMEOUT), timeoutMs, { ref: true })))]);
     return { ok: true, latencyMs: platform.monotonicMs() - started, state: host.state() };
   } catch (e) {
-    return { ok: false, latencyMs: null, state: host.state(), error: e === TIMEOUT ? 'timeout' : describe(e) };
+    // A store the application closed refuses as not open (a request error, so no outage starts): not connected.
+    const state = host.state();
+    const refused = state === 'connected' && typeof e === 'object' && e !== null && (e as { code?: unknown }).code === STORE_BAD_REQUEST;
+    return { ok: false, latencyMs: null, state: refused ? 'closed' : state, error: e === TIMEOUT ? 'timeout' : describe(e) };
   } finally {
     timer?.cancel();
   }
@@ -197,6 +203,9 @@ function report(host: HealthHost, store: HealthReport['store']): HealthReport {
   const dl = host.deadLetters();
   if (dl && dl.count > dl.warnAbove) {
     warnings.push({ code: 'DEAD_LETTERS_HIGH', message: `${dl.count} dead letters, above deadLetter.warnAbove (${dl.warnAbove})` });
+  }
+  if (host.clusterUnavailable()) {
+    warnings.push({ code: CLUSTER_EVENTS_UNAVAILABLE, message: 'queue.cluster listeners receive nothing: the store has neither events nor a change feed' });
   }
   const alerts = host.alerts();
   const status = !live ? 'down' : !ready || lateJobs > 0 || paused || warnings.length > 0 || alerts.length > 0 ? 'degraded' : 'ok';

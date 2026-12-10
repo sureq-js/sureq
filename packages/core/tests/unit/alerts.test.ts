@@ -363,4 +363,17 @@ describe('health warnings', () => {
     await vi.advanceTimersByTimeAsync(700);
     expect(w.q.internals.statsCache.latest).toMatchObject({ counts: { active: 1 } });
   });
+
+  it('health: the sweeper refreshes the cached stats at most every 15 s', async () => {
+    useFakeTime();
+    const spy = spyStore(new MemoryStore({ clock: () => Date.now() }));
+    const q = new Queue('a', { logger: silent, store: spy.store });
+    queues.push(q);
+    q.process(async () => 'ok', { ...run, sweepInterval: 1000 });
+    const stats = () => spy.calls.filter((c) => c.op === 'stats').length;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(stats()).toBe(1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(stats()).toBe(2);
+  });
 });

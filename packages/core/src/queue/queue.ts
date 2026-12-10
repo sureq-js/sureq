@@ -1,4 +1,4 @@
-import { DuplicateHandlerError, InternalError, InvalidOptionError, JobCancelledError, QueueClosedError, StoreFormatError, type ConfigIssue } from '../errors/catalog.js';
+import { DuplicateHandlerError, InternalError, InvalidOptionError, JobCancelledError, QueueClosedError, StoreFormatError, StoreNotReadyError, type ConfigIssue } from '../errors/catalog.js';
 import type { ErrorEvent } from '../events/types.js';
 import { toJob } from '../job/job.js';
 import { wrapStoreError } from '../errors/store.js';
@@ -36,8 +36,10 @@ import { isSureQError, type SureQError } from '../errors/base.js';
 import { RegistryCheck } from '../registry/skew.js';
 import { PodMetrics, StatsCache } from '../metrics/metrics.js';
 import { AlertEvaluator, type AlertEvent } from '../metrics/alerts.js';
-import { QueueBase, until, type AddResult, type BaseInternals, type CloseDeadlines, type QueueHooks } from './base.js';
+import { QueueBase, READY_TIMEOUT_MS, until, type AddResult, type BaseInternals, type CloseDeadlines, type QueueHooks } from './base.js';
 import { platform, type Timer } from '../platform/index.js';
+import { hubFor } from '../events/cluster-hub.js';
+import { ClusterListeners, type QueueCluster } from '../events/cluster.js';
 
 export type { AddResult, BulkOutcome, DuplicateInfo, JobCancelResult, QueueClient } from './base.js';
 
@@ -77,6 +79,8 @@ type SweeperOptions = { sweepIntervalMs: number; sweepBatch: number; random: () 
 /** Registry records not heard from for this many heartbeat intervals are deleted on the sweeper tick, this many per tick. */
 const PURGE_INTERVALS = 10;
 const PURGE_LIMIT = 100;
+/** The sweeper refreshes the cached `stats` at most this often: on Postgres the read scans the whole queue. */
+const STATS_REFRESH_MS = 15_000;
 
 /** Worker events a queue re-emits to its own listeners, payload unchanged. */
 const RELAYED = ['active', 'completed', 'retrying', 'failed', 'deadLettered', 'drained', 'leaseLost', 'error', 'progress'] as const;
@@ -93,6 +97,8 @@ export class Queue<D = unknown, R = unknown, Names extends NameMap = Record<stri
   #unsubscribed: Promise<void> = Promise.resolve();
   /** The queue's one sweeper and how many running workers hold it. */
   #sweeper: { sweeper: Sweeper; refs: number } | undefined;
+  /** When the sweeper last refreshed the cached `stats`, on the monotonic clock. */
+  #statsAt: number | undefined;
   /** Re-reads the namespace's format while the sweeper runs; kept after it stops, for `health()`. */
   #watch: FormatWatch | undefined;
   /** Reads the worker registry for version skew and scheduler presence while the sweeper runs. */
@@ -114,12 +120,23 @@ export class Queue<D = unknown, R = unknown, Names extends NameMap = Record<stri
   readonly #alerts: AlertEvaluator | undefined;
   /** The evaluator's stop, begun when close starts. */
   #alertsStopped: Promise<void> | undefined;
+  /** This queue object's cluster listeners over the pod's shared hub. */
+  readonly #cluster: ClusterListeners;
 
   constructor(name: string, opts?: QueueOptions<D>) {
     const resolved = resolveQueueOptions(name, opts);
+    // The pair rule on the queue's own values and the defaults, so a queue no worker could use is refused now.
+    resolvePolling(resolved, {}, `Queue "${name}"`);
     super(name, resolved, resolved.store ?? new MemoryStore(), resolved.store === undefined, 'queue');
     const { client, scope, logger } = this.shared;
     const statsCache = new StatsCache(() => client.call('stats', scope, {}));
+    this.#cluster = new ClusterListeners({
+      hub: hubFor(client, scope), subscribe: resolved.events.subscribe, pollIntervalMs: resolved.events.pollIntervalMs, queue: name, logger,
+      reportError: (e) => this.events.reportError(e),
+      reportStore: (e, operation) => {
+        if (!this.#gaveUp) this.report(e, 'store', { operation });
+      },
+    });
     const { metrics: metricsOpts } = resolved;
     this.#internals = Object.freeze({
       ...this.shared,
@@ -184,12 +201,14 @@ export class Queue<D = unknown, R = unknown, Names extends NameMap = Record<stri
           return warnAbove === false || !latest ? undefined : { count: latest.deadLetters, warnAbove };
         },
         sweeper: () => this.#sweeper?.sweeper.ticks,
+        clusterUnavailable: () => this.#cluster.unavailable,
       }),
       podSamples: () => [...this.#internals.metrics.samples(), ...(this.#alerts?.samples() ?? [])],
       // first: no alert after close; an evaluation whose read hangs is given up at the deadline in close
       beforeClose: () => void (this.#alertsStopped = this.#alerts?.stop()),
       close: (o, deadlines) => this.#closeParts(o, deadlines),
       onClosed: () => this.#offSignals?.(),
+      holds: (id) => [...this.#reported].some((w) => w.holds(id)),
     } satisfies QueueHooks));
   }
 
@@ -201,8 +220,11 @@ export class Queue<D = unknown, R = unknown, Names extends NameMap = Record<stri
     const results = await Promise.allSettled([...this.#reported].filter((w) => w.state !== 'stopped').map((w) => w.close(opts)));
     this.#workers.clear();
     this.#syncSubscription();
+    // Only now: the final events of the jobs the workers just finished still reach this pod's listeners.
+    const clusterClosed = this.#cluster.close((settled) => until(settled, storeDeadline));
     // A store call that never answers is given up at the deadline; its late answer is dropped quietly.
     await until(this.#unsubscribed, storeDeadline);
+    await clusterClosed;
     if (schedulerStopped) await until(schedulerStopped, storeDeadline);
     if (alertsStopped) await until(alertsStopped, giveUpAt);
     await pauseChecked();
@@ -213,6 +235,22 @@ export class Queue<D = unknown, R = unknown, Names extends NameMap = Record<stri
   /** @internal Resolved settings, store client and scope; read by the worker. */
   get internals(): QueueInternals {
     return this.#internals;
+  }
+
+  /**
+   * Resolves once the store answers (see the shared `ready()`) and, when this queue has cluster listeners, once they
+   * hear events: the subscription is up or polling has started. Both within `timeoutMs`; past it, StoreNotReadyError.
+   */
+  override async ready(opts: { timeoutMs?: number } = {}): Promise<void> {
+    const started = platform.monotonicMs();
+    await super.ready(opts);
+    const timeoutMs = opts.timeoutMs ?? READY_TIMEOUT_MS;
+    if (!(await this.#cluster.listening(started + timeoutMs))) throw new StoreNotReadyError(`queue "${this.name}": cluster events not heard after ${timeoutMs} ms`, { timeoutMs });
+  }
+
+  /** Events from every pod on this queue, this pod's own included; see `QueueCluster`. */
+  get cluster(): QueueCluster {
+    return this.#cluster.api;
   }
 
   /** This pod's firing alerts; empty without `alerts`. */
@@ -226,14 +264,22 @@ export class Queue<D = unknown, R = unknown, Names extends NameMap = Record<stri
    * size check), one store write under the duplicate rules, then core's merge function for a duplicate
    * id. Resolves after the write, emitting `added` or `duplicate`; a rejected duplicate throws
    * DuplicateJobError. A lost response is settled by id when core generated it; otherwise it rejects
-   * with `jobIds`. Nothing is written when a check fails.
+   * with `jobIds`. Nothing is written when a check fails. With `transaction`, the insert runs on the caller's
+   * transaction instead: sent at once (never held or resent), with no `added` or `duplicate` event.
    */
   override add<K extends keyof Names & string>(
     data: NameData<Names, K>,
     opts: AddOptions<NameData<Names, K>> & { name: K },
   ): Promise<AddResult<NameData<Names, K>, NameResult<Names, K>>>;
-  /** Store one unnamed job, or a named one when the queue declares no job names. */
-  override add(data: D, opts?: string extends keyof Names ? AddOptions<D> : AddOptions<D> & { name?: undefined }): Promise<AddResult<D, R>>;
+  /**
+   * Store one unnamed job, or a named one when the queue declares no job names. A queue that declares job names takes
+   * an unnamed job only when it also declares its data type `D`: with `D` left `unknown`, a job added without a name is
+   * one no handler of that queue was written for.
+   */
+  override add(
+    data: string extends keyof Names ? D : unknown extends D ? never : D,
+    opts?: string extends keyof Names ? AddOptions<D> : AddOptions<D> & { name?: undefined },
+  ): Promise<AddResult<D, R>>;
   override add(data: unknown, opts?: object): Promise<AddResult<unknown, unknown>> {
     return super.add(data as D, opts as AddOptions<D>) as Promise<AddResult<unknown, unknown>>;
   }
@@ -463,9 +509,7 @@ export class Queue<D = unknown, R = unknown, Names extends NameMap = Record<stri
           metrics: this.#internals.metrics,
           // each step on its own: a failed or slow step never skips or delays another
           afterTick: async (now) => {
-            await Promise.all([
-              this.#internals.statsCache.refresh().catch(() => {}), this.#purgeWorkers(), cleaner.maybeRun(now),
-            ]);
+            await Promise.all([this.#refreshStats(), this.#purgeWorkers(), cleaner.maybeRun(now)]);
           },
           evaluateDrained: async () => {
             const { drainedLatch } = this.#internals;
@@ -508,6 +552,14 @@ export class Queue<D = unknown, R = unknown, Names extends NameMap = Record<stri
       }
       await held.sweeper.stop();
     };
+  }
+
+  /** Refresh the cached `stats` unless the last refresh was under STATS_REFRESH_MS ago. Never rejects. */
+  async #refreshStats(): Promise<void> {
+    const at = platform.monotonicMs();
+    if (this.#statsAt !== undefined && at - this.#statsAt < STATS_REFRESH_MS) return;
+    this.#statsAt = at;
+    await this.#internals.statsCache.refresh().catch(() => {});
   }
 
   /** Delete registry records of dead workers; a failure is reported once per outage. Never rejects. */

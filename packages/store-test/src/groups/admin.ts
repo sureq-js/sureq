@@ -99,6 +99,17 @@ export const adminGroup: ConformanceGroup = {
       }
     });
 
+    t.test('admin: obliterate counts the superseded records of a reused id', async (env) => {
+      const s = env.scope();
+      const n = 3;
+      for (let i = 0; i < n; i++) {
+        const c = await claimed(env, s, { id: 'same' });
+        assert.ok((await env.store.complete(s, { id: 'same', token: c.token, result: null })).ok);
+      }
+      assert.deepEqual(await env.store.obliterate(s, { limit: 100 }), { removed: n, done: true }, 'the live record and every superseded one');
+      assert.deepEqual(await env.store.counts(s), ZERO_COUNTS);
+    });
+
     t.test('admin: obliterate refuses with active jobs unless forced', async (env) => {
       const s = env.scope();
       await claimed(env, s);
@@ -133,6 +144,13 @@ export const adminGroup: ConformanceGroup = {
       await env.addJobs(env.scope(s.queue, 'other'), 1);
       await obliterateAll(env.store, s, false, 1);
       await env.addJobs(s, 1);
+    });
+
+    t.test('admin: redrive refuses a repeated id', async (env) => {
+      const s = env.scope();
+      const f = await claimed(env, s, { maxAttempts: 1 });
+      assert.ok((await env.store.fail(s, { id: f.job.id, token: f.token, error: 'e', deadLetter: {} })).ok);
+      await rejectsRequest(env.store.redrive(s, { ids: [f.job.id, f.job.id], limit: 2 }));
     });
 
     t.test('admin: obliterate marker blocks every other write path', async (env) => {

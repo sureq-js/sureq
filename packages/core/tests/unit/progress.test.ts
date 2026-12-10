@@ -62,11 +62,12 @@ describe('progress (reading)', () => {
       startedAt: 1_000, finishedAt: null, workerId: 'w', backoff: null, timeout: null, lastFinal: null, rev: 1, dataVersion: null,
       idempotencyKey: null, uniqueWhile: 'pending', singletonKey: null, singletonHeld: false, deadLetter: null, retainUntil: null,
       keep: null, redriveCount: 0, lastError: null, attemptsTruncated: 0, scheduleKey: null, scheduledFor: null, cancelReason: null,
+      tags: null, context: null, codec: null, meta: null, ext: null, missedTicks: null, snoozeCount: 0,
       progress: stored(counter(25, 100, { message: 'resizing' }), 11_000),
       batchProgress: stored(counter(1, 3, { baseAt: 0 }), 11_000),
     } satisfies JobRecord;
     const binding: JobBinding = {
-      remove: async () => true, cancel: async () => ({ ok: false, reason: 'not-found' }) as never, getAttempts: async () => [], retry: async () => ({ id: 'j1', status: 'skipped', reason: 'not-failed' }) as never, deserialize: JSON.parse, format: FORMAT_SUPPORT,
+      remove: async () => true, cancel: async () => ({ ok: false, reason: 'not-found' }) as never, getAttempts: async () => [], retry: async () => ({ id: 'j1', status: 'skipped', reason: 'not-failed' }) as never, deserialize: JSON.parse, format: FORMAT_SUPPORT, finished: async () => undefined, on: () => () => {}, off: () => {},
     };
     const job = toJob(rec, 11_000, binding);
     expect(job.progress).toMatchObject({ n: 25, message: 'resizing', etaMs: 30_000 });

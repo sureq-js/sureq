@@ -24,9 +24,12 @@ export {
   StoreContractVersionError,
   StoreNotReadyError,
   CapabilityError,
+  InvalidTransactionError,
   LeaseLostError,
   JobTimeoutError,
   JobCancelledError,
+  JobFailedError,
+  FinishedTimeoutError,
   ShutdownError,
   StalledJobError,
   PoisonPillError,
@@ -43,6 +46,9 @@ export {
   QueueObliteratingError,
   QueueNotIdleError,
   UnsupportedRuntimeError,
+  StoreVersionError,
+  MigrationChecksumError,
+  MigrationLockTimeoutError,
 } from './errors/catalog.js';
 export type { ConfigIssue, ConfigIssueCode, Issue, StoreErrorOptions, FormatReason, RecordKind } from './errors/catalog.js';
 export type { Duration } from './util/duration.js';
@@ -55,7 +61,10 @@ export type { Jsonify } from './serialize/jsonify.js';
 export { consoleLogger, pinoLogger } from './logger/logger.js';
 export type { Logger, LogLevel, LogFields, PinoLike } from './logger/logger.js';
 export type { QueueEvents, WorkerEvents, ErrorEvent, ErrorSource, FailureReason, Unsubscribe, EventOrigin } from './events/types.js';
-export type { Job, JobLease } from './job/job.js';
+export type { ClusterEvent, ClusterEventName, ClusterStatus } from './events/cluster-types.js';
+export type { QueueCluster, ClusterListener } from './events/cluster.js';
+export type { Job, JobLease, FinishedOptions } from './job/job.js';
+export type { JobEvent, JobEventName } from './job/watchers.js';
 export type { AttemptPage, AttemptRecord } from './history/attempts.js';
 export type { RedriveOptions, RedriveSummary } from './admin/redrive.js';
 export type { FormatSupport } from './format/support.js';
@@ -64,28 +73,30 @@ export { Queue } from './queue/queue.js';
 export { Producer } from './producer.js';
 export type { ProducerEvent } from './producer.js';
 export type { QueueBase } from './queue/base.js';
-export { STORE_CONTRACT_VERSION, SUPPORTED_CONTRACT_VERSIONS } from './store/contract.js';
+export { STORE_CONTRACT_VERSION, SUPPORTED_CONTRACT_VERSIONS, EXT_MAX_BYTES, MAX_LIST_IDS } from './store/contract.js';
 export type {
   Store, Scope, StoreTime, Payload, JobRecord, NewJob, AddOutcome, ClaimRequest, ClaimResult, ClaimBlocked, FencedRejection,
   RenewRequest, RenewResult, CompleteResult, FailRequest, FailResult, ReleaseRequest, ReleaseResult, SweepRequest, SweptJob,
-  SweepResult, CancelResult, RemoveResult, UpdateRequest, UpdateResult, ListRequest, JobCounts,
-  NamespaceScope, HistoryOption, ClaimHistoryOption, RetentionDirective, DeadLetterReason, DeadLetterInfo, CleanableState,
+  SweepResult, CancelResult, RemoveResult, UpdateRequest, UpdateResult, ListRequest, ListByIdsRequest, JobCounts,
+  NamespaceScope, HistoryOption, ReleaseReason, ClaimHistoryOption, RetentionDirective, DeadLetterReason, DeadLetterInfo, CleanableState,
   WorkerStatus, OverlapPolicy, StoredProgress, CompleteRequest, CancelRequest, StatsResult, AttemptOutcome, StoredAttempt,
   GetAttemptsRequest, GetAttemptsResult, CleanRequest, CleanResult, ObliterateRequest, ObliterateResult, RedriveRequest,
   RedriveOutcome, SetProgressRequest, SetProgressResult, RegisterWorkerRequest, RegisterWorkerResult, WorkerRecord,
   HeartbeatWorkerRequest, ListWorkersResult, EnsureNamespaceMetaRequest, EnsureNamespaceMetaResult, StoreMeta, ScheduleRecord,
   NewSchedule, PutScheduleRequest, PutScheduleResult, ListSchedulesRequest, ListSchedulesResult, DeleteScheduleRequest,
-  DeleteScheduleResult, ListDueSchedulesResult, FireScheduleRequest, FireScheduleResult,
+  DeleteScheduleResult, ListDueSchedulesResult, FireScheduleRequest, FireScheduleBatchRequest, FireScheduleResult,
+  StoreOpenOptions, StoreEventOp, StoreEvent, StoreEventHandlers, JobChange, ChangedSinceRequest, ChangedSinceResult,
 } from './store/contract.js';
 export { defineCapabilities } from './store/capabilities.js';
 export type { StoreCapabilities, CapabilitiesInput } from './store/capabilities.js';
+export type { SqlExecutor } from './store/sql-executor.js';
 export { MemoryStore } from './store/memory/memory-store.js';
 export { isUnrecoverable } from './retry/unrecoverable.js';
 export type { AddResult, BulkOutcome, DuplicateInfo, HandlerMap, JobCancelResult, NameData, NameMap, NameResult, QueueClient } from './queue/queue.js';
 export type { FilterContext, FilterFn, FilterVerdict } from './queue/filter.js';
 export type {
-  AddOptions, BatchWorkerOptions, BulkOptions, DuplicateRule, MetricsOptions, ProcessSignal, ProducerOptions, QueueOptions, SchedulerOptions, ShutdownOptions, WorkerOptions,
-  JobDefaults, LeaseOptions, PollingOptions, ReconnectOptions, TimeoutOptions,
+  AddJobOptions, AddOptions, AddTiming, BatchWorkerOptions, BulkOptions, DuplicateRule, MetricsOptions, ProcessSignal, ProducerOptions, QueueOptions, SchedulerOptions, ShutdownOptions, WorkerOptions,
+  JobDefaults, LeaseOptions, PollingOptions, EventsOptions, ReconnectOptions, TimeoutOptions,
 } from './queue/options.js';
 export type { BackoffFn, BackoffSpec, StoredBackoff, Jitter } from './retry/backoff.js';
 export type { Worker, BatchWorker, JobHandler, Listener } from './worker/worker.js';

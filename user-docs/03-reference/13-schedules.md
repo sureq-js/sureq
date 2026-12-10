@@ -154,6 +154,7 @@ The queue's `defaultJobOptions` apply when each job is made, so changing them ch
 ## Fired jobs
 
 - Each fired job has the id `sched:<key>:<scheduledFor>` and `runAt` set to `scheduledFor`.
+- A fire the store fails leaves the schedule as it was, so a later scheduler turn tries the tick again. It is an `error` event with `source: 'store'`. A store outage is reported once per outage, and so is a failure whose outcome is unknown, even when it is not retryable (a full disk, for one). A refusal no retry can fix is reported once per schedule and message.
 - `job.schedule` is `{ key, scheduledFor }` on a fired job and `null` on others. See [Job and context](07-job-and-context.md#job).
 
 ```ts
@@ -228,13 +229,12 @@ queue.process(async (job) => {
 | `lastFiredFor` | `number \| null` | The tick of the last job made. |
 | `lastJobId` | `string \| null` | The id of the last job made. |
 | `queuedTicks` | `number[]` | Ticks in the `'queue'` backlog. |
-| `runCount` | `number` | Jobs made so far. |
+| `runCount` | `number` | Jobs the fires asked for so far. A job whose id already existed and was ignored still counts. |
 | `definitionHash` | `string` | A hash of the definition, used to answer `'unchanged'`. |
 | `definitionVersion` | `number` | The stored `version`. |
 | `formatVersion` | `number` | The record format. |
 | `createdAt` | `number` | When the schedule was first stored, in store time. |
 | `updatedAt` | `number` | When the schedule was last changed, in store time. |
-| `rev` | `number` | The revision, raised on each write. |
 
 ```ts
 const s = await queue.getSchedule('digest')

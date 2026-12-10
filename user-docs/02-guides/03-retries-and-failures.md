@@ -41,7 +41,7 @@ for (const r of attempts) {
 await queue.close()
 ```
 
-Output:
+Output (lines of different jobs can come in another order):
 
 ```text
 store is not durable; jobs are lost on restart { queue: 'emails' }

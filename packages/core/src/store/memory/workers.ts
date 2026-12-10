@@ -3,11 +3,12 @@ import type { HeartbeatWorkerRequest, ListWorkersResult, RegisterWorkerRequest, 
 /** One namespace's worker registry records by worker id. */
 export type WorkerTable = Map<string, WorkerRecord>;
 
-/** Create or replace the record: nothing of an old one is kept. */
+/** Create or replace the record: an old one keeps only its `startedAt`. */
 export function registerWorker(table: WorkerTable, req: RegisterWorkerRequest, now: number): RegisterWorkerResult {
   const { names, ...rest } = structuredClone(req);
-  table.set(req.workerId, { ...rest, names: names ?? null, activeJobs: 0, status: 'running', startedAt: now, lastHeartbeatAt: now });
-  return { startedAt: now, now };
+  const startedAt = table.get(req.workerId)?.startedAt ?? now;
+  table.set(req.workerId, { ...rest, names: names ?? null, activeJobs: 0, status: 'running', startedAt, lastHeartbeatAt: now });
+  return { startedAt, now };
 }
 
 export function heartbeatWorker(table: WorkerTable, req: HeartbeatWorkerRequest, now: number): { ok: boolean } {

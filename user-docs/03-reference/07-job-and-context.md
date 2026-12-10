@@ -68,6 +68,10 @@ SureQ runs a job at least once, never exactly once. Pass `idempotencyKey` to out
 | `cancel()` | `Promise<JobCancelResult<Job<D, R>>>` | The same as `queue.cancel(job.id)`. This snapshot is not changed. |
 | `retry(opts?)` | `Promise<RedriveOutcome>` | Move this failed job, dead letter or not, back to waiting. Throws `InvalidJobStateError` for a job in another state. |
 | `getAttempts()` | `Promise<AttemptRecord[]>` | Every attempt record of this job, oldest first, read fresh. |
+| `finished(opts?)` | `Promise<Jsonify<R> \| null \| undefined>` | Wait for this job's outcome from any pod. See [Finished](#finished). |
+| `on(event, fn)` | `Unsubscribe` | Run `fn` on this job's `active`, `progress`, `completed` or `failed` event from any pod. See [Job events](#job-events). |
+| `once(event, fn)` | `Unsubscribe` | `on` for the next matching event only. |
+| `off(event, fn)` | `void` | Remove one registration of `fn` for `event`. |
 
 ```ts
 await job.remove()
@@ -77,6 +81,63 @@ const records = await job.getAttempts()
 ```
 
 `RedriveOptions` and `RedriveOutcome`: see [Admin](14-admin.md).
+
+### Finished
+
+`finished(opts?)` waits for the job's outcome and settles from the stored record. The guide has the full story: [Waiting for results](../02-guides/18-waiting-for-results.md).
+
+`FinishedOptions`:
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `timeoutMs` | `number` | none | Reject `FinishedTimeoutError` after this many ms. A whole number from 1 to 2147483647, else the call rejects `InvalidOptionError`. The job is not cancelled. |
+| `signal` | `AbortSignal` | none | Stop waiting when aborted and reject with `signal.reason`. The job is not cancelled. Anything that is not an `AbortSignal` rejects `InvalidOptionError`. |
+
+| The record says | The call |
+|---|---|
+| `completed` | Resolves with the result: `undefined` when the handler returned nothing, `null` when it returned `null`. |
+| `failed`, dead letters too | Rejects `JobFailedError`, with `error` and `cause`. |
+| `cancelled` | Rejects `JobCancelledError`. |
+| No record, or the id is held by a later job | Rejects `JobNotFoundError`. |
+| `waiting`, `delayed` or `active` | Keeps waiting. A retry between attempts does not settle it. |
+
+- It reads the store even when this snapshot is already final, so a redriven job is followed to its new outcome.
+- Events trigger reads. A safety poll, `events.finishedPollMs` ([Queue options](01-queue.md#events)), settles it without them.
+- Closing the queue or producer rejects pending calls with `QueueClosedError`. A call on a closed one rejects the same way.
+
+```ts
+const result = await job.finished({ timeoutMs: 30_000 })
+const outcome = await job.finished({ signal: AbortSignal.timeout(5000) })
+```
+
+### Job events
+
+`on` and `once` take a `JobEventName`, `'active' | 'progress' | 'completed' | 'failed'`, and a handler `(e: JobEvent) => unknown`. Another name throws `InvalidOptionError`. They return an `Unsubscribe`, `() => void`, and throw `QueueClosedError` on a closed queue or producer.
+
+`JobEvent`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `jobId` | `string` | The job. |
+| `event` | `JobEventName` | What happened. |
+| `at` | `number` | Store time of the write. |
+| `attempt` | `number` | The job's attempt number after the write; `0` when the event carries none. |
+| `progress` | `JobProgress`, optional | The stored progress, on a `progress` event that carries it. |
+
+- Events are hints: they carry no job data and no result. Read the job for those.
+- A job's handlers are removed after its terminal event (completed, failed for good, or cancelled) reaches this pod. This pod also reads the job when handlers are registered, when its event subscription comes up and after a `resync`: handlers on a job that has already ended get its `completed` or `failed` event once, built from the stored job, and are then removed; a cancelled job, or one with no record left, delivers nothing. Handlers on a job that is already running get its `active` event from that read, once per attempt.
+- Handlers match the job id only: a later job that takes the same id reaches handlers still registered for the earlier one.
+- A handler that is not a function, or an unknown event name, throws `InvalidOptionError` at once.
+- A handler that throws or rejects becomes a queue `error` event (`source: 'listener'`, `context.event` `'job.<name>'`). The others still run.
+- In polling mode `progress` is not delivered, and a job shorter than one poll may not show `active`. With `events: { subscribe: false }` handlers never run and stay until removed or the queue closes, and one warning is logged.
+
+```ts
+const stop = job.on('failed', (e) => console.warn(e.jobId, 'failed on attempt', e.attempt))
+job.once('completed', () => stop())
+job.off('progress', onProgress)
+```
+
+In the last line `onProgress` is a handler you registered with `on('progress', onProgress)`.
 
 ### Related types
 

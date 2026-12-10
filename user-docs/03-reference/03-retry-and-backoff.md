@@ -113,6 +113,7 @@ queue.process(handler, {
 - It returns the wait in ms: a finite number from 0 to 100 years.
 - `spec` is the `StoredBackoff`: `{ type, delay, factor?, maxDelay?, jitter }`, with every default filled in and every duration in ms.
 - The names `fixed` and `exponential` are taken. Using one in `backoffStrategies` is an `InvalidOptionError`.
+- A name is 1 to 64 characters, like `type`.
 - When the name is not registered on the worker, the function throws, or it returns a bad value, the job still retries, on the default backoff. The worker reports a `BackoffStrategyError` on `error` (source `'strategy'`) with `reason` `'unknown'`, `'threw'` or `'invalid-result'`.
 
 ## Related

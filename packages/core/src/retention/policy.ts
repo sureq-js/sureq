@@ -2,14 +2,15 @@ import { InvalidOptionError, type ConfigIssue } from '../errors/catalog.js';
 import type { CompleteRequest, JobRecord } from '../store/contract.js';
 import { tryParseDuration, type Duration } from '../util/duration.js';
 import { closest, validate, type Schema } from '../util/validate.js';
+import { DAY_MS, MINUTE_MS, SECOND_MS } from '../util/time.js';
 
 /**
  * How long finished jobs of one outcome are kept: `true` forever, `false` or `0` none, a number keeps the newest N,
  * `{ count, age }` removes a job when either limit is hit (`count: 0` or `age: 0` is none).
  */
 export type Keep = boolean | number | { count?: number; age?: Duration };
-/** A job's own keep: `true` forever, `false` or `0` none, else an age (a single job has no "newest N"). */
-export type JobKeep = boolean | 0 | Duration | { age: Duration };
+/** A job's own keep: `true` forever, `false` or `0` none, else an age: a duration string or `{ age }` (a single job has no "newest N", so no other bare number). */
+export type JobKeep = boolean | 0 | Exclude<Duration, number> | { age: Duration };
 
 /** Per-outcome policies of a queue or of one job name. */
 export interface RetentionPolicies {
@@ -51,9 +52,13 @@ export interface ResolvedRetention {
 }
 
 const OUTCOMES: readonly Outcome[] = ['completed', 'failed', 'cancelled'];
-const DAY = 86_400_000;
+const DEFAULT_INTERVAL_MS = MINUTE_MS;
+const DEFAULT_PAGE_SIZE = 500;
+const MAX_PAGE_SIZE = 5000;
+const DEFAULT_RESULT_GRACE_MS = 30 * SECOND_MS;
+const DEFAULT_RETAINED_AGE_MS = 7 * DAY_MS;
 export const DEFAULT_COMPLETED: Policy = Object.freeze({ count: 1000 });
-export const DEFAULT_FAILED: Policy = Object.freeze({ ageMs: 14 * DAY });
+export const DEFAULT_FAILED: Policy = Object.freeze({ ageMs: 14 * DAY_MS });
 const KEEP_RULE = 'expected true, false, a count >= 0 or { count?, age? }';
 const JOB_KEEP_RULE = 'expected true, false, 0, a duration or { age }';
 /** A bare number on a job is milliseconds, but on the queue retention it is a count: refuse it on the job. */
@@ -148,10 +153,10 @@ const settingsSchema: Schema<{ retention: Record<string, unknown> }> = {
       schema: {
         fields: {
           completed: { kind: 'unknown' }, failed: { kind: 'unknown' }, cancelled: { kind: 'unknown' }, byName: { kind: 'unknown' },
-          interval: { kind: 'duration', default: 60_000 },
-          pageSize: { kind: 'integer', min: 1, max: 5000, default: 500 },
-          resultGrace: { kind: 'duration', default: 30_000 },
-          retainedAge: { kind: 'duration', default: 7 * DAY },
+          interval: { kind: 'duration', default: DEFAULT_INTERVAL_MS },
+          pageSize: { kind: 'integer', min: 1, max: MAX_PAGE_SIZE, default: DEFAULT_PAGE_SIZE },
+          resultGrace: { kind: 'duration', default: DEFAULT_RESULT_GRACE_MS },
+          retainedAge: { kind: 'duration', default: DEFAULT_RETAINED_AGE_MS },
         },
       },
     },
@@ -160,18 +165,23 @@ const settingsSchema: Schema<{ retention: Record<string, unknown> }> = {
 
 /**
  * The queue's `retention` option with every default. Issues carry the `retention.` path. A queue `failed` of keep none
- * conflicts with dead letters on; a `failed` set while they are on yields `value.warning`.
+ * conflicts with dead letters on; a `failed` set while they are on with no `keep` of their own yields `value.warning`.
+ * `deadLetter` is the queue's `deadLetter` option.
  */
-export function resolveRetention(input: unknown, deadLetterOn: boolean): { value: ResolvedRetention; issues: ConfigIssue[] } {
+export function resolveRetention(input: unknown, deadLetter: unknown): { value: ResolvedRetention; issues: ConfigIssue[] } {
+  const deadLetterOn = deadLetter !== false;
   const issues: ConfigIssue[] = [];
   const add: Add = (i) => issues.push(i);
   let raw: Record<string, unknown> = {};
   try {
-    raw = validate('retention', { retention: input ?? {} }, settingsSchema).retention;
+    raw = validate('retention', { retention: input }, settingsSchema).retention;
   } catch (e) {
     if (!(e instanceof InvalidOptionError)) throw e;
     issues.push(...e.issues);
   }
+  const conflict = (p: Partial<Record<Outcome, Policy>>, path: string): void => {
+    if (deadLetterOn && p.failed === 'none') add({ path: `${path}.failed`, code: 'conflict', message: 'keep none for failed jobs conflicts with deadLetter on: set deadLetter: false, or deadLetter.keep for dead letters' });
+  };
   const own = parsePolicies(isPlainObject(input) ? { completed: input['completed'], failed: input['failed'], cancelled: input['cancelled'] } : {}, 'retention', add, parseKeep);
   const byName: ResolvedRetention['byName'] = {};
   const names = isPlainObject(input) ? input['byName'] : undefined;
@@ -180,21 +190,19 @@ export function resolveRetention(input: unknown, deadLetterOn: boolean): { value
     else {
       for (const [name, policies] of Object.entries(names)) {
         if (name === '') add({ path: 'retention.byName', code: 'invalid_value', message: 'expected non-empty job names' });
-        else byName[name] = parsePolicies(policies, `retention.byName.${name}`, add, parseKeep);
+        else conflict(byName[name] = parsePolicies(policies, `retention.byName.${name}`, add, parseKeep), `retention.byName.${name}`);
       }
     }
   }
-  if (deadLetterOn && own.failed === 'none') {
-    add({ path: 'retention.failed', code: 'conflict', message: 'keep none for failed jobs conflicts with deadLetter on: set deadLetter: false, or deadLetter.keep for dead letters' });
-  }
+  conflict(own, 'retention');
   const failed = own.failed ?? DEFAULT_FAILED;
   const value: ResolvedRetention = {
     completed: own.completed ?? DEFAULT_COMPLETED, failed, cancelled: own.cancelled ?? failed, byName,
-    intervalMs: (raw['interval'] as number | undefined) ?? 60_000, pageSize: (raw['pageSize'] as number | undefined) ?? 500,
-    resultGraceMs: (raw['resultGrace'] as number | undefined) ?? 30_000, retainedAgeMs: (raw['retainedAge'] as number | undefined) ?? 7 * DAY,
+    intervalMs: (raw['interval'] as number | undefined) ?? DEFAULT_INTERVAL_MS, pageSize: (raw['pageSize'] as number | undefined) ?? DEFAULT_PAGE_SIZE,
+    resultGraceMs: (raw['resultGrace'] as number | undefined) ?? DEFAULT_RESULT_GRACE_MS, retainedAgeMs: (raw['retainedAge'] as number | undefined) ?? DEFAULT_RETAINED_AGE_MS,
   };
   // failed jobs kept forever are bounded by nothing, so there is nothing for dead letters to escape
-  const warn = deadLetterOn && own.failed !== undefined && own.failed !== 'forever'
+  const warn = deadLetterOn && (deadLetter as { keep?: unknown } | undefined)?.keep === undefined && own.failed !== undefined && own.failed !== 'forever'
     ? 'retention.failed bounds only failed jobs that are not dead letters; dead letters are kept until redriven or removed unless deadLetter.keep is set'
     : undefined;
   if (warn !== undefined) value.warning = warn;

@@ -46,7 +46,7 @@ await queue.deleteSchedule('team-digest')
 await queue.close()
 ```
 
-Output (your times differ):
+Output (your dates, times and job ids differ):
 
 ```text
 created unchanged

@@ -119,8 +119,10 @@ export const leaseGroup: ConformanceGroup = {
       const middle = jobs[Math.floor(n / 2)]!.lease!.expiresAt;
       await env.elapse(Math.max(0, middle - (await env.store.now())));
       while ((await env.store.now()) < middle) await env.elapse(1);
-      // half the renews start before the sweep and half after it
-      const renew = (j: JobRecord) => env.store.renew(s, { id: j.id, token: j.token, leaseMs: env.leaseMs });
+      // half the renews start before the sweep and half after it; a renewed lease must outlive the final sweeps below,
+      // which wait for the last claim's expiry, however long the claims took
+      const renewMs = 10 * env.leaseMs + spread;
+      const renew = (j: JobRecord) => env.store.renew(s, { id: j.id, token: j.token, leaseMs: renewMs });
       const even = jobs.filter((_, i) => i % 2 === 0);
       const odd = jobs.filter((_, i) => i % 2 === 1);
       const [early, first, late] = await Promise.all([
@@ -136,6 +138,8 @@ export const leaseGroup: ConformanceGroup = {
         if (r.swept.length === 0) break;
         for (const j of r.swept) sweptIds.add(j.id);
       }
+      const renewedUntil = Math.min(...renews.map((r) => (r.ok ? r.expiresAt : Infinity)));
+      assert.ok((await env.store.now()) < renewedUntil, 'harness too slow: a renewed lease ran out before the final sweep');
       for (const [i, j] of jobs.entries()) {
         const renewed = renews[i]!.ok;
         assert.notEqual(renewed, sweptIds.has(j.id), `job ${i}: exactly one of renew and sweep wins`);

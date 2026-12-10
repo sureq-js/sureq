@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { StoreNotReadyError } from '../../src/errors/catalog.js';
+import { StoreError, StoreNotReadyError } from '../../src/errors/catalog.js';
 import { Queue } from '../../src/queue/queue.js';
 import { MemoryStore } from '../../src/store/memory/memory-store.js';
 import { clientFor } from '../../src/store/client.js';
@@ -32,6 +32,35 @@ describe('ready and store time', () => {
     g.open();
     await ready;
     expect(spy.calls.map((c) => c.op)).toEqual(['open', 'ensureNamespaceMeta', 'now']);
+  });
+
+  it('ready: waits out a retryable store error that is no outage, and answers a non-retryable one', async () => {
+    const raw = new MemoryStore();
+    let fails = 1;
+    const conflict = () => new StoreError('conflict', { operation: 'now', retryable: true, outcomeUnknown: false });
+    const spy = spyStore(raw, { now: () => (fails-- > 0 ? Promise.reject(conflict()) : raw.now()) });
+    await new Queue('r', { store: spy.store, logger: silent }).ready({ timeoutMs: 5000 });
+    expect(spy.calls.filter((c) => c.op === 'now')).toHaveLength(2);
+
+    const bad = new StoreError('bad', { operation: 'now', retryable: false, outcomeUnknown: false });
+    const refused = spyStore(new MemoryStore(), { now: () => Promise.reject(bad) }).store;
+    await expect(new Queue('r', { store: refused, logger: silent }).ready({ timeoutMs: 5000 })).rejects.toBe(bad);
+  });
+
+  it('ready: rejects at once on a non-retryable error with an unknown outcome, and waits out a retryable one', async () => {
+    vi.useFakeTimers();
+    const lasting = new StoreError('disk full', { operation: 'now', retryable: false, outcomeUnknown: true });
+    const refused = spyStore(new MemoryStore(), { now: () => Promise.reject(lasting) }).store;
+    await expect(new Queue('r', { store: refused, logger: silent }).ready({ timeoutMs: 60_000 })).rejects.toBe(lasting);
+
+    const passing = new StoreError('timeout', { operation: 'now', retryable: true, outcomeUnknown: true });
+    const spy = spyStore(new MemoryStore(), { now: () => Promise.reject(passing) });
+    let settled = false;
+    const waiting = new Queue('r', { store: spy.store, logger: silent }).ready({ timeoutMs: 60_000 }).catch((e: unknown) => ((settled = true), e));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(55_000);
+    expect(await waiting).toBeInstanceOf(StoreNotReadyError);
   });
 
   it('ready: concurrent calls share one attempt', async () => {

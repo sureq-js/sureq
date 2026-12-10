@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { StoreUnavailableError } from '../../src/errors/catalog.js';
 import { Queue } from '../../src/queue/queue.js';
-import type { FireScheduleRequest, Scope, Store } from '../../src/store/contract.js';
+import type { FireScheduleBatchRequest, FireScheduleRequest, Scope, Store } from '../../src/store/contract.js';
 import { MemoryStore } from '../../src/store/memory/memory-store.js';
 import { useFakeTime } from '../helpers/fake-time.js';
 import { silent } from '../helpers/harness.js';
@@ -43,7 +43,7 @@ describe('schedule failover (regression)', () => {
     const view = freezable(w.store);
     let first = true;
     const dying = w.pod(spyStore(view, {
-      fireSchedule: async (s: Scope, r: FireScheduleRequest) => {
+      fireSchedule: async (s: Scope, r: FireScheduleRequest | FireScheduleBatchRequest) => {
         const res = await view.fireSchedule(s, r);
         if (first) {
           first = false;

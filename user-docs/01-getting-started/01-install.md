@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Node.js 22 or newer.
+- Node.js 22 or newer. Node 20 is end-of-life and is not supported.
 - No other runtime dependencies.
 
 ## Install the package
@@ -64,7 +64,7 @@ You need a durable store when:
 - jobs must survive a restart or a deploy, or
 - several processes or pods share one queue.
 
-A durable store is a store adapter that implements the store contract. A `Producer` always needs a `store` option, because it never creates one. The store contract is experimental until 1.1. See [Stores](../04-stores/01-store-contract.md).
+A durable store is a store adapter that implements the store contract. A `Producer` always needs a `store` option, because it never creates one. From core 1.1 on, the store contract is frozen at `contractVersion` 1, so an adapter that passes the 1.1 conformance suite keeps working across later minor releases. The Postgres store is one: see [Postgres](../04-stores/04-postgres.md), and [Stores](../04-stores/01-store-contract.md) to write your own.
 
 ## AI coding agents
 

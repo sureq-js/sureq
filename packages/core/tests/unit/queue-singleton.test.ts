@@ -100,7 +100,7 @@ describe('singleton keys through the queue', () => {
   it('singleton: invalid key throws InvalidOptionError without a store call', async () => {
     const { q, store } = setup();
     const add = vi.spyOn(store, 'add');
-    for (const key of ['', 'k'.repeat(256), 42]) await expect(q.add(1, { singletonKey: key as string })).rejects.toThrow(InvalidOptionError);
+    for (const key of ['', 'k'.repeat(256), 42, 'k\u0000']) await expect(q.add(1, { singletonKey: key as string })).rejects.toThrow(InvalidOptionError);
     expect(add).not.toHaveBeenCalled();
     const r = await q.add(1, { singletonKey: null });
     expect(r.added).toBe(true);

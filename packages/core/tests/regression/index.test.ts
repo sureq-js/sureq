@@ -67,6 +67,15 @@ const OWNED: Array<[name: string, file: string]> = [
 ];
 /** Other regression and gate files kept in this folder. */
 const EXTRA: Array<[name: string, file: string]> = [
+  ['regression: health does not report a closed store as connected', 'closed-store-health.test.ts'],
+  ['regression: InvalidTransactionError says nothing was applied', 'input-checks.test.ts'],
+  ['regression: keep none for failed jobs of one name conflicts with dead letters', 'input-checks.test.ts'],
+  ['regression: getJob, cancel and remove refuse an empty id like redrive does', 'input-checks.test.ts'],
+  ['regression: redrive names an empty id as the fault', 'input-checks.test.ts'],
+  ['regression: a null logger or retention is refused', 'input-checks.test.ts'],
+  ['regression: an empty backoff strategy name is refused', 'input-checks.test.ts'],
+  ['regression: a null schedule definition is named as the fault', 'input-checks.test.ts'],
+  ['regression: an over-budget stack is cut, not dropped', 'input-checks.test.ts'],
   ['concurrency: regression throwing handler does not lose a slot', 'throwing-handler-slot.test.ts'],
   ['names: pod without a handler for X leaves X jobs waiting and does not fail them', 'names-missing-handler.test.ts'],
   ['hygiene: no skipped, todo or only tests', 'hygiene.test.ts'],
@@ -81,12 +90,14 @@ const EXTRA: Array<[name: string, file: string]> = [
   ['worker: an add landing during an empty claim is picked up without waiting a full poll', 'lost-wakeup.test.ts'],
   ['worker: close deadline counts from the close call even with a claim in flight', 'close-deadline.test.ts'],
   ['events: a zero-delay retry reports waiting', 'zero-delay-retry.test.ts'],
+  ['regression: retrying reports the attempt that failed even when the job is claimed again first', 'retrying-attempt.test.ts'],
   ['serialize: a circular value error cause does not contain property names', 'serialization-cause.test.ts'],
   ['regression: addBulk (plain and atomic) still reports InvalidMergeResultError with the cause', 'merge-throw-wrapped.test.ts'],
   ['regression: queue.ready() ends a start-up outage; add() and health() work at once', 'ready-ends-outage.test.ts'],
   ['regression: producer.ready() ends a start-up outage; add() and health() work at once', 'ready-ends-outage.test.ts'],
   ['regression: an unknown option is an InvalidOptionError', 'console-logger-level.test.ts'],
   ['regression: the documented two-argument form keeps name Error', 'serialize-error-unreadable-message.test.ts'],
+  ['regression: a queue whose pollMin exceeds its pollMax is refused at construction', 'queue-poll-range.test.ts'],
 ];
 
 describe('regression index', () => {

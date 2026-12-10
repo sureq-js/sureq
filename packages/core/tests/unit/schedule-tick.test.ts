@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { InvalidOptionError, StoreRequestError, StoreUnavailableError } from '../../src/errors/catalog.js';
+import { InvalidOptionError, StoreError, StoreRequestError, StoreUnavailableError } from '../../src/errors/catalog.js';
 import type { ErrorEvent } from '../../src/events/types.js';
 import { Queue } from '../../src/queue/queue.js';
 import type { QueueOptions } from '../../src/queue/options.js';
-import type { FireScheduleRequest, FireScheduleResult, Scope, Store } from '../../src/store/contract.js';
+import type { FireScheduleBatchRequest, FireScheduleRequest, FireScheduleResult, Scope, Store } from '../../src/store/contract.js';
 import { MemoryStore } from '../../src/store/memory/memory-store.js';
 import { useFakeTime } from '../helpers/fake-time.js';
 import { silent } from '../helpers/harness.js';
@@ -219,12 +219,12 @@ describe('scheduler loop', () => {
     let aFired = () => {};
     const aGate = new Promise<void>((r) => (aFired = r));
     const answers: FireScheduleResult[] = [];
-    const sa = spyStore(store, { fireSchedule: async (s: Scope, r: FireScheduleRequest) => {
+    const sa = spyStore(store, { fireSchedule: async (s: Scope, r: FireScheduleRequest | FireScheduleBatchRequest) => {
       const res = await store.fireSchedule(s, r);
       aFired();
       return res;
     } });
-    const sb = spyStore(store, { fireSchedule: async (s: Scope, r: FireScheduleRequest) => {
+    const sb = spyStore(store, { fireSchedule: async (s: Scope, r: FireScheduleRequest | FireScheduleBatchRequest) => {
       await aGate;
       const res = await store.fireSchedule(s, r);
       answers.push(res);
@@ -265,7 +265,7 @@ describe('scheduler loop', () => {
     const { pod, fired, clock, store } = setup();
     let open = () => {};
     const gate = new Promise<void>((r) => (open = r));
-    const spy = spyStore(store, { fireSchedule: async (s: Scope, r: FireScheduleRequest) => {
+    const spy = spyStore(store, { fireSchedule: async (s: Scope, r: FireScheduleRequest | FireScheduleBatchRequest) => {
       await gate;
       return store.fireSchedule(s, r);
     } });
@@ -293,7 +293,7 @@ describe('scheduler loop', () => {
     let release = () => {};
     const hung = new Promise<void>((r) => (release = r));
     cleanups.push(() => release());
-    const spy = spyStore(store, { fireSchedule: async (s: Scope, r: FireScheduleRequest) => (await hung, store.fireSchedule(s, r)) });
+    const spy = spyStore(store, { fireSchedule: async (s: Scope, r: FireScheduleRequest | FireScheduleBatchRequest) => (await hung, store.fireSchedule(s, r)) });
     const q = pod({ store: spy.store });
     await q.upsertSchedule('k', every());
     clock.t += 1000;
@@ -495,6 +495,26 @@ describe('scheduler loop', () => {
     expect(errors.map((e) => [e.source, e.context.operation])).toEqual([['store', 'fireSchedule'], ['store', 'listDueSchedules']]);
   });
 
+  it('schedule-tick: a non-retryable fire failure with an unknown outcome is an outage, reported once with the outage that follows', async () => {
+    let outage = false;
+    const faults = {
+      before: (op: string) => {
+        if (op === 'fireSchedule') throw new StoreError('disk full', { operation: op, retryable: false, outcomeUnknown: true });
+        if (outage && op === 'listDueSchedules') throw new StoreUnavailableError('down', { operation: op, retryable: true, outcomeUnknown: false });
+      },
+    };
+    const { pod, step } = setup({ faults });
+    const q = pod();
+    const errors: ErrorEvent[] = [];
+    q.on('error', (e) => void errors.push(e));
+    await q.upsertSchedule('k', every());
+    q.startScheduler();
+    for (let i = 0; i < 3; i++) await step();
+    outage = true;
+    for (let i = 0; i < 2; i++) await step();
+    expect(errors.map((e) => [e.source, e.context.operation])).toEqual([['store', 'fireSchedule']]);
+  });
+
   it('schedule-tick: a broken schedule does not hold back the rest of a full batch, nor spin', async () => {
     const { pod, store, scope, clock } = setup();
     const spy = spyStore(store);
@@ -586,5 +606,24 @@ describe('scheduler loop', () => {
     expect(lists).toBeLessThanOrEqual(11);
     expect(fires).toBe(2 * lists);
   });
-});
 
+  it('schedule-tick: an ended schedule still fires its queued ticks in backlog mode, then nothing', async () => {
+    const { clock, store, scope, pod, fired, step } = setup();
+    const q = pod();
+    q.startScheduler();
+    await q.upsertSchedule('k', every('1s', { overlap: 'queue' }));
+    await step();
+    expect(fired()).toHaveLength(1);
+    // the last tick ends the schedule while the first job is unfinished, so it is queued
+    const rec = (await store.getSchedule(scope, { key: 'k' }))!;
+    clock.t = rec.nextRunAt;
+    const job = { id: `sched:k:${rec.nextRunAt}`, data: fired()[0]!.data, formatVersion: 1, maxAttempts: 1 };
+    const ending = await store.fireSchedule(scope, { key: 'k', expectedRev: rec.rev, mode: 'tick', jobs: [job], nextRunAt: null, endedReason: 'limit' });
+    expect(ending).toMatchObject({ outcome: 'queued', schedule: { endedReason: 'limit', queuedTicks: [rec.nextRunAt] } });
+    await store.cancel(scope, { id: fired()[0]!.id });
+    await step();
+    expect(fired().map((j) => j.scheduledFor)).toEqual([fired()[0]!.scheduledFor, rec.nextRunAt]);
+    await step(5000);
+    expect(fired()).toHaveLength(2);
+  });
+});

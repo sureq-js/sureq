@@ -35,6 +35,8 @@ server.listen(8080)
 
 **Fix.** Check that the store is reachable and its settings are right, then call `ready()` again. Pass a longer wait with `ready({ timeoutMs })` if the store is slow to start.
 
+`ready()` waits only through an outage. A store error that is not one, such as `StoreRequestError` (`STORE_BAD_REQUEST`, "the store is not open") after your application closed the store, is thrown at once.
+
 ### `new Queue(...)` throws `INVALID_OPTION`
 
 **Cause.** An option has a bad type, is out of range, is unknown, or conflicts with another.
@@ -45,7 +47,7 @@ server.listen(8080)
 
 **Cause.** The store adapter was built for a different store contract version than this SureQ release accepts.
 
-**Fix.** Install the adapter version made for your SureQ version. The store contract is experimental until 1.1, so upgrade both together. See [Contract version](../04-stores/01-store-contract.md#contract-version).
+**Fix.** Install the adapter version made for your SureQ version. Within a major version the contract version does not change, so one side is from another major version, or from a build made before the first release. See [Contract version](../04-stores/01-store-contract.md#contract-version).
 
 ### Start-up fails with `STORE_FORMAT_UNSUPPORTED`
 
@@ -182,6 +184,24 @@ A job with a delay is `delayed`, not `waiting`, until it is due. That is expecte
 
 **Fix.** Finish the deploy so every pod runs the same major and minor release. See [Upgrade notes](01-upgrade-notes.md#mixed-version-pods).
 
+### `health()` warns `CLUSTER_EVENTS_UNAVAILABLE`, and `status` is `'degraded'`
+
+**Cause.** The queue has `queue.cluster` listeners, but its store has neither live events nor a change feed, so they receive nothing. The warning stays while such listeners exist.
+
+**Fix.** Use a store that declares `events` or `changeFeed`. If you do not need cluster events, remove the listeners or set `events: { subscribe: false }`. See [Cluster events](../02-guides/17-cluster-events.md#a-store-without-events).
+
+### `queue.cluster` listeners miss events, or get `resync`
+
+**Cause.** Cluster events are hints. The store's event channel dropped, the pod is polling (which sees state changes only), or the listener fell more than 10 000 events behind.
+
+**Fix.** On `resync`, read again what you track with `getJob` or `getJobs`. Check `queue.cluster.status().mode`: `'polling'` on Postgres means the listener connection is down or `listen` is `false`. See [Cluster events](../02-guides/17-cluster-events.md#push-and-polling).
+
+### Writes on Postgres fail with "too many notifications in the NOTIFY queue"
+
+**Cause.** With cluster events published (the default), every changed job sends one Postgres notification. Postgres keeps notifications until every listening session has read them. A session that listens but stopped reading fills the server's notification queue, and once it is full every write that sends one fails at commit.
+
+**Fix.** Watch `SELECT pg_notification_queue_usage()` and alert well before it reaches 1. Find the session that stopped reading in `pg_stat_activity` (Postgres names it in its log once the queue is half full) and end it. Set `events: { publish: false }` on pods whose changes no pod listens to. See the [Postgres store README](https://github.com/sureq-js/sureq/blob/main/packages/postgres/README.md#the-notification-queue).
+
 ## Shutdown
 
 ### Pods are killed before shutdown ends, and jobs run again later
@@ -196,7 +216,7 @@ queue.process(handler, { shutdownTimeout: '20s' })
 
 ### The process does not exit
 
-**Cause.** A running worker, an active job, a running scheduler, or a call still waiting on SureQ (an add, `ready()`, `health()` or `close()`) keeps the process alive. SureQ never exits the process for you.
+**Cause.** A running worker, an active job, a running scheduler, or a call still waiting on SureQ (`ready()`, `health()` or `close()`) keeps the process alive. A store call such as `add`, and the `alerts` check, hold only a timer that does not keep the process alive, so a bare script can end while they are pending. An `add` held while the store is unreachable (`onDisconnected: 'wait'`) does keep it alive, up to `maxWait`. SureQ never exits the process for you.
 
 **Fix.** Call `await queue.close()` when you are done, and close your other resources, such as an HTTP server. Or set the queue option `signals: ['SIGTERM']` so a signal closes the queue.
 

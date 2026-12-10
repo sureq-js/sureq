@@ -184,7 +184,7 @@ export const fencingGroup: ConformanceGroup = {
         assert.equal(rec.lease?.owner, 'w2');
       }
       assert.equal(done.ok, !expired, 'only a live lease can complete');
-    });
+    }, { fakeClock: true });
 
     t.test('fencing: sweep does not undo a renew that landed first', sweepDoesNotUndoRenew);
 

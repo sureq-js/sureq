@@ -7,6 +7,7 @@ import type { StoreClient } from '../store/client.js';
 import type { PodMetrics } from '../metrics/metrics.js';
 import type { HistoryOption, JobRecord, Scope, SweepRequest, SweptJob } from '../store/contract.js';
 import { platform, type Timer } from '../platform/index.js';
+import { POISON_PILL } from '../errors/codes.js';
 
 /** Full batches swept back to back in one tick, at most. */
 const MAX_ROUNDS = 10;
@@ -42,7 +43,7 @@ export interface SweeperHost {
  */
 function sweepErrors(maxCrashes: number): Pick<SweepRequest, 'failError' | 'poisonError'> {
   const poison: SerializedError = {
-    v: 1, name: 'PoisonPillError', code: 'POISON_PILL', message: `Job crashed its worker too many times (limit ${maxCrashes})`, props: { maxCrashes },
+    v: 1, name: 'PoisonPillError', code: POISON_PILL, message: `Job crashed its worker too many times (limit ${maxCrashes})`, props: { maxCrashes },
   };
   return { failError: JSON.stringify(STALLED), poisonError: JSON.stringify(poison) };
 }

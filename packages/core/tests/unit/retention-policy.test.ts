@@ -59,6 +59,7 @@ describe('retention policy', () => {
     const { store, calls } = spyStore(new MemoryStore());
     const q = new Queue('q', { logger: silent, store });
     const before = calls.length;
+    // @ts-expect-error: the types refuse a bare number too
     const err = await q.add(1, { keep: { completed: 1000 } }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(InvalidOptionError);
     expect((err as InvalidOptionError).issues.map((i) => i.path)).toEqual(['keep.completed']);
@@ -153,5 +154,15 @@ describe('retention policy', () => {
     expect(sweepExt(cfg(undefined))).toEqual({ retention: { retainMs: 14 * D } });
     expect(resolveRetention({ failed: { age: '1d' } }, true).value.warning).toMatch(/deadLetter\.keep/);
     expect(resolveRetention({ failed: { age: '1d' } }, false).value.warning).toBeUndefined();
+  });
+
+  it('does not tell a queue that sets deadLetter.keep to set deadLetter.keep', async () => {
+    const warn = vi.fn();
+    const logger = { ...silent, warn };
+    const q = new Queue('q', { store: new MemoryStore(), logger, retention: { failed: { age: '1d' } }, deadLetter: { keep: { age: '30d' } } });
+    const bare = new Queue('r', { store: new MemoryStore(), logger, retention: { failed: { age: '1d' } } });
+    expect(warn.mock.calls.map((c) => c[1]?.queue)).toEqual(['r']);
+    await q.close();
+    await bare.close();
   });
 });

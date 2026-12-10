@@ -27,6 +27,7 @@ function corrupting(bad: Set<string>, over: Overrides = {}, field: 'data' | 'err
       const rec = await inner.get(...a);
       return rec && spoil(rec);
     },
+    list: async (...a) => (await inner.list(...a)).map(spoil),
     ...over,
   }).store;
 }
@@ -118,6 +119,22 @@ describe('stored data that cannot be deserialized', () => {
     const err = await q.getJob('x').catch((e: unknown) => e);
     expect(err).toBeInstanceOf(DeserializationError);
     expect((err as Error).message).toBe('the stored data of job "x" cannot be deserialized');
+  });
+  it('deserialization: getJobs and getDeadLetters list an unreadable job with data null and keep the rest of the page', async () => {
+    const bad = new Set<string>();
+    const q = queue(corrupting(bad));
+    await q.add({ n: 1 }, { id: 'bad' });
+    await q.add({ n: 2 }, { id: 'good' });
+    bad.add('bad');
+    expect((await q.getJobs('waiting')).map((j) => [j.id, j.data])).toEqual([['bad', null], ['good', { n: 2 }]]);
+    const w = q.process(async () => undefined, { ...poll(10), concurrency: 2, acknowledgeVolatileStore: true });
+    await vi.waitFor(async () => expect(await q.countDeadLetters()).toBe(1));
+    await w.close();
+    const { jobs } = await q.getDeadLetters();
+    expect(jobs).toHaveLength(1);
+    // the dead letter says why: the worker stored the DeserializationError, which is readable
+    expect(jobs[0]).toMatchObject({ id: 'bad', data: null, error: { code: 'DESERIALIZATION_FAILED' } });
+    expect(JSON.stringify(jobs[0])).not.toContain('SECRET');
   });
 
   it('deserialization: a batch worker that loses the lease of an unreadable job emits leaseLost instead of throwing', async () => {

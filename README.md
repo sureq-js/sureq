@@ -21,6 +21,9 @@ Using a coding agent? Install the [SureQ agent skill](skills/sureq) with `npx sk
 | --- | --- |
 | [`@sureq/core`](packages/core) | The queue, workers and the contract every store implements |
 | [`@sureq/store-test`](packages/store-test) | Conformance suite for stores |
+| [`@sureq/postgres`](packages/postgres) | The official Postgres store: durable jobs shared by many pods |
+
+Upgrading from an earlier release: read [UPGRADING.md](UPGRADING.md) for the order of a rolling upgrade and each release's steps.
 
 Writing your own store: follow the [adapter-author guide](user-docs/04-stores/02-writing-your-own.md) and copy the
 [commented template](examples/store-template/README.md), which passes the full conformance suite.

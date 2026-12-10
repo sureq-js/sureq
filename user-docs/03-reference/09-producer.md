@@ -38,6 +38,7 @@ await emails.add({ to: 'ada@example.com' })
 | `onDisconnected` | `'reject' \| 'wait'` | `'reject'` | What `add` does while the store is unreachable. |
 | `maxWait` | `Duration` | `'10s'` | Longest an `add` waits in `'wait'` mode. |
 | `maxBufferedAdds` | `number` | `1000` | Most adds waiting in `'wait'` mode. |
+| `events` | `{ publish?: boolean; pollIntervalMs?: Duration; finishedPollMs?: Duration }` | `{ publish: true }` | `publish`: whether this store object publishes job changes to other pods; one value per store object, another value on a later queue or producer throws. `pollIntervalMs` and `finishedPollMs` are as on a queue (see [Queue options](01-queue.md#events)). |
 
 Each option means the same as on a queue; the [Queue options](01-queue.md#queue-options) tables give the details.
 
@@ -55,6 +56,7 @@ new Producer<{ to: string }>('emails', { store, filter: (data) => data.to.includ
 new Producer('emails', { store, filter: async () => true, filterTimeoutMs: 1000 })
 new Producer('emails', { store, logger: false })
 new Producer('emails', { store, reconnect: { maxDelay: '1m' } })
+new Producer('emails', { store, events: { publish: false } })
 new Producer('emails', { store, onDisconnected: 'wait' })
 new Producer('emails', { store, onDisconnected: 'wait', maxWait: '30s' })
 new Producer('emails', { store, onDisconnected: 'wait', maxBufferedAdds: 5000 })
@@ -75,6 +77,8 @@ A producer has the same methods as a queue, minus the ones that run jobs. Each o
 | Schedules | `upsertSchedule`, `getSchedule`, `listSchedules`, `pauseSchedule`, `resumeSchedule`, `deleteSchedule`, `nextRuns`, `previewSchedule` |
 | Life cycle | `ready`, `health`, `close` |
 | Events | `on`, `once`, `off` |
+
+`add` and `addBulk` take `transaction` too, so an API pod can add a job inside its own database transaction. See [Adding jobs inside your own transaction](../02-guides/19-transactional-enqueue.md).
 
 It has no `process`, `processBatch`, `startScheduler`, `stopScheduler` or `getAlerts`. Its properties are `name`, `namespace`, `closed`, `connectionState` and `formatVersion`.
 

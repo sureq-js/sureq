@@ -60,8 +60,16 @@ describe('workers', () => {
       [{ labels: { ['k'.repeat(65)]: 'v' } }, `labels.${'k'.repeat(64)}`],
       [{ labels: { k: 'v'.repeat(65) } }, 'labels.k'],
       [{ labels: { k: 1 } }, 'labels.k'],
+      [{ labels: { k: 'a\u0000b' } }, 'labels.k'],
+      [{ labels: { ['\uD800']: 'v' } }, 'labels.\uD800'],
+      [{ workerId: 'w'.repeat(256) }, 'workerId'],
+      [{ workerId: 'é'.repeat(128) }, 'workerId'],
+      [{ workerId: 'w\u0000' }, 'workerId'],
+      [{ workerId: 'w\uDC00' }, 'workerId'],
       [{ labels: 'x' }, 'labels'],
       [{ host: '' }, 'host'],
+      [{ host: 'h\u0000' }, 'host'],
+      [{ host: 'h\uD800' }, 'host'],
       [{ heartbeatInterval: '500ms' }, 'heartbeatInterval'],
       [{ heartbeatInterval: '2d' }, 'heartbeatInterval'],
     ];
@@ -377,9 +385,10 @@ describe('workers', () => {
     const purgeDown = world({ purgeWorkers: () => Promise.reject(new Error('down')) });
     const p = purgeDown.queue();
     p.process(async () => {}, { ...HB, sweepInterval: '1s' });
-    await purgeDown.tick(3500);
+    // past the 15 s between the sweeper's stats reads: the second read still happens after failed purges
+    await purgeDown.tick(16_500);
     expect(purgeDown.ops('purgeWorkers').length).toBeGreaterThanOrEqual(2);
-    expect(purgeDown.ops('stats')).toHaveLength(purgeDown.ops('purgeWorkers').length);
+    expect(purgeDown.ops('stats')).toHaveLength(2);
   });
 
   it('workers: health warns when schedules exist and no live worker runs a scheduler', async () => {

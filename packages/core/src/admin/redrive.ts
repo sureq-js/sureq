@@ -88,13 +88,14 @@ const storeOptions = (o: { delay?: number; priority?: number; resetAttempts?: bo
   ...(o.resetAttempts !== undefined && { resetAttempts: o.resetAttempts }),
 });
 
+const deadLetterPage = (h: AdminHost, f: { reason?: DeadLetterReason; olderThan?: number }, offset: number, limit: number): Promise<JobRecord[]> =>
+  h.client.call('list', h.scope, { state: 'failed', deadLetter: filterOf(f), orderBy: 'deadLetterAt', order: 'asc', offset, limit });
+
 /** One page of dead letters, oldest first; the cursor is an offset, so a redrive between pages can shift it. */
 export async function getDeadLetters(h: AdminHost, opts: unknown = {}): Promise<{ jobs: Job[]; nextCursor: string | null }> {
   const o = validate('getDeadLetters', opts, readSchema);
-  const offset = o.cursor === undefined ? 0 : Number(o.cursor);
-  const recs = await h.client.call('list', h.scope, {
-    state: 'failed', deadLetter: filterOf(o), orderBy: 'deadLetterAt', order: 'asc', offset, limit: o.limit,
-  });
+  const offset = Number(o.cursor ?? 0);
+  const recs = await deadLetterPage(h, o, offset, o.limit);
   const now = await h.client.call('now');
   return { jobs: recs.map((rec) => h.toJob(rec, now)), nextCursor: recs.length === o.limit ? String(offset + o.limit) : null };
 }
@@ -104,20 +105,23 @@ export async function countDeadLetters(h: AdminHost, opts: unknown = {}): Promis
   const o = validate('countDeadLetters', opts, countSchema);
   let n = 0;
   for (let offset = 0; ; offset += MAX_PAGE) {
-    const page = await h.client.call('list', h.scope, { state: 'failed', deadLetter: filterOf(o), orderBy: 'deadLetterAt', order: 'asc', offset, limit: MAX_PAGE });
+    const page = await deadLetterPage(h, o, offset, MAX_PAGE);
     n += page.length;
     if (page.length < MAX_PAGE) return n;
   }
 }
 
 function emitRedriven(h: AdminHost, outcomes: RedriveOutcome[]): void {
-  let any = false;
-  for (const o of outcomes) {
-    if (o.status !== 'redriven') continue;
-    any = true;
-    h.emit('redriven', { id: o.id, state: o.state, viaDeadLetter: o.viaDeadLetter });
+  for (const o of outcomes) if (o.status === 'redriven') h.emit('redriven', { id: o.id, state: o.state, viaDeadLetter: o.viaDeadLetter });
+  if (outcomes.some((o) => o.status === 'redriven')) h.redriven();
+}
+
+/** Throws InvalidOptionError, path `id`, unless `list` is an array of non-empty strings. */
+export function checkIds(scope: string, list: unknown, rule = 'expected a string job id'): asserts list is string[] {
+  if (!Array.isArray(list) || !list.every((id) => typeof id === 'string' && id !== '')) {
+    const empty = Array.isArray(list) && list.includes('');
+    throw new InvalidOptionError(scope, [{ path: 'id', code: empty ? 'invalid_value' : 'invalid_type', message: empty ? 'expected non-empty job ids' : rule }]);
   }
-  if (any) h.redriven();
 }
 
 /**
@@ -126,23 +130,27 @@ function emitRedriven(h: AdminHost, outcomes: RedriveOutcome[]): void {
  */
 export async function redrive(h: AdminHost, ids: unknown, opts: unknown, single: boolean): Promise<RedriveOutcome[]> {
   const list = single ? [ids] : ids;
-  if (!Array.isArray(list) || !list.every((id) => typeof id === 'string' && id !== '')) {
-    throw new InvalidOptionError('redrive', [{ path: 'id', code: 'invalid_type', message: single ? 'expected a string job id' : 'expected an array of string job ids' }]);
-  }
+  checkIds('redrive', list, single ? undefined : 'expected an array of string job ids');
   const o = storeOptions(validate('redrive', opts ?? {}, optionsSchema));
   const out: RedriveOutcome[] = [];
   for (let i = 0; i < list.length; i += MAX_PAGE) {
     const chunk = (list as string[]).slice(i, i + MAX_PAGE);
     // A redriven job makes the queue non-empty again: an evaluation in flight must re-read.
     h.drainedLatch.addStarted();
-    const res = await h.client.call('redrive', h.scope, { ids: chunk, limit: chunk.length, ...o });
+    // the store refuses a repeated id: send each once, then answer a repeat as the job stands after the first
+    const once = [...new Set(chunk)];
+    const res = await h.client.call('redrive', h.scope, { ids: once, limit: once.length, ...o });
     emitRedriven(h, res);
-    out.push(...res);
+    for (const id of chunk) {
+      const k = once.indexOf(id), r = res[k]!;
+      if (r.status === 'redriven') res[k] = { id, status: 'skipped', reason: 'not-failed' };
+      out.push(r);
+    }
   }
-  const dup = out.find((x) => x.status === 'skipped' && x.reason === 'duplicate-id');
-  if (single && dup) {
-    const holder = await h.client.call('get', h.scope, dup.id.slice(0, dup.id.lastIndexOf('#')));
-    throw new DuplicateJobError({ jobId: dup.id, existingState: holder?.state ?? 'failed', by: 'id', reason: 'superseded' });
+  const dup = out[0] as Extract<RedriveOutcome, { status: 'skipped' }>;
+  if (single && dup.reason === 'duplicate-id') {
+    const held = await h.client.call('get', h.scope, dup.id.slice(0, dup.id.lastIndexOf('#')));
+    throw new DuplicateJobError({ jobId: dup.id, existingState: held?.state ?? 'failed', by: 'id', reason: 'superseded' });
   }
   return out;
 }
@@ -183,12 +191,8 @@ export async function redriveAll(h: AdminHost, filter: unknown, opts: unknown): 
     }
     summary.redriven += moved;
     left -= moved;
-    if (res.length < limit) {
-      summary.done = true;
-      break;
-    }
     // A full page that moved nothing would repeat forever.
-    if (moved === 0) break;
+    if ((summary.done = res.length < limit) || moved === 0) break;
   }
   return summary;
 }

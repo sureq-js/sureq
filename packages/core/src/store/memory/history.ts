@@ -1,7 +1,7 @@
-import type { ClaimHistoryOption, JobRecord, Payload, StoredAttempt } from '../contract.js';
+import type { JobRecord, Payload, ReleaseReason, StoredAttempt } from '../contract.js';
 
 /** The `history` field of a request; absent means on with the default cap. */
-export type HistoryExt = ClaimHistoryOption | undefined;
+export type HistoryExt = false | { max?: number; host?: string | null; pausedMs?: number } | undefined;
 
 /** Records kept per job when a request does not name a cap. */
 export const DEFAULT_MAX_RECORDS = 50;
@@ -11,6 +11,8 @@ export interface AttemptEnd {
   outcome: 'completed' | 'failed' | 'crashed' | 'cancelled' | 'released';
   endedBy: 'worker' | 'sweeper' | 'cancel' | 'shutdown';
   error: Payload | null;
+  /** Set by a release. */
+  reason?: ReleaseReason;
 }
 
 /** Drop the oldest closed rows while the job has more than `max`; the running row is never dropped. Returns how many went. */
@@ -35,7 +37,7 @@ export function openAttempt(rows: StoredAttempt[], rec: JobRecord, now: number, 
   rows.push({
     formatVersion: rec.formatVersion, jobId: rec.id, attempt: rec.attempt, cycle: rec.redriveCount, token: rec.token, workerId,
     host: ext?.host ?? null, startedAt: now, finishedAt: null, durationMs: null, waitMs: now - rec.runAt, batchId: null, heldMs: null,
-    outcome: 'running', error: null, endedBy: null, lastRenewAt: now,
+    outcome: 'running', error: null, endedBy: null, reason: null, pausedMs: null, lastRenewAt: now,
   });
   return cap(rows, ext);
 }
@@ -53,17 +55,19 @@ export function closeAttempt(rows: StoredAttempt[], rec: JobRecord, token: numbe
     row = {
       formatVersion: rec.formatVersion, jobId: rec.id, attempt: rec.attempt, cycle: rec.redriveCount, token,
       workerId: rec.lease?.owner ?? rec.workerId ?? '', host: null, startedAt, finishedAt: null, durationMs: null,
-      waitMs: Math.max(0, startedAt - rec.runAt), batchId: null, heldMs: null, outcome: 'running', error: null, endedBy: null, lastRenewAt: startedAt,
+      waitMs: Math.max(0, startedAt - rec.runAt), batchId: null, heldMs: null, outcome: 'running', error: null, endedBy: null, reason: null, pausedMs: null, lastRenewAt: startedAt,
     };
     const at = rows.findIndex((r) => r.token > token);
     rows.splice(at < 0 ? rows.length : at, 0, row);
   }
-  closeRow(row, now, end);
+  if (closeRow(row, now, end) && ext && ext.pausedMs !== undefined) row.pausedMs = ext.pausedMs;
   return cap(rows, ext);
 }
 
-function closeRow(row: StoredAttempt, now: number, end: AttemptEnd): void {
-  if (row.outcome === 'running') Object.assign(row, { ...end, finishedAt: now, durationMs: now - row.startedAt });
+function closeRow(row: StoredAttempt, now: number, end: AttemptEnd): boolean {
+  if (row.outcome !== 'running') return false;
+  Object.assign(row, { ...end, reason: end.reason ?? null, finishedAt: now, durationMs: now - row.startedAt });
+  return true;
 }
 
 /** Close the open row of the attempt holding `token` when there is one; inserts nothing and drops nothing. */

@@ -127,9 +127,11 @@ export function obliterateTx(tx: Tx, scope: Scope, req: ObliterateRequest, now: 
   const page = tx.scan(scope, { limit: req.limit + 1 });
   for (const rec of page.slice(0, req.limit)) deleteJob(tx, scope, rec, now);
   if (page.length > req.limit) return { removed: req.limit, done: false };
+  // WHY: `removed` counts the superseded records too, so a store reports the same number as every other.
+  const superseded = tx.scanHistory(scope).length;
   tx.clearHistory(scope);
   for (const rec of tx.scanSchedules(scope, {})) tx.deleteSchedule(scope, rec.key);
   tx.setFlag(scope, 'paused', false);
   tx.setFlag(scope, 'obliterating', false);
-  return { removed: page.length, done: true };
+  return { removed: page.length + superseded, done: true };
 }

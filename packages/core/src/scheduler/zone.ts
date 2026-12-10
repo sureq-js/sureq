@@ -1,6 +1,6 @@
 import type { ConfigIssue } from '../errors/catalog.js';
+import { MINUTE_MS } from '../util/time.js';
 
-const MIN = 60_000;
 
 /** Local calendar fields of an instant in a zone. */
 export interface WallClock { year: number; month: number; day: number; hour: number; minute: number }
@@ -51,7 +51,7 @@ export function wallClock(tz: string, ms: number): WallClock {
 /** Local minus UTC at `ms`, in ms, at minute precision. */
 export function offsetAt(tz: string, ms: number): number {
   const w = wallClock(tz, ms);
-  return Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute) - Math.floor(ms / MIN) * MIN;
+  return Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute) - Math.floor(ms / MINUTE_MS) * MINUTE_MS;
 }
 
 /** The offsets between two instants, assuming at most one change; `at` is Infinity when there is none. */
@@ -59,14 +59,14 @@ export function offsetsBetween(tz: string, from: number, to: number): Offsets {
   const before = offsetAt(tz, from);
   const after = offsetAt(tz, to);
   if (before === after) return { before, after, at: Infinity };
-  let lo = Math.floor(from / MIN) + 1;
-  let hi = Math.floor(to / MIN);
+  let lo = Math.floor(from / MINUTE_MS) + 1;
+  let hi = Math.floor(to / MINUTE_MS);
   while (lo < hi) {
     const mid = Math.floor((lo + hi) / 2);
-    if (offsetAt(tz, mid * MIN) === after) hi = mid;
+    if (offsetAt(tz, mid * MINUTE_MS) === after) hi = mid;
     else lo = mid + 1;
   }
-  return { before, after, at: lo * MIN };
+  return { before, after, at: lo * MINUTE_MS };
 }
 
 /**

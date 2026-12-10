@@ -151,7 +151,8 @@ export class Scheduler {
   async #schedule(due: ScheduleRecord, now: number): Promise<Step> {
     let rec = due;
     for (let attempt = 0; ; attempt++) {
-      const tick = rec.nextRunAt <= now;
+      // an ended schedule has no tick left, only the ticks it queued before it ended
+      const tick = (rec.endedReason ?? null) === null && rec.nextRunAt <= now;
       if (!tick && rec.queuedTicks.length === 0) return { failed: false, moved: false };
       const res = await this.#fire(rec, tick ? 'tick' : 'backlog', now);
       if (res === undefined) return { failed: true, moved: false };
@@ -217,8 +218,8 @@ export class Scheduler {
    * schedule never hides a later store outage.
    */
   #failed(e: unknown, source: ErrorSource, operation: string, key?: string): void {
-    // a store refusal no retry can fix belongs to the schedule, not to an outage
-    const outage = source === 'store' && !(key !== undefined && isStoreError(e) && !e.retryable);
+    // a store refusal no retry can fix belongs to the schedule, not to an outage; one whose outcome is unknown is an outage
+    const outage = source === 'store' && !(key !== undefined && isStoreError(e) && !e.retryable && !e.outcomeUnknown);
     if (outage) {
       this.#storeFailedThisTurn = true;
       if (!this.#storeOutage) this.#host.report(e, source, operation);

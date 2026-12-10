@@ -50,6 +50,51 @@ export const workersGroup: ConformanceGroup = {
       await rejectsRequest(env.store.registerWorker(ns(s), { ...reg(s), extra: 1 } as never), 'an unknown field');
     });
 
+    t.test('workers: names and text follow the same rules as other names', async (env) => {
+      const s = env.scope();
+      const w = (over: Partial<RegisterWorkerRequest>): Promise<unknown> => env.store.registerWorker(ns(s), reg(s, over));
+      const long = 'é'.repeat(128); // 256 UTF-8 bytes
+      const fits = 'é'.repeat(127) + 'x'; // 255
+      const text = ['a\u0000b', 'a\uD800', '\uDC00a'];
+      for (const v of [long, ...text]) {
+        await rejectsRequest(w({ workerId: v }), `workerId ${JSON.stringify(v)}`);
+        await rejectsRequest(w({ queues: [v] }), `queue ${JSON.stringify(v)}`);
+        await rejectsRequest(w({ names: [v] }), `name ${JSON.stringify(v)}`);
+        await rejectsRequest(env.store.listWorkers(ns(s), { queue: v }), `listWorkers queue ${JSON.stringify(v)}`);
+      }
+      for (const v of text) {
+        await rejectsRequest(w({ host: v }), `host ${JSON.stringify(v)}`);
+        await rejectsRequest(env.claim(s, { history: { host: v } }), `claim history.host ${JSON.stringify(v)}`);
+        await rejectsRequest(w({ labels: { [v]: 'v' } }), `label key ${JSON.stringify(v)}`);
+        await rejectsRequest(w({ labels: { k: v } }), `label value ${JSON.stringify(v)}`);
+      }
+      await rejectsRequest(w({ labels: { k: 'x'.repeat(65) } }), 'a label value over 64 characters');
+      await rejectsRequest(w({ labels: { '': 'v' } }), 'an empty label key');
+      await rejectsRequest(w({ labels: Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`k${i}`, 'v'])) }), 'more than 10 labels');
+      assert.deepEqual(await listed(env, s), [], 'a refused registration stores nothing');
+      await w({ workerId: fits, queues: [fits, s.queue], names: [null, fits, '🚀'], host: '🚀', labels: { '🚀': '🚀', k: 'x'.repeat(64) } });
+      assert.deepEqual((await listed(env, s, fits)).map((r) => r.workerId), [fits]);
+    });
+
+    t.test('workers: re-register keeps the first startedAt', async (env) => {
+      const s = env.scope();
+      const first = await env.store.registerWorker(ns(s), reg(s));
+      await env.elapse(500);
+      await env.store.heartbeatWorker(ns(s), { workerId: 'w1', activeJobs: 2, concurrency: 2, status: 'paused', scheduler: true });
+      const req = reg(s, { concurrency: 5, labels: { zone: 'b' } });
+      const again = await env.store.registerWorker(ns(s), req);
+      assert.equal(again.startedAt, first.startedAt, 'the answer carries the first startedAt');
+      assert.ok(again.now - first.startedAt >= 500, 'now is store time');
+      // everything else is replaced, as on a first register
+      assert.deepEqual(await one(env, s, 'w1'), { ...req, activeJobs: 0, status: 'running', startedAt: first.startedAt, lastHeartbeatAt: again.now });
+      // a record that is gone starts over
+      await env.store.unregisterWorker(ns(s), { workerId: 'w1' });
+      await env.elapse(100);
+      const fresh = await env.store.registerWorker(ns(s), reg(s));
+      assert.equal(fresh.startedAt, fresh.now);
+      assert.ok(fresh.startedAt > first.startedAt, 'a new record gets a new startedAt');
+    }, { fakeClock: true });
+
     t.test('workers: heartbeat updates lastHeartbeatAt, activeJobs and status', async (env) => {
       const s = env.scope();
       const { startedAt } = await env.store.registerWorker(ns(s), reg(s));

@@ -54,7 +54,7 @@ function fake(scope: Scope, job: NewJob, now: number): JobRecord {
     idempotencyKey: job.idempotencyKey ?? null, workerId: null, uniqueWhile: job.uniqueWhile ?? 'pending', singletonKey: job.singletonKey ?? null,
     singletonHeld: false, rev: 1, createdAt: now, startedAt: null, finishedAt: null, deadLetter: null, retainUntil: null, keep: null,
     progress: null, batchProgress: null, redriveCount: 0, lastError: null, attemptsTruncated: 0, scheduleKey: null, scheduledFor: null,
-    cancelReason: null,
+    cancelReason: null, tags: null, context: null, codec: null, meta: null, ext: null, missedTicks: null, snoozeCount: 0,
   };
 }
 

@@ -179,3 +179,30 @@ export class Pod<D = unknown, R = unknown> {
     this.view.freeze();
   }
 }
+
+/**
+ * One pod's view of a shared MemoryStore that publishes as that pod: the memory store keeps one publish setting and
+ * pod id per store object, so before each call the view re-applies the `open` options its pod gave. `close` is a
+ * no-op, so closing a pod never closes the shared store.
+ */
+export function podView(inner: MemoryStore): Store {
+  let opened: Parameters<Store['open']>[0];
+  return new Proxy(inner, {
+    get(target, key) {
+      if (key === 'close') return async () => {};
+      if (key === 'open') {
+        return (o: Parameters<Store['open']>[0]) => {
+          opened = o;
+          return target.open(o);
+        };
+      }
+      const v: unknown = Reflect.get(target, key);
+      if (typeof v !== 'function') return v;
+      return (...args: unknown[]) => {
+        // The memory store runs the body synchronously, so this pod's setting is the one the write publishes with.
+        if (opened) void target.open(opened);
+        return (v as (...a: unknown[]) => unknown).apply(target, args);
+      };
+    },
+  });
+}

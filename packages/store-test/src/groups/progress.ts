@@ -12,7 +12,8 @@ export const progressGroup: ConformanceGroup = {
       await env.elapse(250);
       const res = await env.store.setProgress(s, { id: job.id, token, progress: 'p1' });
       assert.ok(res.ok, 'the write is accepted');
-      assert.equal(res.now, claimedAt + 250);
+      if (env.clock) assert.equal(res.now, claimedAt + 250);
+      else assert.ok(res.now >= claimedAt + 250, 'store time moved on by at least the wait');
       let rec = await get(env, s, job.id);
       assert.deepEqual(rec.progress, { value: 'p1', updatedAt: res.now });
       assert.equal(rec.batchProgress, null);

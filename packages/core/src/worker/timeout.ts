@@ -1,7 +1,7 @@
 import { JobTimeoutError } from '../errors/catalog.js';
 import { parsePayload } from '../job/job.js';
 import type { JobRecord } from '../store/contract.js';
-import { platform, type Timer } from '../platform/index.js';
+import { MAX_TIMER_MS, platform, type Timer } from '../platform/index.js';
 
 export const DEFAULT_TIMEOUT_GRACE_MS = 5000;
 
@@ -42,7 +42,6 @@ export function startTimeout(opts: {
 }
 
 /** A stored limit is used only when it is a whole number of ms within the bounds the add accepts. */
-const MAX_TIMER_MS = 2_147_483_647;
 const ms = (v: unknown, min: number): number | undefined => (Number.isSafeInteger(v) && (v as number) >= min && (v as number) <= MAX_TIMER_MS ? (v as number) : undefined);
 
 /** Per field: the value stored at add (when valid), then the worker's, then the queue's; grace falls back to 5 s. */

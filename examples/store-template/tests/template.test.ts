@@ -18,7 +18,7 @@ const METHODS = [
   'listSchedules', 'deleteSchedule', 'listDueSchedules', 'fireSchedule',
 ] as const satisfies readonly (keyof Store)[];
 // Fails to compile when the contract gains a method this list does not have.
-type Unlisted = Exclude<keyof Store, 'contractVersion' | 'capabilities' | 'subscribe' | (typeof METHODS)[number]>;
+type Unlisted = Exclude<keyof Store, 'contractVersion' | 'capabilities' | 'subscribe' | 'subscribeEvents' | 'changedSince' | (typeof METHODS)[number]>;
 const _complete: [Unlisted] extends [never] ? true : false = true;
 void _complete;
 

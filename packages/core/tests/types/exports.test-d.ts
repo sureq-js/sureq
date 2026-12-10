@@ -18,7 +18,7 @@ test('exports: option building blocks are nameable and fit the options they belo
   expectTypeOf<Jitter>().toEqualTypeOf<'none' | 'full' | 'equal'>();
   expectTypeOf<StoredBackoff['jitter']>().toEqualTypeOf<Jitter>();
   expectTypeOf<FormatReason>().toEqualTypeOf<'too-new' | 'too-old' | 'missing'>();
-  expectTypeOf<RecordKind>().toEqualTypeOf<'job' | 'attempt' | 'schedule' | 'settings' | 'meta'>();
+  expectTypeOf<RecordKind>().toEqualTypeOf<'job' | 'attempt' | 'schedule' | 'settings' | 'meta' | 'schema'>();
 });
 
 test('exports: name map helpers, listener and producer events are nameable', () => {

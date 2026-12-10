@@ -30,6 +30,19 @@ test('names: type map gives typed data and result for add and process (type test
   q.process({ 'send-email': wrongReturn });
 });
 
+test('names: an add without a name does not type-check on a queue with job names and no unnamed data type (type test)', () => {
+  const q = new Queue<unknown, unknown, Names>('q');
+  // @ts-expect-error: no worker of this queue runs an unnamed job
+  void q.add({ to: 'a' });
+  // @ts-expect-error: nor with no data
+  void q.add(undefined);
+  // @ts-expect-error: nor with an explicit name of undefined
+  void q.add({ to: 'a' }, { name: undefined });
+  const mixed = new Queue<{ n: number }, void, Names>('m');
+  void mixed.add({ n: 1 });
+  void mixed.add({ to: 'a' }, { name: 'send-email' });
+});
+
 test('names: add(name, data) and process(name, handler) do not type-check (type test)', () => {
   const q = new Queue<unknown, unknown, Names>('q');
   // @ts-expect-error: no add(name, data) shape

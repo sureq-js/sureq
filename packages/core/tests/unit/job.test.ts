@@ -9,16 +9,18 @@ const rec = (over: Partial<StoreRecord> = {}): StoreRecord => ({
   runAt: 1000, attempt: 0, maxAttempts: 3, crashCount: 0, lease: null, token: 0, result: null, error: null, createdAt: 1000,
   startedAt: null, finishedAt: null, workerId: null, backoff: null, timeout: null, lastFinal: null, rev: 1, dataVersion: null, idempotencyKey: null,
   uniqueWhile: 'pending', singletonKey: null, singletonHeld: false, deadLetter: null, retainUntil: null, keep: null, progress: null,
-  batchProgress: null, redriveCount: 0, lastError: null, attemptsTruncated: 0, scheduleKey: null, scheduledFor: null, cancelReason: null, ...over,
+  batchProgress: null, redriveCount: 0, lastError: null, attemptsTruncated: 0, scheduleKey: null, scheduledFor: null, cancelReason: null, tags: null, context: null, codec: null, meta: null, ext: null,
+  missedTicks: null, snoozeCount: 0, ...over,
 });
 const binding = (): JobBinding & { remove: ReturnType<typeof vi.fn>; retry: ReturnType<typeof vi.fn> } => ({
-  remove: vi.fn(async () => true), cancel: vi.fn(), getAttempts: vi.fn(async () => []), retry: vi.fn(async () => ({ id: 'x', status: 'redriven' as const, state: 'waiting' as const, viaDeadLetter: true })), deserialize: JSON.parse, format: FORMAT_SUPPORT,
+  remove: vi.fn(async () => true), cancel: vi.fn(), getAttempts: vi.fn(async () => []), retry: vi.fn(async () => ({ id: 'x', status: 'redriven' as const, state: 'waiting' as const, viaDeadLetter: true })), deserialize: JSON.parse, format: FORMAT_SUPPORT, finished: vi.fn(), on: vi.fn(), off: vi.fn(),
 });
 
 const PUBLIC_KEYS = [
   'id', 'name', 'queue', 'namespace', 'state', 'priority', 'seq', 'attempt', 'maxAttempts', 'crashCount', 'createdAt',
   'runAt', 'startedAt', 'finishedAt', 'workerId', 'lease', 'token', 'data', 'result', 'error', 'failedReason', 'progress', 'batchProgress', 'idempotencyKey',
   'schedule', 'remove', 'cancel', 'getAttempts', 'deadLetter', 'redriveCount', 'lastError', 'retry', 'retainUntil',
+  'finished', 'on', 'once', 'off',
 ].sort();
 
 describe('meta (Job snapshot)', () => {

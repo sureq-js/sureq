@@ -3,7 +3,7 @@ import type { JobRecord, JobState, ScheduleRecord, StoreMeta, StoredAttempt } fr
 /** Every store operation a fault hook can intercept. */
 export type StoreOp =
   | 'open' | 'close' | 'now' | 'add' | 'claim' | 'renew' | 'complete' | 'fail' | 'release' | 'sweep' | 'cancel' | 'remove'
-  | 'update' | 'get' | 'list' | 'counts' | 'setPaused' | 'isPaused' | 'subscribe' | 'stats' | 'getAttempts' | 'clean' | 'obliterate'
+  | 'update' | 'get' | 'list' | 'counts' | 'setPaused' | 'isPaused' | 'subscribe' | 'subscribeEvents' | 'changedSince' | 'stats' | 'getAttempts' | 'clean' | 'obliterate'
   | 'redrive' | 'setProgress' | 'registerWorker' | 'heartbeatWorker' | 'unregisterWorker' | 'listWorkers' | 'purgeWorkers'
   | 'ensureNamespaceMeta' | 'getNamespaceMeta' | 'putSchedule' | 'getSchedule' | 'listSchedules' | 'deleteSchedule'
   | 'listDueSchedules' | 'fireSchedule';

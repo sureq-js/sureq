@@ -6,18 +6,20 @@ These are the limits of this release that you should plan around. Most are by de
 
 - **At least once, never exactly once.** A job can run again after a crash, a lost lease or a release on shutdown. Use `job.idempotencyKey` for side effects.
 - **A `retrying`, `completed` or `failed` event can go missing.** When an attempt's finishing write lands but its answer is lost, and the job moves on before the worker repeats the write, the worker reports the outcome as unconfirmed and emits no event. The stored job is still correct.
+- **Cluster events are hints.** They can arrive late or go missing; a `resync` says when some may have been missed. While a pod polls, it sees state changes only, can miss short-lived states, and sees no `progress`, `duplicate`, `stalled` or `deadLettered`. Read the job with `getJob` for certainty. See [Cluster events](../02-guides/17-cluster-events.md).
 
 ## Runtime and stores
 
 - **Node.js 22 or newer only.** Bun and Deno are not supported or tested yet; support is planned for a later release. `UnsupportedRuntimeError` is thrown only on a runtime with no Node-style `process.versions.node`.
-- **The only store that ships is in memory.** `MemoryStore` keeps jobs in the process, so they are lost when it exits, and other processes cannot see them. To share jobs across pods, use a store adapter that implements the store contract. See [Writing your own store](../04-stores/02-writing-your-own.md).
-- **The store contract is experimental until 1.1.** It may change in a minor release before then. See [Contract version](../04-stores/01-store-contract.md#contract-version).
+- **`MemoryStore` is not shared or durable.** It keeps jobs in the process, so they are lost when it exits, and other processes cannot see them. To share jobs across pods, use [the Postgres store](../04-stores/04-postgres.md) or another adapter that implements the store contract. See [Writing your own store](../04-stores/02-writing-your-own.md).
 - **`MemoryStore` time never goes backwards.** When the system clock steps back, store time stands still until the clock catches up. For the length of the step, delays, leases and schedules run late. Other stores follow their own clock.
+- **A job added inside a long transaction can be missed by the change-feed polling.** A transactional add (`transaction` option) gets its change order when it is inserted, not when you commit. A pod that polls the change feed (no live events) and reads past that point before the commit can miss the job after its lookback window. Claiming and NOTIFY delivery are not affected. Keep transactions short. See [Adding jobs inside your own transaction](../02-guides/19-transactional-enqueue.md).
+- **A transactional add needs a store that supports it.** The Postgres store declares `externalTransaction`. `MemoryStore` and any store without the flag throw `CapabilityError`.
 
 ## Pods and upkeep
 
 - **Upkeep runs on worker pods.** Recovering expired leases and trimming finished jobs need a pod with a worker. Alerts need a pod with a worker or with `alerts` set. A fleet of producers alone sweeps, trims and alerts nothing.
-- **Some health numbers are per pod.** The `DEAD_LETTERS_HIGH` count comes from this pod's last sweeper or alert tick. Alerts and the failure-rate window count only this pod's jobs.
+- **Some health numbers are per pod.** The `DEAD_LETTERS_HIGH` count comes from this pod's last alert tick or sweeper read, and the sweeper reads it at most every 15 s. Alerts and the failure-rate window count only this pod's jobs.
 - **Only adjacent releases share a store safely.** That is the same major version, with minor versions at most one apart. Others emit `versionSkew`, which only warns. See [Upgrade notes](01-upgrade-notes.md#mixed-version-pods).
 - **SureQ cannot see a blocked event loop.** When the loop is blocked, `health()` does not run at all. Your probe's timeout is what detects it.
 - **The default shutdown leaves little room in Kubernetes' default grace period.** `close()` can take 25 s plus 2 s plus about 1 s, and Kubernetes kills a pod after 30 s by default. A `preStop` hook or a longer `shutdownTimeout` can push it over: then raise the grace period. See [Graceful shutdown](../02-guides/13-graceful-shutdown.md).

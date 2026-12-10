@@ -20,3 +20,6 @@ packages/*/coverage/
 
 # graphify knowledge-graph output
 /graphify-out/
+
+# Claude Code local settings and worktrees
+/.claude/

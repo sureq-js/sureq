@@ -12,12 +12,15 @@ export const RESERVED_ID_SUFFIX = /#-?\d+$/;
 export const MAX_KEY_BYTES = 255;
 
 const encoder = new TextEncoder();
+/** U+0000, or half of a surrogate pair: stores keep ids and keys as text, which refuses or rewrites these. */
+export const BAD_TEXT = /\0|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 const utf8Bytes = (s: string): number => encoder.encode(s).length;
 
-function keyIssue(value: unknown, path: string, maxBytes: number): ConfigIssue | undefined {
+export function keyIssue(value: unknown, path: string, maxBytes: number): ConfigIssue | undefined {
   if (typeof value !== 'string') return { path, code: 'invalid_type', message: 'expected a string' };
   if (value === '') return { path, code: 'invalid_value', message: 'expected a non-empty string' };
   if (utf8Bytes(value) > maxBytes) return { path, code: 'out_of_range', message: `expected at most ${maxBytes} UTF-8 bytes` };
+  if (BAD_TEXT.test(value)) return { path, code: 'invalid_value', message: 'must not contain U+0000 or an unpaired surrogate' };
   return undefined;
 }
 
@@ -166,5 +169,7 @@ export function draftRecord(job: NewJob, scope: Scope, now: number): JobRecord {
     singletonKey: job.singletonKey ?? null, singletonHeld: false, rev: 1, createdAt: now, startedAt: null, finishedAt: null,
     deadLetter: null, retainUntil: null, keep: job.keep ?? null, progress: null, batchProgress: null, redriveCount: 0, lastError: null,
     attemptsTruncated: 0, scheduleKey: null, scheduledFor: null, cancelReason: null,
+    tags: job.tags ?? null, context: job.context ?? null, codec: job.codec ?? null, meta: job.meta ?? null, ext: job.ext ?? null,
+    missedTicks: job.missedTicks ?? null, snoozeCount: 0,
   };
 }

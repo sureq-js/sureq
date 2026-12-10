@@ -15,7 +15,7 @@ import {
   CapabilityError, defineCapabilities, STORE_CONTRACT_VERSION,
   type AddOutcome, type CancelRequest, type CancelResult, type CleanRequest, type CleanResult, type ObliterateRequest, type ObliterateResult, type ClaimRequest, type ClaimResult, type CompleteRequest, type CompleteResult,
   type DeleteScheduleRequest, type DeleteScheduleResult, type EnsureNamespaceMetaRequest, type EnsureNamespaceMetaResult, type FailRequest,
-  type FailResult, type FireScheduleRequest, type FireScheduleResult, type GetAttemptsRequest, type GetAttemptsResult, type JobCounts,
+  type FailResult, type FireScheduleBatchRequest, type FireScheduleRequest, type FireScheduleResult, type GetAttemptsRequest, type GetAttemptsResult, type JobCounts,
   type JobRecord, type JobState, type ListDueSchedulesResult, type ListRequest, type ListSchedulesRequest, type ListSchedulesResult,
   type HeartbeatWorkerRequest, type ListWorkersResult, type NamespaceScope, type NewJob, type PutScheduleRequest, type PutScheduleResult,
   type RedriveOutcome, type RedriveRequest, type RegisterWorkerRequest, type RegisterWorkerResult, type ReleaseRequest, type ReleaseResult,
@@ -168,6 +168,8 @@ class TemplateStore implements Omit<Store, PendingOp> {
       singletonKey: key, singletonHeld: key !== null, rev: 1, createdAt: now, startedAt: null, finishedAt: null,
       deadLetter: null, retainUntil: null, keep: job.keep ?? null, progress: null, batchProgress: null, redriveCount: 0, lastError: null,
       attemptsTruncated: 0, scheduleKey: null, scheduledFor: null, cancelReason: null,
+      tags: job.tags ?? null, context: job.context ?? null, codec: job.codec ?? null, meta: job.meta ?? null, ext: job.ext ?? null,
+      missedTicks: job.missedTicks ?? null, snoozeCount: 0,
     };
     tx.put(scope, rec);
     return { status: 'added', job: rec };
@@ -336,7 +338,7 @@ class TemplateStore implements Omit<Store, PendingOp> {
    */
   async release(scope: Scope, req: ReleaseRequest): Promise<ReleaseResult> {
     check('release', 'request', req, {
-      ...FENCED, delayMs: int(0), refundAttempt: bool, handlerStarted: bool, reason: oneOf('shutdown', 'pause'), history: historyOf(false),
+      ...FENCED, delayMs: int(0), refundAttempt: bool, handlerStarted: bool, reason: oneOf('shutdown', 'pause', 'gate', 'rate-limit', 'snooze', 'data-version'), history: historyOf(false),
     }, ['id', 'token', 'refundAttempt', 'handlerStarted']);
     return this.#run('release', scope, (tx, now) => {
       const verdict = this.#fenced(tx, scope, req, now, 'release');
@@ -346,11 +348,12 @@ class TemplateStore implements Omit<Store, PendingOp> {
       const delayMs = req.delayMs ?? 0;
       safeAt('release', now + delayMs, 'delayMs puts runAt');
       const state = delayMs > 0 ? 'delayed' : 'waiting';
-      closeAttempt(tx, scope, rec, req.token, now, { outcome: 'released', endedBy: 'shutdown', error: null }, req.history);
+      closeAttempt(tx, scope, rec, req.token, now, { outcome: 'released', endedBy: 'shutdown', error: null, ...(req.reason === undefined ? {} : { reason: req.reason }) }, req.history);
       rec.lease = null;
       rec.state = state;
       rec.runAt = now + delayMs;
       if (req.refundAttempt) rec.attempt -= 1;
+      if (req.reason === 'snooze') rec.snoozeCount = (rec.snoozeCount ?? 0) + 1;
       rec.lastFinal = { token: req.token, kind: 'release', state, runAt: rec.runAt };
       rec.rev += 1;
       takeOrSkipKey(tx, scope, rec);
@@ -452,7 +455,7 @@ class TemplateStore implements Omit<Store, PendingOp> {
    */
   async update(scope: Scope, req: UpdateRequest): Promise<UpdateResult> {
     check('update', 'request', req, { id: text, expectedRev: int(1), patch: isObj }, ['id', 'expectedRev', 'patch']);
-    check('update', 'patch', req.patch, { data: payload, priority: int(Number.MIN_SAFE_INTEGER), delayMs: int(0), runAt: int(0) });
+    check('update', 'patch', req.patch, { data: payload, priority: int(Number.MIN_SAFE_INTEGER), delayMs: int(0), runAt: int(0), dataVersion: (v) => v === null || int(Number.MIN_SAFE_INTEGER)(v) });
     if (Object.keys(req.patch).length === 0) bad('update', 'patch must set at least one field');
     if (req.patch.delayMs !== undefined && req.patch.runAt !== undefined) bad('update', 'delayMs and runAt cannot both be set');
     return this.#run('update', scope, (tx, now) => {
@@ -465,6 +468,7 @@ class TemplateStore implements Omit<Store, PendingOp> {
       if (runAt !== undefined) safeAt('update', runAt, 'delayMs puts runAt');
       if (patch.data !== undefined) rec.data = patch.data;
       if (patch.priority !== undefined) rec.priority = patch.priority;
+      if (patch.dataVersion !== undefined) rec.dataVersion = patch.dataVersion;
       if (runAt !== undefined) {
         rec.runAt = runAt;
         rec.state = runAt > now ? 'delayed' : 'waiting';
@@ -536,7 +540,7 @@ class TemplateStore implements Omit<Store, PendingOp> {
   async stats(scope: Scope, req: Record<string, never>): Promise<StatsResult> { return this.#run('stats', scope, stats(scope, req)); }
   async clean(scope: Scope, req: CleanRequest): Promise<CleanResult> { checkClean(req); return this.#run('clean', scope, (tx, now) => cleanTx(tx, scope, req, now)); }
   async obliterate(scope: Scope, req: ObliterateRequest): Promise<ObliterateResult> { checkObliterate(req); return this.#run('obliterate', scope, (tx, now) => obliterateTx(tx, scope, req, now)); }
-  async putSchedule(scope: Scope, req: PutScheduleRequest): Promise<PutScheduleResult> { return this.#run('putSchedule', scope, putSchedule(scope, req)); }
+  async putSchedule(scope: Scope, req: PutScheduleRequest): Promise<PutScheduleResult> { return this.#run('putSchedule', scope, putSchedule(scope, req, this.capabilities.limits.maxIdBytes, (tx, job, now) => this.#addOne(tx, scope, job, now))); }
   async getSchedule(scope: Scope, req: { key: string }): Promise<ScheduleRecord | null> { return this.#run('getSchedule', scope, getSchedule(scope, req)); }
   async listSchedules(scope: Scope, req: ListSchedulesRequest): Promise<ListSchedulesResult> { return this.#run('listSchedules', scope, listSchedules(scope, req)); }
   async deleteSchedule(scope: Scope, req: DeleteScheduleRequest): Promise<DeleteScheduleResult> { return this.#run('deleteSchedule', scope, deleteSchedule(scope, req)); }
@@ -545,7 +549,7 @@ class TemplateStore implements Omit<Store, PendingOp> {
   async ensureNamespaceMeta(ns: NamespaceScope, req: EnsureNamespaceMetaRequest): Promise<EnsureNamespaceMetaResult> { this.#ready('ensureNamespaceMeta'); return ensureNamespaceMeta(this.#backend, () => this.#ready('ensureNamespaceMeta'), ns, req); }
   async getNamespaceMeta(ns: NamespaceScope): Promise<StoreMeta | null> { this.#ready('getNamespaceMeta'); return getNamespaceMeta(this.#backend, () => this.#ready('getNamespaceMeta'), ns); }
   async listDueSchedules(scope: Scope, req: { limit: number }): Promise<ListDueSchedulesResult> { return this.#run('listDueSchedules', scope, listDueSchedules(scope, req)); }
-  async fireSchedule(scope: Scope, req: FireScheduleRequest): Promise<FireScheduleResult> {
+  async fireSchedule(scope: Scope, req: FireScheduleRequest | FireScheduleBatchRequest): Promise<FireScheduleResult> {
     return this.#run('fireSchedule', scope, fireSchedule(scope, req, this.capabilities.limits.maxIdBytes, (tx, job, now) => this.#addOne(tx, scope, job, now)));
   }
 

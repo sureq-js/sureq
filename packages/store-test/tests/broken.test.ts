@@ -1,6 +1,7 @@
 import { MemoryStore, type RenewRequest, type RenewResult, type Scope } from '@sureq/core';
 import { describe, expect, it } from 'vitest';
 import { BROKEN, type BrokenStore } from './broken/index.js';
+import { ChecksHandleShapeOnly, IgnoresTransaction, noopTransactions } from './helpers/ignores-transaction.js';
 import { runAgainst } from './helpers/run-against.js';
 
 const store = (name: string): BrokenStore => BROKEN.find((b) => b.name === name)!;
@@ -46,6 +47,41 @@ describe('broken stores', { timeout: 120_000 }, () => {
   it('broken: holdIgnored is caught', () => caught('holdIgnored'));
   it('broken: unfencedProgress is caught', () => caught('unfencedProgress'));
   it('broken: obliterateWithoutMarker is caught', () => caught('obliterateWithoutMarker'));
+  it('broken: dropsEvents is caught', () => caught('dropsEvents'));
+  it('broken: unorderedChanges is caught', () => caught('unorderedChanges'));
+  it('broken: changeFeedWithoutMethod is caught', () => caught('changeFeedWithoutMethod'));
+  it('broken: listIdsReturnsMissing is caught', () => caught('listIdsReturnsMissing'));
+
+  it('broken: a store that declares externalTransaction but ignores the handle is caught', async () => {
+    const mustFail = [
+      'txenqueue: job invisible claim before commit and claimable after',
+      'txenqueue: rollback leaves no job and frees id',
+      'txenqueue: handle outside transaction throws InvalidTransactionError',
+    ];
+    const ours = (t: string): boolean => t.startsWith('txenqueue: ') || t.includes('externalTransaction');
+    const r = await runAgainst((opts) => new IgnoresTransaction(opts), ours, { externalTransactions: noopTransactions() });
+    expect(r.failed.filter((t) => mustFail.includes(t)).sort(), 'every named test fails').toEqual([...mustFail].sort());
+    expect(r.harnessErrors.filter((t) => mustFail.includes(t)), 'caught by assertions').toEqual([]);
+    expect(r.timeouts.filter((t) => mustFail.includes(t)), 'not caught by a timeout').toEqual([]);
+    expect(r.passed, 'the harness check passes when externalTransactions is given').toContain(
+      'capabilities: externalTransaction true — the harness provides externalTransactions',
+    );
+  });
+
+  it('broken: a store without externalTransaction that writes with a well-formed handle is caught', async () => {
+    const title = 'capabilities: externalTransaction false rejects a transaction';
+    const r = await runAgainst((opts) => new ChecksHandleShapeOnly(opts), [title]);
+    expect(r.failed).toEqual([title]);
+    expect(r.harnessErrors).toEqual([]);
+  });
+
+  it('broken: a store that declares externalTransaction without externalTransactions fails with the option named', async () => {
+    const title = 'capabilities: externalTransaction true — the harness provides externalTransactions';
+    const r = await runAgainst((opts) => new IgnoresTransaction(opts), (t) => t === title || t.startsWith('txenqueue: '));
+    expect(r.failed).toContain(title);
+    expect(r.harnessErrors).toEqual([]);
+    expect(String((r.errors[title] as Error).message)).toContain('externalTransactions');
+  });
 
   it('broken: a renew that reports success on an expired lease loses the renew and sweep race', async () => {
     // renew answers ok for a lease that ran out without extending it, so the sweep takes the job too: both win

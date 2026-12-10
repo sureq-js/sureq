@@ -1,10 +1,10 @@
 # Options
 
-The options that matter for correct use of SureQ 1.0.0, one table per object.
+The options that matter for correct use of SureQ 1.1.0, one table per object.
 A `Duration` is whole milliseconds or a string with a unit: `'250ms'`, `'30s'`, `'5m'`, `'2h'`, `'1d'`.
 A bad option throws `InvalidOptionError` at once, listing every problem.
 
-Not listed here: `reconnect`, `maxBulkSize`, `order`, `filterTimeoutMs`, `maxResultBytes`, `maxErrorBytes`, `storeStacks`, the polling and upkeep tuning, `metrics`, `alerts`, the `retention` and `scheduler` settings, and progress limits.
+Not listed here: `reconnect`, `events` (cluster events), `maxBulkSize`, `order`, `filterTimeoutMs`, `maxResultBytes`, `maxErrorBytes`, `storeStacks`, the polling and upkeep tuning, `metrics`, `alerts`, the `retention` and `scheduler` settings, and progress limits.
 For those, and the full detail of every row, see the [reference pages](https://github.com/sureq-js/sureq/blob/main/user-docs/03-reference/01-queue.md).
 
 ## Queue
@@ -76,6 +76,7 @@ For those, and the full detail of every row, see the [reference pages](https://g
 | `onDuplicate` | `DuplicateRule<D>` | the queue's `onDuplicate` (`'ignore'`) | What to do when the id is taken. |
 | `uniqueWhile` | `'pending' \| 'retained'` | the queue's `uniqueWhile` (`'pending'`) | How long the job holds its id. |
 | `singletonKey` | `string \| null` | none | At most one waiting or delayed job per key. |
+| `transaction` | `SqlExecutor` | none | Add the job inside this database transaction (a `pg` client that ran `BEGIN`; not a pool). Durable at commit, gone on rollback. The store must declare `externalTransaction`. `addBulk` takes it as a call option, not on items. No merge function as `onDuplicate`. |
 | `delay` | `Duration` | `0` | Wait this long before the job can run. Set `delay` or `runAt`, not both. |
 | `runAt` | `Date \| number` | none | Run at this time. A past time runs now. |
 | `priority` | `number` | `0` | Higher runs first. A whole number. |

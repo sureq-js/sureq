@@ -54,7 +54,7 @@ SureQ cannot see a blocked event loop: `health()` simply does not run. The probe
 | `ready` | `boolean` | Use for readiness probes. |
 | `status` | `'ok' \| 'degraded' \| 'down'` | `'down'` when not live. `'degraded'` when not ready, a lease renewal is late, the queue is paused, or there is any warning or firing alert. Else `'ok'`. |
 | `checkedAt` | `number` | Pod time of the check, in epoch ms. |
-| `store` | object | `ok`, `latencyMs` (`null` when not probed), `state` (`ConnectionState`), `durable` (the store's capability flag) and `error`, set only when `ok` is `false`: `'store is <state>'` when the store is not connected, `'timeout'` when the check ran out, the thrown error's description when the check failed, or `'unknown'` when the health check itself failed. |
+| `store` | object | `ok`, `latencyMs` (`null` when not probed), `state` (`ConnectionState`), `durable` (the store's capability flag) and `error`, set only when `ok` is `false`: `'store is <state>'` when the store is not connected, `'timeout'` when the check ran out, the thrown error's description when the check failed, or `'unknown'` when the health check itself failed. `state` is `'closed'` also when the application closed the store while the queue still uses it; `warnings` then stays empty, since the queue is not reconnecting, and `ready()` throws the store's `StoreRequestError` (`STORE_BAD_REQUEST`) at once. |
 | `workers` | array | One entry per worker of this queue object on this pod. See below. |
 | `queue` | `{ paused: boolean }` | The pause flag as this pod last saw it. |
 | `format` | object | `storeFormat` (`null` before it was read), `supported` (`{ min, max }`) and `degraded` (the pod stopped claiming because the store moved to a newer format). |
@@ -87,12 +87,13 @@ A producer's report has no workers and no alerts.
 | `SCHEDULER_STALE` | This pod's running scheduler has not finished a loop turn in 5 × `tickMs`. |
 | `NO_SCHEDULER_RUNNING` | The queue has unpaused schedules and no live worker reports a running scheduler. Only a pod running a worker checks this, when its first worker starts (again 5 s later if that check finds no scheduler, since other pods may still be starting) and then every 60 s; a pod with no worker (an API or admin pod) never reports it. A scheduler started with `startScheduler()` on a pod with no worker is not seen. |
 | `DEAD_LETTERS_HIGH` | The dead-letter count is above `deadLetter.warnAbove`. |
+| `CLUSTER_EVENTS_UNAVAILABLE` | The queue has `queue.cluster` listeners, but the store has neither live events nor a change feed, so they receive nothing. The first listener also logs this once as a warning. Like every warning, it makes `status` `'degraded'`, for as long as such listeners exist. Remove them, or set `events: { subscribe: false }`, to clear it. |
 
 ```ts
 for (const w of report.warnings) console.warn(w.code, w.message)
 ```
 
-The `DEAD_LETTERS_HIGH` count is the one this pod's last sweeper or alert tick read. There is none before the first tick, none on a pod that runs neither, and none with `warnAbove: false` or `deadLetter: false`.
+The `DEAD_LETTERS_HIGH` count is the one this pod last read on an alert tick, or on a sweeper tick (the sweeper reads it at most every 15 s). There is none before the first tick, none on a pod that runs neither, and none with `warnAbove: false` or `deadLetter: false`.
 
 ### Format support
 
@@ -142,7 +143,7 @@ The registry is for display only. Claims, renewals and sweeps never read it.
 | `scope` | `Record<string, 'cluster' \| 'pod'>` | For each metric name: `'cluster'` (read from the store, the same on every pod) or `'pod'` (what this pod did since it started). |
 | `samples` | `MetricSample[]` | The values. |
 
-A `MetricSample` is `{ name, labels, value }` for a gauge or counter, or `{ name, labels, count, sum, buckets }` for a histogram. `buckets` is a list of `{ le, count }` with cumulative counts; the `+Inf` bucket is `count`.
+A `MetricSample` is `{ name, labels, value }` for a gauge or counter, or `{ name, labels, count, sum, buckets }` for a histogram. `buckets` is a list of `{ le, count }` with cumulative counts, one per bound; it has no `+Inf` entry. An observation above the largest bound is in `count` and `sum` only, so `count` is the `+Inf` bucket's value.
 
 ```ts
 for (const s of snapshot.samples) if ('value' in s) console.log(s.name, s.labels, s.value)
@@ -200,7 +201,7 @@ A name takes a slot the first time this pod adds, runs or rejects a job of that 
 
 ## Alerts
 
-The queue option `alerts` is `AlertRules & { interval?: Duration }`. With it, the queue checks its rules every `interval`, with or without workers. Each check is one store read. Leave `alerts` out to check nothing; `alerts: {}` still reads every `interval`.
+The queue option `alerts` is `AlertRules & { interval?: Duration }`. With it, the queue checks its rules every `interval`, with or without workers. Each check is one store read. The check's timer does not keep the process alive, so a script with only `alerts` ends on its own. Leave `alerts` out to check nothing; `alerts: {}` still reads every `interval`.
 
 | Name | Type | Default | Meaning |
 |---|---|---|---|

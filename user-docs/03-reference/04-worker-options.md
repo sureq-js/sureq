@@ -16,7 +16,7 @@ In the examples, `queue` is a `Queue<{ to: string }>` and `handler` is a `JobHan
 |---|---|---|---|
 | `concurrency` | `number` | `1` | Most jobs this worker runs at once. At least 1. |
 | `autorun` | `boolean` | `true` | Start claiming at once. With `false`, call `worker.run()`. |
-| `workerId` | `string` | a UUIDv7 | This worker's id, shown in events, attempt records and the worker list. Not empty. |
+| `workerId` | `string` | a UUIDv7 | This worker's id, shown in events, attempt records and the worker list. 1 to 255 UTF-8 bytes, without U+0000 or an unpaired surrogate. |
 | `acknowledgeVolatileStore` | `boolean` | `false` | Silence the one warning `store is not durable; jobs are lost on restart`. |
 
 ```ts
@@ -117,8 +117,8 @@ A released job goes back to `waiting` at once, with its attempt refunded, so ano
 | `sweepInterval` | `Duration` | `'5s'` | How often this pod looks for jobs whose lease expired, ±20 %. 500 ms to 1 d. |
 | `sweepBatch` | `number` | `100` | Most expired jobs one sweep recovers, 1 to 1000. Capped to the store's limit, with one warning. |
 | `heartbeatInterval` | `Duration` | `'10s'` | How often the worker refreshes its record in the worker list. 1 s to 1 d. |
-| `host` | `string` | the machine's host name | The host shown in the worker list and attempt records. Not empty. |
-| `labels` | `Record<string, string>` | `{}` | Tags shown in the worker list. At most 10; each key and value 1 to 64 characters. |
+| `host` | `string` | the machine's host name | The host shown in the worker list and attempt records. Not empty, and without U+0000 or an unpaired surrogate. |
+| `labels` | `Record<string, string>` | `{}` | Tags shown in the worker list. At most 10; each key and value 1 to 64 characters, without U+0000 or an unpaired surrogate. |
 
 ```ts
 queue.process(handler, { sweepInterval: '30s' })

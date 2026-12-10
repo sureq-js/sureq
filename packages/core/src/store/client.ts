@@ -1,14 +1,17 @@
 import type { SureQError } from '../errors/base.js';
-import { StoreContractVersionError, StoreFormatError, type StoreUnavailableError } from '../errors/catalog.js';
+import { InvalidOptionError, StoreContractVersionError, StoreError, StoreFormatError, StoreUnavailableError } from '../errors/catalog.js';
 import { wrapStoreError } from '../errors/store.js';
 import type { Unsubscribe } from '../events/types.js';
 import { FORMAT_SUPPORT, SUREQ_VERSION, metaError, type FormatSupport } from '../format/support.js';
-import type { StoreCapabilities } from './capabilities.js';
-import { SUPPORTED_CONTRACT_VERSIONS, type Scope, type Store } from './contract.js';
+import { readCapabilities, type ReadCapabilities, type StoreCapabilities } from './capabilities.js';
+import type { SqlExecutor } from './sql-executor.js';
+import { SUPPORTED_CONTRACT_VERSIONS, type AddOutcome, type ChangedSinceRequest, type ChangedSinceResult, type JobRecord, MAX_LIST_IDS, type NewJob, type Scope, type Store, type StoreEventHandlers } from './contract.js';
+import { uuidv7 } from '../util/uuidv7.js';
 import { MAX_TIMER_MS, platform, type Timer } from '../platform/index.js';
+import { STORE_UNAVAILABLE } from '../errors/codes.js';
 
 /** The store operations a client forwards with error wrapping. */
-export type CallOp = Exclude<keyof Store, 'open' | 'close' | 'subscribe' | 'contractVersion' | 'capabilities'>;
+export type CallOp = Exclude<keyof Store, 'open' | 'close' | 'subscribe' | 'subscribeEvents' | 'changedSince' | 'contractVersion' | 'capabilities'>;
 type Fn = (...args: unknown[]) => Promise<unknown>;
 /** Operations that run before, or as part of, the namespace format check. */
 const UNGATED: ReadonlySet<CallOp> = new Set<CallOp>(['now', 'ensureNamespaceMeta', 'getNamespaceMeta']);
@@ -22,12 +25,27 @@ export const RECONNECT_DEFAULTS: ReconnectPolicy = Object.freeze({ initialDelayM
 
 /** A healthy store answers `now()` well within a second; longer waits grow with the backoff. */
 const PROBE_TIMEOUT_MIN_MS = 1000;
+/** The most `get` calls `listByIds` keeps in flight on a store without `listIds`. */
+const GET_CONCURRENCY = 16;
 /** The default for `storeCallTimeout`. */
 const CALL_TIMEOUT_MS = 30_000;
 
+/** The same store error with `outcomeUnknown: false`, keeping its class family, cause, retryable, operation, job ids and other details. */
+function knownOutcome(err: SureQError): SureQError {
+  if (!(err instanceof StoreError) || !err.outcomeUnknown) return err;
+  const { outcomeUnknown: _drop, operation: _op, retryable: _r, jobId: _j, jobIds: _js, ...details } = (err.details ?? {}) as Record<string, unknown>;
+  const opts = {
+    operation: err.operation, retryable: err.retryable, outcomeUnknown: false, cause: err.cause, details,
+    ...(err.jobId !== undefined && { jobId: err.jobId }), ...(err.jobIds !== undefined && { jobIds: err.jobIds }),
+  };
+  const fixed = err instanceof StoreUnavailableError ? new StoreUnavailableError(err.message, opts) : new StoreError(err.message, opts);
+  if (err.stack !== undefined) fixed.stack = err.stack;
+  return fixed;
+}
+
 /** A connection error: the store could not be reached (any foreign error is wrapped as one). */
 export function isUnavailable(e: unknown): e is StoreUnavailableError {
-  return typeof e === 'object' && e !== null && (e as { code?: unknown }).code === 'STORE_UNAVAILABLE';
+  return typeof e === 'object' && e !== null && (e as { code?: unknown }).code === STORE_UNAVAILABLE;
 }
 
 /** The job id a request names, so a wrapped error can carry it. */
@@ -43,11 +61,17 @@ export class StoreClient {
   readonly store: Store;
   #opening: Promise<void> | undefined;
   #attached = 0;
+  #generation = 0;
   #owned = false;
   #opened = false;
   #state: ConnectionState = 'connected';
   #policy: ReconnectPolicy | undefined;
   #callTimeoutMs: number | undefined;
+  #publish: boolean | undefined;
+  /** The publish value the last successful `store.open` was given. */
+  #openedPublish: boolean | undefined;
+  /** This pod's id for the store, made once per client. */
+  readonly podId: string = uuidv7();
   readonly #listeners = new Set<(e: ConnectionEvent) => void>();
   readonly #waiters = new Set<(connected: boolean) => void>();
   /** The next probe, while one is scheduled. */
@@ -73,9 +97,20 @@ export class StoreClient {
     this.store = store;
   }
 
-  get capabilities(): StoreCapabilities {
-    return this.store.capabilities;
+  /**
+   * What core reads of the store's capabilities: a frozen copy made once, with a later flag the store left out set to
+   * `false`, and `changeFeed` set to `false` when the store has no `changedSince` method.
+   */
+  get capabilities(): ReadCapabilities {
+    const raw = this.store.capabilities;
+    if (this.#caps?.raw !== raw) {
+      let read = readCapabilities(raw);
+      if (read.changeFeed && typeof this.store.changedSince !== 'function') read = Object.freeze({ ...read, changeFeed: false });
+      this.#caps = { raw, read };
+    }
+    return this.#caps.read;
   }
+  #caps: { raw: StoreCapabilities; read: ReadCapabilities } | undefined;
 
   /** One state per store object, shared by every queue on it; `'closed'` once its last user left. */
   get state(): ConnectionState {
@@ -87,10 +122,53 @@ export class StoreClient {
     return this.#opened;
   }
 
+  /** Goes up each time the last user leaves: the queues attached since share settings their first caller set. */
+  get generation(): number {
+    return this.#generation;
+  }
+
   /** Set the probe schedule and the call deadline; the first caller wins, so later queues on the same store do not change them, until the last one closes. */
   configure(policy: ReconnectPolicy, callTimeoutMs?: number): void {
     this.#policy ??= policy;
     this.#callTimeoutMs ??= callTimeoutMs;
+  }
+
+  /** The probe schedule `configure` set, or the defaults; the cluster event subscription retries on it too. */
+  get reconnectPolicy(): ReconnectPolicy {
+    return this.#policy ?? RECONNECT_DEFAULTS;
+  }
+
+  /** Set whether this store object publishes events; the first caller sets it, a later one with another value throws. */
+  configureEvents(publish: boolean, scope: string): void {
+    if (this.#publish !== undefined && this.#publish !== publish) {
+      throw new InvalidOptionError(scope, [{
+        path: 'events.publish',
+        code: 'conflict',
+        message: `this store object already publishes with events.publish ${this.#publish}; got ${publish}`,
+      }]);
+    }
+    const fresh = this.#publish === undefined;
+    this.#publish = publish;
+    // A store opened by an earlier generation of queues is told the new setting: a later `open` call's options apply.
+    if (fresh && this.#opened && this.#openedPublish !== publish) {
+      const prior = this.#opening;
+      // Holds the promise, so its own failure handler can tell whether it is still the open under way.
+      const self: { reopening?: Promise<void> } = {};
+      const reopening = (async () => {
+        try {
+          await prior;
+          await this.store.open({ publish, podId: this.podId });
+          this.#openedPublish = publish;
+        } catch (e) {
+          // Forgotten, so the next `open` calls `store.open` again with the new setting.
+          if (this.#opening === self.reopening) this.#opening = undefined;
+          throw this.#failed(wrapStoreError('open', e));
+        }
+      })();
+      self.reopening = this.#opening = reopening;
+      // Nobody may be waiting for it: its failure reaches the next `open` instead, never as an unhandled rejection.
+      void reopening.catch(() => {});
+    }
   }
 
   onConnection(fn: (e: ConnectionEvent) => void): Unsubscribe {
@@ -131,7 +209,9 @@ export class StoreClient {
       const [lo, hi] = SUPPORTED_CONTRACT_VERSIONS;
       if (!(v >= lo && v <= hi)) throw new StoreContractVersionError({ core: SUPPORTED_CONTRACT_VERSIONS, store: v });
       try {
-        await this.store.open();
+        const publish = this.#publish ?? true;
+        await this.store.open({ publish, podId: this.podId });
+        this.#openedPublish = publish;
         this.#opened = true;
       } catch (e) {
         this.#opening = undefined;
@@ -182,9 +262,71 @@ export class StoreClient {
    * answer is dropped.
    */
   call<K extends CallOp>(op: K, ...args: Parameters<Store[K]>): ReturnType<Store[K]> {
+    return this.#send(op, args) as ReturnType<Store[K]>;
+  }
+
+  /**
+   * One page of the scope's change feed, as `call` sends a request: after the format check, under the call deadline,
+   * a foreign error wrapped. Only for a store that declares `changeFeed`.
+   */
+  changedSince(scope: Scope, req: ChangedSinceRequest): Promise<ChangedSinceResult> {
+    if (!this.store.changedSince || !this.capabilities.changeFeed) {
+      return Promise.reject(wrapStoreError('changedSince', new TypeError('the store has no change feed')));
+    }
+    return this.#send('changedSince', [scope, req]) as Promise<ChangedSinceResult>;
+  }
+
+  /**
+   * The current records of the ids that exist, in no promised order. Repeats are read once. One `list` call per
+   * `MAX_LIST_IDS` ids when the store declares `listIds`, else one `get` per id, `GET_CONCURRENCY` at a time; both go
+   * through the client's send path, so outage handling and the call deadline apply.
+   */
+  async listByIds(scope: Scope, ids: readonly string[]): Promise<JobRecord[]> {
+    const unique = [...new Set(ids)];
+    const out: JobRecord[] = [];
+    if (this.capabilities.listIds) {
+      for (let i = 0; i < unique.length; i += MAX_LIST_IDS) {
+        out.push(...(await (this.#send('list', [scope, { ids: unique.slice(i, i + MAX_LIST_IDS) }]) as Promise<JobRecord[]>)));
+      }
+      return out;
+    }
+    let next = 0;
+    const lane = async (): Promise<void> => {
+      while (next < unique.length) {
+        const rec = await (this.#send('get', [scope, unique[next++]!]) as Promise<JobRecord | null>);
+        if (rec) out.push(rec);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(GET_CONCURRENCY, unique.length) }, lane));
+    return out;
+  }
+
+  /**
+   * `add` on the caller's own transaction. It waits for the open and the format check like `call`, but has no deadline
+   * (the caller's transaction bounds it) and never starts an outage: a failure is about that transaction, not the
+   * store. Every error has `outcomeUnknown: false`, as a failed call leaves the caller's transaction unable to commit the job.
+   * A failure of `open()` or the format check itself is a store failure and is handled as for any call.
+   */
+  async addInTransaction(scope: Scope, jobs: NewJob[], opts: { atomic?: boolean; transaction: SqlExecutor }): Promise<AddOutcome[]> {
+    try {
+      await this.#ready(scope.namespace);
+      return await this.store.add(scope, jobs, opts);
+    } catch (e) {
+      throw knownOutcome(wrapStoreError('add', e));
+    }
+  }
+
+  /** `undefined` when the store is opened and the namespace format-checked; else a promise of both. */
+  #ready(namespace: string | undefined): Promise<unknown> | undefined {
+    if (this.#opened && (namespace === undefined || this.#formatsPassed.has(namespace))) return undefined;
+    return this.open().then((): unknown => namespace !== undefined && this.checkFormat(namespace));
+  }
+
+  #send(op: string, args: unknown[]): Promise<unknown> {
     const ms = this.#callTimeoutMs ?? CALL_TIMEOUT_MS;
+    const store = this.store as unknown as Record<string, Fn>;
     return new Promise<unknown>((resolve, reject) => {
-      const namespace = UNGATED.has(op) ? undefined : (args[0] as { namespace: string }).namespace;
+      const namespace = UNGATED.has(op as CallOp) ? undefined : (args[0] as { namespace: string }).namespace;
       let expired = false;
       // Unref'd: a caller that must hold the process open has its own ref'd bound (health, ready, maxWait, the worker loop).
       const timer = platform.setTimer(() => {
@@ -192,18 +334,17 @@ export class StoreClient {
         reject(this.#failed(wrapStoreError(op, new RangeError(`no answer within ${ms} ms`), jobIdOf(args))));
       }, ms);
       let sent: Promise<unknown>;
-      if (this.#opened && (namespace === undefined || this.#formatsPassed.has(namespace))) {
+      const wait = this.#ready(namespace);
+      if (!wait) {
         // Opened and format-checked already: send at once, without waiting on the settled open and check.
         try {
-          sent = Promise.resolve((this.store[op] as Fn).apply(this.store, args));
+          sent = Promise.resolve(store[op]!.apply(this.store, args));
         } catch (e) {
           sent = Promise.reject(e);
         }
       } else {
-        sent = this.open()
-          .then((): unknown => namespace !== undefined && this.checkFormat(namespace))
-          // the caller already got the timeout: sending now would make a change nobody waits for
-          .then(() => (expired ? undefined : (this.store[op] as Fn).apply(this.store, args)));
+        // the caller already got the timeout: sending now would make a change nobody waits for
+        sent = wait.then(() => (expired ? undefined : store[op]!.apply(this.store, args)));
       }
       // A late answer or failure, after the deadline, is dropped.
       sent.then(
@@ -216,7 +357,7 @@ export class StoreClient {
           if (!expired) reject(this.#failed(wrapStoreError(op, e, jobIdOf(args))));
         },
       );
-    }) as ReturnType<Store[K]>;
+    });
   }
 
   /** A connection error while connected starts an outage: tell the listeners once and start probing. */
@@ -311,13 +452,67 @@ export class StoreClient {
     }
   }
 
+  /**
+   * Subscribe to event records after the format check; `undefined` when the store does not declare `events` or lacks
+   * `subscribeEvents`. The call and the returned unsubscribe each have the call deadline: past it they fail like an
+   * unreachable store (starting an outage, as `call` does), and a subscription that lands later is released at once.
+   */
+  async subscribeEvents(scope: Scope, handlers: StoreEventHandlers): Promise<(() => Promise<void>) | undefined> {
+    const subscribeEvents = this.store.subscribeEvents;
+    if (!subscribeEvents || !this.capabilities.events) return undefined;
+    const off = await this.#withDeadline(
+      async () => {
+        await this.open();
+        await this.checkFormat(scope.namespace);
+        return subscribeEvents.call(this.store, scope, handlers);
+      },
+      (late) => void late().catch(() => {}),
+    );
+    return () => this.#withDeadline(off);
+  }
+
+  /**
+   * Run one event-channel operation under the call deadline. Its own failures are wrapped but start no outage (the
+   * channel may fail on its own); no answer in time is treated like a call that timed out. `late` gets an answer that
+   * arrives after the deadline.
+   */
+  #withDeadline<T>(run: () => Promise<T>, late?: (v: T) => void): Promise<T> {
+    const ms = this.#callTimeoutMs ?? CALL_TIMEOUT_MS;
+    return new Promise<T>((resolve, reject) => {
+      let expired = false;
+      const timer = platform.setTimer(() => {
+        expired = true;
+        reject(this.#failed(wrapStoreError('subscribeEvents', new RangeError(`no answer within ${ms} ms`))));
+      }, ms);
+      let sent: Promise<T>;
+      try {
+        sent = run();
+      } catch (e) {
+        sent = Promise.reject(e);
+      }
+      sent.then(
+        (v) => {
+          timer.cancel();
+          if (!expired) resolve(v);
+          else late?.(v);
+        },
+        (e: unknown) => {
+          timer.cancel();
+          if (!expired) reject(wrapStoreError('subscribeEvents', e));
+        },
+      );
+    });
+  }
+
   /** One user is done; the last one closes the store, and only if a user owned it. */
   async close(): Promise<void> {
     if (this.#attached === 0) return;
     if (--this.#attached > 0) return;
     // The next queue to attach sets the schedule afresh.
+    this.#generation++;
     this.#policy = undefined;
     this.#callTimeoutMs = undefined;
+    this.#publish = undefined;
     this.#probe?.cancel();
     this.#probe = undefined;
     this.#probeLimit?.cancel();

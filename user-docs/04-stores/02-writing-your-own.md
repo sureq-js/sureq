@@ -2,11 +2,11 @@
 
 This page walks you through writing a store adapter: a `Store` over your own database, so that pods in several processes share one set of jobs. You do not need to know SureQ's code. You need the [store contract](01-store-contract.md), the [store template](#the-template) and the [conformance kit](03-conformance-kit.md).
 
-> **Experimental until 1.1.** The store contract may change in a minor release before 1.1. Your adapter states the `contractVersion` it implements, and core refuses a store whose version it does not support.
+> **The contract is frozen at `contractVersion` 1.** Within this major version it only gains what your store can leave out, so an adapter that passes the suite keeps working with later cores. Your adapter states the `contractVersion` it implements, and core refuses a store whose version it does not support.
 
 ## Before you start
 
-- A store is 37 methods plus an optional `subscribe`. The list is in [The Store interface](01-store-contract.md#the-store-interface).
+- A store is 37 methods plus the optional `subscribe`, `subscribeEvents` and `changedSince`. The list is in [The Store interface](01-store-contract.md#the-store-interface).
 - Required: an atomic claim, fencing tokens, a store clock and unique ids. Everything a capability flag describes is optional.
 - Plan for days, not hours, for a first adapter. Most of the time goes into the atomic operations and into running the race tests against a real database.
 - Stop here if your database cannot change a single record only when it still has the value you read, or cannot read its own clock inside the atomic step that writes a lease. A store that falls back to the pod's clock fails the `clock:` tests and is not conformant.
@@ -20,7 +20,10 @@ Check that your database gives you these before you write code:
 3. **Unique insert**: two inserts of one id leave exactly one record.
 4. **A server clock** you can read in the same atomic step that writes a lease or a due time.
 5. **Strong reads**: a read right after a write sees the write. No replica lag.
-6. **Integers of at least 53 bits** for times, `seq` and tokens.
+6. **Integers of at least 53 bits** for times, `seq`, tokens, revisions and a schedule's `definitionVersion` (a deploy may
+   use a millisecond timestamp). Counts and versions need only signed 32 bits: core never sends `priority`,
+   `maxAttempts`, `dataVersion`, `formatVersion`, `missedTicks`, `concurrency`, `activeJobs`, `pid` or `maxCrashes`
+   outside -2147483648 to 2147483647, and the conformance suite checks that a store keeps the ends of that range.
 
 ## How each operation maps to a database
 
@@ -94,7 +97,7 @@ One row per method: what must happen as one atomic step, and which two things mu
 | `listDueSchedules` | one consistent read of due schedules | a due schedule missing from the list |
 | `fireSchedule` | revision check, job insert and schedule advance | two pods firing one tick; a job inserted without the schedule advancing |
 
-Keep `stats` cheap. Core reads it on every sweeper and alert tick and on every `metrics()` call, so keep the per-state and dead-letter counts up to date in the writes that change them, or answer from an index. Do not scan every job.
+Keep `stats` cheap. Core reads it on every alert tick, at most every 15 s on each pod's sweeper, and on every `metrics()` call, so keep the per-state and dead-letter counts up to date in the writes that change them, or answer from an index. Do not scan every job.
 
 ## Common mistakes
 
@@ -129,6 +132,34 @@ export const capabilities = defineCapabilities({ transactions: true, skipLocked:
 ```
 
 A flag you declare is tested, so declaring a capability you do not have fails the suite. Skipping a gated group, such as `skip: ['capabilities:notify']`, keeps the run conformant; skipping any other group does not.
+
+Two flags give `queue.cluster` its events. Both are optional, and a store without them is still conformant:
+
+- `events`: declare it when your store has `subscribeEvents` and publishes a record for every write in the [op table](01-store-contract.md#event-records), after the write commits. Your database needs a channel that delivers a message only when the write commits, such as Postgres `NOTIFY` in the same transaction. The `events` group checks it.
+- `changeFeed`: declare it when your store has `changedSince`. It needs a way to read jobs in the order of their last change, such as an index on the change time. The `changefeed` group checks it.
+- `listIds`: declare it when `list(scope, { ids })` works. It returns the current record of each id that exists, in any state and in no promised order, for 1 to 1000 distinct ids, and refuses anything else, such as no ids, 1001 ids, a repeated id or another field next to `ids`, with `StoreRequestError`. Core uses it to read every job a pod waits for in one call. Without the flag it reads one `get` per id, 16 at a time, which is correct but slower. The `listids` group checks it, and runs only for a store that declares the flag.
+
+If you can, declare both. With `events` alone, listeners get nothing while your channel is down, and a `resync` when it is back. With `changeFeed` alone, they get only polled state changes. With both, core pushes and falls back to polling while the channel is down. A store written before `events` existed may leave it out; core reads it as `false`.
+
+```ts
+import { defineCapabilities } from '@sureq/core'
+
+export const withEvents = defineCapabilities({ transactions: true, skipLocked: true, durable: true, events: true, changeFeed: true })
+```
+
+One more optional flag lets callers add jobs inside their own transaction:
+
+- `externalTransaction`: declare it when `add(scope, jobs, { transaction })` can insert inside the caller's own database transaction. Every store has the flag; set it to `true` only when the store can do this. It needs `transactions` too (the `capabilities` group checks that). Declaring it means:
+  - The handle is a `SqlExecutor` the caller opened a transaction on. Insert the jobs and their event records through it, and send wake-ups through it too, so they go out only at commit.
+  - Never begin, commit or roll back that transaction, and never `SET` anything on it. Wrap your own work in a savepoint, release it on success, and roll back to it on any error, so a failed add leaves the caller's transaction usable.
+  - Refuse a handle outside a transaction with `InvalidTransactionError` (`'no-transaction'`) and one on another database with `'foreign-transaction'`, before you write.
+  - Give every error `outcomeUnknown: false`. A lost connection aborts the caller's transaction, so the job can never commit.
+  - Run adds on one handle one at a time, because interleaved savepoints undo each other.
+  - Create the queue row, or whatever your add needs besides the job, outside the caller's transaction when you can, so other adds do not wait for it.
+  - A store that does not declare the flag must refuse a `transaction` option with `StoreRequestError`. A store that silently ignores it fails the suite, because the job would then be stored outside the caller's transaction.
+  - Give the harness `externalTransactions` in the conformance options (see [the kit](03-conformance-kit.md#externaltransactions)). The `txenqueue` group checks all of this.
+
+`open(opts)` receives `{ publish, podId }` from core. Keep them for the records you publish: publish only when `publish` is `true`. Absent means `false`; core always passes it.
 
 ## The template
 
@@ -195,8 +226,8 @@ runStoreConformance({
 ```json
 {
   "name": "sureq-store-mydb",
-  "peerDependencies": { "@sureq/core": "^1.0.0" },
-  "devDependencies": { "@sureq/store-test": "^1.0.0" }
+  "peerDependencies": { "@sureq/core": "^1.1.0" },
+  "devDependencies": { "@sureq/store-test": "^1.1.0" }
 }
 ```
 
@@ -214,7 +245,21 @@ export declare function createMyStore(opts: { url: string }): Store
 
 ## When the contract changes
 
-Read the [core changelog](https://github.com/sureq-js/sureq/blob/main/packages/core/CHANGELOG.md) before you upgrade. Every change to the store contract is listed there. A change may raise `STORE_CONTRACT_VERSION`. Core lists the versions it accepts in `SUPPORTED_CONTRACT_VERSIONS`, and a store outside them is refused with `StoreContractVersionError` when a queue opens it. Update your adapter, re-run the suite (it grows with the contract), and publish a new version that names the new contract version.
+The contract is frozen at `contractVersion` 1 (see [A frozen contract](01-store-contract.md#a-frozen-contract)). Within this major version a change only adds what your store can leave out: a method or field behind a new capability flag, which core reads as `false` when your capabilities lack it, or a [reserved field](01-store-contract.md#reserved-fields) you already keep. No required method or flag is added, and `STORE_CONTRACT_VERSION` changes only in a major version. Core lists the versions it accepts in `SUPPORTED_CONTRACT_VERSIONS`, and a store outside them is refused with `StoreContractVersionError` when a queue opens it.
+
+Read the [core changelog](https://github.com/sureq-js/sureq/blob/main/packages/core/CHANGELOG.md) before you upgrade: every change to the store contract is listed there. To take up a new optional flag, implement it, declare it, and pass its gated group.
+
+### An adapter written before the freeze
+
+The freeze added required behaviour without raising `contractVersion`. An adapter written for the first release of the contract still loads, but it is conformant only once it:
+
+- keeps the reserved fields: `tags`, `context`, `codec`, `meta`, `ext` and `missedTicks` on jobs (default `null`), `snoozeCount` on job records (default `0`), and `missed`, `toleranceMs`, `catchUp`, `startAt`, `endAt`, `limit`, `endedReason` and `ext` on schedules, each stored and returned unchanged, through claim, retry, release, sweep and redrive;
+- rejects every unknown request field and `NewJob` field with `StoreRequestError`, before it changes anything;
+- takes the new request shapes: the release reasons (only `'snooze'` increments `snoozeCount`), `dataVersion` in `update`'s patch, `pausedMs` on the closers, `firstJob` on `putSchedule`, and `fireSchedule` with `jobs`, `bypassOverlap` and `nextRunAt: null`;
+- refuses over-long names and bad text in `registerWorker` and `listWorkers` (255 UTF-8 bytes, no U+0000 or unpaired surrogate, at most 10 labels of 1 to 64 characters);
+- counts the superseded records of reused ids in `obliterate`'s `removed`.
+
+The suite's `reserved` group checks all of it and runs for every store, so upgrade `@sureq/store-test`, run it, fix what fails, and publish a new version with the new report. [UPGRADING.md](https://github.com/sureq-js/sureq/blob/main/UPGRADING.md#the-store-contract) lists the change by release.
 
 ## Getting help
 

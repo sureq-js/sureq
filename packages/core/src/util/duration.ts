@@ -1,4 +1,5 @@
 import { InvalidOptionError, type ConfigIssueCode } from '../errors/catalog.js';
+import { DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS } from './time.js';
 
 /** A length of time: whole milliseconds, or a string such as `'250ms'`, `'30s'`, `'5m'`, `'2h'`, `'1d'`. */
 export type Duration = number | `${number}${'ms' | 's' | 'm' | 'h' | 'd'}`;
@@ -6,7 +7,7 @@ export type Duration = number | `${number}${'ms' | 's' | 'm' | 'h' | 'd'}`;
 /** Longest allowed delay or backoff wait: 100 years. */
 export const MAX_DELAY_MS = 3_153_600_000_000;
 
-const UNIT_MS = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
+const UNIT_MS = { ms: 1, s: SECOND_MS, m: MINUTE_MS, h: HOUR_MS, d: DAY_MS } as const;
 const GRAMMAR = /^(\d+(?:\.\d+)?)(ms|s|m|h|d)$/;
 
 type DurationResult = { ok: true; ms: number } | { ok: false; code: Extract<ConfigIssueCode, 'invalid_type' | 'invalid_value' | 'out_of_range'> };

@@ -28,11 +28,23 @@ export function registerScheduleStore(t: GroupApi): void {
     const s = env.scope();
     const now = await env.store.now();
     const first = await created(env, s, 'k');
-    assert.deepEqual(first, { ...scheduleInput('k'), namespace: s.namespace, queue: s.queue, rev: 1, createdAt: now, updatedAt: now });
+    const unset = { missed: null, toleranceMs: null, catchUp: null, startAt: null, endAt: null, limit: null, endedReason: null, ext: null };
+    assert.deepEqual(first, { ...scheduleInput('k'), ...unset, namespace: s.namespace, queue: s.queue, rev: 1, createdAt: now, updatedAt: now });
     const again = await env.store.putSchedule(s, { schedule: scheduleInput('k', { paused: true }), expectedRev: null });
     assert.deepEqual(again, { ok: false, reason: 'exists' });
     assert.deepEqual(await env.store.getSchedule(s, { key: 'k' }), first);
   }, { fakeClock: true });
+
+  t.test('schedule-store: definitionVersion keeps any safe integer, such as a millisecond timestamp', async (env) => {
+    // a deploy may version its schedules with Date.now(), which is past the 32-bit range
+    const s = env.scope();
+    for (const [key, definitionVersion] of [['ms', 1_795_553_109_576], ['max', Number.MAX_SAFE_INTEGER]] as const) {
+      const res = await env.store.putSchedule(s, { schedule: scheduleInput(key, { definitionVersion }), expectedRev: null });
+      assert.ok(res.ok, `schedule ${key} is created`);
+      assert.equal(res.schedule.definitionVersion, definitionVersion);
+      assert.equal((await env.store.getSchedule(s, { key }))?.definitionVersion, definitionVersion);
+    }
+  });
 
   t.test('schedule-store: put with stale rev fails conflict and changes nothing', async (env) => {
     const s = env.scope();

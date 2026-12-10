@@ -145,6 +145,18 @@ export function registerContractRecords(t: GroupApi): void {
     assert.equal((await get(env, s, without!.id)).timeout, null);
   });
 
+  t.test('contract: job counts and versions round-trip at the signed 32-bit limits', async (env) => {
+    // core never sends a count or version outside the signed 32-bit range, and every store must take all of it
+    const s = env.scope();
+    const top = { priority: 2_147_483_647, maxAttempts: 2_147_483_647, dataVersion: 2_147_483_647, missedTicks: 2_147_483_647 };
+    const [high] = await env.addJobs(s, 1, top);
+    const [low] = await env.addJobs(s, 1, { priority: -2_147_483_648, dataVersion: -2_147_483_648 });
+    const h = await get(env, s, high!.id);
+    const l = await get(env, s, low!.id);
+    assert.deepEqual({ priority: h.priority, maxAttempts: h.maxAttempts, dataVersion: h.dataVersion, missedTicks: h.missedTicks }, top);
+    assert.deepEqual({ priority: l.priority, dataVersion: l.dataVersion }, { priority: -2_147_483_648, dataVersion: -2_147_483_648 });
+  });
+
   t.test('contract: seq is strictly increasing per scope and first:true goes below all', async (env) => {
     const s = env.scope();
     const jobs = [...(await env.addJobs(s, 1)), ...(await env.addJobs(s, 1)), ...(await env.addJobs(s, 1))];

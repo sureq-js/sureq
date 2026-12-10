@@ -85,11 +85,14 @@ export const batchGroup: ConformanceGroup = {
       assert.deepEqual(before.map((r) => [r.batchId, r.heldMs]), [[null, null]], 'the refused renew wrote nothing');
       assert.ok((await env.store.renew(s, { id: job.id, token, leaseMs: env.leaseMs, started: true, batchId: 'b1' })).ok);
       const rows = (await env.store.getAttempts(s, { id: job.id })).attempts;
-      assert.deepEqual(rows.map((r) => [r.token, r.outcome, r.batchId, r.heldMs]), [[token, 'running', 'b1', 500]]);
+      assert.deepEqual(rows.map((r) => [r.token, r.outcome, r.batchId]), [[token, 'running', 'b1']]);
+      if (env.clock) assert.equal(rows[0]!.heldMs, 500);
+      else assert.ok(rows[0]!.heldMs! >= 500, 'held for at least the wait');
+      const held = rows[0]!.heldMs;
       await env.elapse(100);
       assert.ok((await env.store.renew(s, { id: job.id, token, leaseMs: env.leaseMs })).ok);
       const later = (await env.store.getAttempts(s, { id: job.id })).attempts;
-      assert.deepEqual(later.map((r) => [r.batchId, r.heldMs]), [['b1', 500]], 'a later renew keeps them');
+      assert.deepEqual(later.map((r) => [r.batchId, r.heldMs]), [['b1', held]], 'a later renew keeps them');
     });
 
     t.test('batch: a swept held lease closes its attempt as released', async (env) => {

@@ -28,6 +28,7 @@ const COLLATERAL: Record<string, { reason: string; titles: readonly string[] | '
   sweepNeverReclaims: {
     reason: 'each of these needs sweep to reclaim an expired lease, or to see the obliterating marker of the queue it is given',
     titles: [
+      'events: each transition publishes the op, states and revision the contract lists',
       'admin: obliterate marker blocks add and claim',
       'contract: fence check order superseded, not-active, expired, and rejection changes nothing including rev',
       'claim: second claim of the same job after release or sweep issues a larger token, and tokens are unique across jobs',
@@ -64,11 +65,14 @@ const COLLATERAL: Record<string, { reason: string; titles: readonly string[] | '
       'batch: an expired lease after started is swept as an ordinary crash',
       'batch: a swept held lease closes its attempt as released',
       'retention: age sets retainUntil from store time',
+      'reserved: fields survive claim, retrying fail, release, sweep and redrive',
+      'reserved: pausedMs on a closer is saved on the attempt record; a negative value is a StoreRequestError',
     ],
   },
   ignoredFencingToken: {
     reason: 'each of these also sends a stale token to a fenced write',
     titles: [
+      'events: a write that does not commit publishes nothing',
       'contract: a repeat after the job was claimed again is rejected superseded; after removal it returns the original outcome with repeated true while the tombstone lives (finalsTtl) and not-active after it expired',
       'contract: fence check order superseded, not-active, expired, and rejection changes nothing including rev',
       'fencing: stale token from a previous incarnation of a reused id is rejected',
@@ -107,6 +111,7 @@ const COLLATERAL: Record<string, { reason: string; titles: readonly string[] | '
     reason: 'each of these needs a larger token on a re-claim; the concurrent cancel tests see the token rewrite land after the claim returned, attempt records are keyed by token, and a reused token makes a new job\'s write match the old job\'s tombstone as a repeat',
     titles: [
       'admin: clean removes attempt history with the job',
+      'admin: obliterate counts the superseded records of a reused id',
       'admin: obliterate deletes schedules and settings but not worker records',
       "admin: token after forced obliterate and re-add of the same id is higher than the stale worker's",
       'contract: seq and token are never reused after remove, clean or forced obliterate',
@@ -131,6 +136,8 @@ const COLLATERAL: Record<string, { reason: string; titles: readonly string[] | '
       'retention: clean deletes the superseded records of a reused id, and retainExpired expires them by their own retainUntil',
       'progress: batch jobs are written independently with their own tokens',
       'dlq: a superseded dead letter stays a dead letter until it is removed',
+      'reserved: pausedMs on a closer is saved on the attempt record; a negative value is a StoreRequestError',
+      'reserved: release accepts each reserved reason and records it in the attempt history',
     ],
   },
   perJobTokenReset: {
@@ -147,6 +154,8 @@ const COLLATERAL: Record<string, { reason: string; titles: readonly string[] | '
       'history: cancel without history closes the open record and adds none',
       'batch: claim with limit returns distinct tokens per job',
       'progress: batch jobs are written independently with their own tokens',
+      'reserved: pausedMs on a closer is saved on the attempt record; a negative value is a StoreRequestError',
+      'reserved: release accepts each reserved reason and records it in the attempt history',
     ],
   },
   failIgnoresMaxAttempts: {
@@ -227,14 +236,15 @@ const COLLATERAL: Record<string, { reason: string; titles: readonly string[] | '
   fifoBroken: {
     reason: 'first: true is a seq order within a priority too, and the idem and meta claim tests take jobs in seq order',
     titles: [
+      'changefeed: changes come in change order with a resumable cursor',
       'claim: first true job is claimed before older jobs of the same priority',
       'idem: store round-trips idempotencyKey and exposes seq',
       'meta: claim skips records newer than maxFormat and leaves them unchanged',
     ],
   },
   fakeAtomicAdd: {
-    reason: 'none',
-    titles: [],
+    reason: 'the event check of a refused write also sends an atomic batch with a rejected duplicate',
+    titles: ['events: a write that does not commit publishes nothing'],
   },
   nonAtomicAdd: {
     reason: 'none',
@@ -277,7 +287,7 @@ const COLLATERAL: Record<string, { reason: string; titles: readonly string[] | '
     titles: [],
   },
   closeSkipsHistory: {
-    reason: 'the other history tests read the record complete should have closed',
+    reason: 'the other history tests, and the reserved test of pausedMs on the attempt record, read the record complete should have closed',
     titles: [
       'history: claim opens a running record with startedAt, workerId, token and waitMs',
       'history: rejected stale complete does not modify a crashed record',
@@ -285,6 +295,7 @@ const COLLATERAL: Record<string, { reason: string; titles: readonly string[] | '
       'history: waitMs and durationMs use store time under pod clock skew',
       'history: closer with no open record inserts one',
       'retention: keep none with the default grace keeps a result-only record for resultGrace, then the pass removes it',
+      'reserved: pausedMs on a closer is saved on the attempt record; a negative value is a StoreRequestError',
     ],
   },
   unconditionalRedrive: {
@@ -294,6 +305,7 @@ const COLLATERAL: Record<string, { reason: string; titles: readonly string[] | '
   obliterateWithoutMarker: {
     reason: 'it deletes through public calls only: it never refuses active jobs, never sets the marker and leaves history, schedules and the pause flag behind',
     titles: [
+      'admin: obliterate counts the superseded records of a reused id',
       'admin: obliterate refuses with active jobs unless forced',
       'admin: obliterate with active jobs and no force sets no marker',
       'admin: obliterate marker blocks every other write path',
@@ -301,8 +313,30 @@ const COLLATERAL: Record<string, { reason: string; titles: readonly string[] | '
     ],
   },
   nonAtomicFire: {
-    reason: 'its job goes in through add, so it also lacks the scheduleKey and scheduledFor the store must stamp and lets a singletonKey through',
-    titles: ['schedule-fire: fire advances nextRunAt, bumps rev, and inserts the job atomically', 'schedule-fire: a fired job with a singletonKey is refused and changes nothing'],
+    reason: 'its job goes in through add, so it also lacks the scheduleKey and scheduledFor the store must stamp, lets a singletonKey through, takes neither the batch form nor its checks, and publishes its job as an add',
+    titles: [
+      'events: each transition publishes the op, states and revision the contract lists',
+      'schedule-fire: fire advances nextRunAt, bumps rev, and inserts the job atomically',
+      'schedule-fire: a fired job with a singletonKey is refused and changes nothing',
+      'reserved: fireSchedule with both job and jobs is a StoreRequestError',
+      'reserved: fireSchedule with jobs inserts all of them and returns their ids',
+    ],
+  },
+  dropsEvents: {
+    reason: 'it only drops event records, which no other group reads',
+    titles: [],
+  },
+  unorderedChanges: {
+    reason: 'it only reorders change feed pages, which no other group reads',
+    titles: [],
+  },
+  changeFeedWithoutMethod: {
+    reason: 'it only hides changedSince, which no other group calls',
+    titles: [],
+  },
+  listIdsReturnsMissing: {
+    reason: 'it only changes list by ids, which no other group calls',
+    titles: [],
   },
   lostWrites: {
     reason: 'every seventh write is dropped, so any test that makes seven or more writes on the group store can fail',
