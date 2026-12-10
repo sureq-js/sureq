@@ -207,8 +207,10 @@ describe('claim', () => {
     expect((await row(a.seq))['rev']).toBe(1);
   });
 
-  it('pg: claim uses SKIP LOCKED and 100 workers receive disjoint jobs', async () => {
-    const repeats = process.env['SUREQ_PG_HEAVY'] === '1' ? 1000 : 20;
+  // The heavy run (CI) takes about 45 s on a fast machine: past the 30 s default, its claims would run on into the next tests.
+  const heavy = process.env['SUREQ_PG_HEAVY'] === '1';
+  it('pg: claim uses SKIP LOCKED and 100 workers receive disjoint jobs', { timeout: heavy ? 600_000 : 30_000 }, async () => {
+    const repeats = heavy ? 1000 : 20;
     const shared = new pg.Pool({ connectionString: url, max: 40 });
     const pods = Array.from({ length: 4 }, () => new PostgresStore({ pool: shared, schema, listen: false }));
     try {

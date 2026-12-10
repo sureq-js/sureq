@@ -44,7 +44,9 @@ for ts in 5.0 7.0; do
 done
 step npm ci
 
-# postgres job: the root test scripts leave the Postgres store out; this runs it on the embedded server, or SUREQ_PG_URL
+# postgres job: the root test scripts leave the Postgres store out; this runs it on the embedded server, or SUREQ_PG_URL,
+# with the heavy repeats the GitHub job sets
+export SUREQ_PG_HEAVY=1
 step npm run test:postgres
 
 echo ""
