@@ -25,6 +25,10 @@ describe('mapPgError transient codes', () => {
     }
   });
 
+  it('errors: a database that does not exist is not retryable', () => {
+    expect(mapPgError(pgError('3D000'), 'open', false)).toMatchObject({ retryable: false });
+  });
+
   it('errors: a conflict is a retryable StoreError, not an outage', () => {
     for (const code of ['40P01', '40001']) {
       const e = mapPgError(pgError(code), 'add', true) as StoreError;

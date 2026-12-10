@@ -345,6 +345,18 @@ describe('pg events', () => {
     }
   });
 
+  it('pg events: open refuses a publish that is not a boolean', async () => {
+    const other = new PostgresStore({ pool, schema, listen: false });
+    try {
+      for (const publish of ['yes', 1, 0, null]) {
+        await expect(other.open({ publish: publish as unknown as boolean }), String(publish)).rejects.toBeInstanceOf(StoreRequestError);
+      }
+      await other.open({ publish: false });
+    } finally {
+      await other.close();
+    }
+  });
+
   it('pg events: a later open applies its options and the podId defaults to the applicationName', async () => {
     const other = new PostgresStore({ pool, schema, listen: false, applicationName: 'app-b' });
     try {

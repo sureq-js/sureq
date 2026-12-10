@@ -76,6 +76,28 @@ function invalid(path: string, message: string): never {
   throw new InvalidOptionError('@sureq/postgres', [{ path, code: 'invalid_value', message }]);
 }
 
+const OPTION_TYPES: Record<string, string> = {
+  pool: 'object',
+  connectionString: 'string',
+  schema: 'string',
+  target: 'number',
+  dryRun: 'boolean',
+  lockTimeoutMs: 'number',
+};
+
+/** Refuses an unknown key, a null and a value of the wrong type, as the store constructor does: a `dryRun: 0` must not migrate. */
+function checkOptions(opts: unknown, keys: readonly string[]): void {
+  if (typeof opts !== 'object' || opts === null) invalid('options', 'options must be an object');
+  for (const [key, value] of Object.entries(opts)) {
+    if (key === 'migrations' || value === undefined) continue;
+    if (!keys.includes(key)) invalid(key, `unknown option ${key}; expected one of ${keys.join(', ')}`);
+    if (value === null || typeof value !== OPTION_TYPES[key]) invalid(key, `${key} must be a ${OPTION_TYPES[key]}`);
+  }
+}
+
+const MIGRATE_KEYS = ['pool', 'connectionString', 'schema', 'target', 'dryRun', 'lockTimeoutMs'];
+const STATUS_KEYS = ['pool', 'connectionString', 'schema'];
+
 function sqlText(value: string): string {
   return `'${value.replace(/'/g, "''")}'`;
 }
@@ -172,6 +194,7 @@ function planDryRun(schema: string, pending: readonly Migration[], bootstrapNeed
  * It reads nothing from a database.
  */
 export function printSql(opts: { schema?: string; target?: number } & InternalMigrationOptions = {}): string[] {
+  checkOptions(opts, ['schema', 'target']);
   const schema = opts.schema ?? DEFAULT_SCHEMA;
   quoteSchema(schema);
   const migrations = opts.migrations ?? SHIPPED;
@@ -184,6 +207,7 @@ export function printSql(opts: { schema?: string; target?: number } & InternalMi
 }
 
 export async function migrate(opts: MigrateOptions & InternalMigrationOptions): Promise<MigrationReport> {
+  checkOptions(opts, MIGRATE_KEYS);
   checkConnectionOptions(opts);
   const schema = opts.schema ?? DEFAULT_SCHEMA;
   quoteSchema(schema);
@@ -385,6 +409,7 @@ async function analyzeNew(client: pg.ClientBase, schema: string): Promise<void> 
 }
 
 export async function status(opts: StatusOptions & InternalMigrationOptions): Promise<MigrationStatus> {
+  checkOptions(opts, STATUS_KEYS);
   checkConnectionOptions(opts);
   const schema = opts.schema ?? DEFAULT_SCHEMA;
   quoteSchema(schema);
@@ -407,6 +432,7 @@ export async function status(opts: StatusOptions & InternalMigrationOptions): Pr
 
 /** The startup check: one SELECT, no locks, no DDL. */
 export async function verify(opts: VerifyOptions & InternalMigrationOptions): Promise<void> {
+  checkOptions(opts, STATUS_KEYS);
   checkConnectionOptions(opts);
   const schema = opts.schema ?? DEFAULT_SCHEMA;
   const compat = opts.migrations ? compatOf(opts.migrations) : schemaCompat;

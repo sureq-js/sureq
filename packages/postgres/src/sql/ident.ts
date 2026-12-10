@@ -25,7 +25,7 @@ const PLAIN_NAME = /^[A-Za-z_][A-Za-z0-9_$]*$/;
 
 /** Checks a schema name the store can open: a plain identifier of at most 63 bytes. Returns it quoted. */
 export function quoteSchema(name: string): string {
-  if (!PLAIN_NAME.test(name)) {
+  if (typeof name !== 'string' || !PLAIN_NAME.test(name)) {
     throw new InvalidOptionError('@sureq/postgres', [
       { path: 'schema', code: 'invalid_value', message: 'schema must be a plain identifier: letters, digits, _ and $, not starting with a digit' },
     ]);

@@ -401,4 +401,30 @@ describe('migrations', () => {
     }
     expect(printSql({ schema: 'Ok_$1' }).length).toBeGreaterThan(0);
   });
+
+  it('migrations: migrate, print and status refuse a non-string schema with InvalidOptionError', async () => {
+    for (const schema of [true, Number.NaN, 5, null] as unknown as string[]) {
+      await expect(migrate({ pool, schema, migrations: fixtureSet('basic') })).rejects.toBeInstanceOf(InvalidOptionError);
+      expect(() => printSql({ schema })).toThrow(InvalidOptionError);
+      await expect(status({ pool, schema })).rejects.toBeInstanceOf(InvalidOptionError);
+    }
+  });
+
+  it('migrations: migrate refuses null, wrongly typed and unknown options before it touches the database', async () => {
+    const schema = schemaName('mopts');
+    for (const bad of [
+      { dryRun: null },
+      { dryRun: 0 },
+      { dryRun: 'yes' },
+      { target: null },
+      { target: '1' },
+      { lockTimeoutMs: null },
+      { pool: null },
+      { dryrun: true },
+    ]) {
+      await expect(migrate({ pool, schema, ...(bad as object) }), JSON.stringify(bad)).rejects.toBeInstanceOf(InvalidOptionError);
+    }
+    expect(await tableExists(schema, 'sureq_migrations')).toBe(false);
+    await expect(status({ pool, schema, target: 1 } as never)).rejects.toBeInstanceOf(InvalidOptionError);
+  });
 });

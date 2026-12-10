@@ -111,6 +111,8 @@ export class PostgresStore implements Store {
     if (podId !== undefined && (typeof podId !== 'string' || Buffer.byteLength(podId, 'utf8') > MAX_POD_ID_BYTES)) {
       throw new StoreRequestError(`podId must be a string of at most ${MAX_POD_ID_BYTES} UTF-8 bytes`, { operation: 'open' });
     }
+    const publish: unknown = opts?.publish;
+    if (publish !== undefined && typeof publish !== 'boolean') throw new StoreRequestError('publish must be a boolean', { operation: 'open' });
     this.#events = opts?.publish === true ? { podId: opts.podId ?? this.#opts.applicationName } : undefined;
     if (this.#closing) await this.#closing;
     if (this.#pool) return;

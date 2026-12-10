@@ -157,6 +157,7 @@ export function resolveOptions(input: PostgresStoreOptions): ResolvedOptions {
 
   const applicationName = o['applicationName'] === undefined ? `sureq:${hostname()}:${process.pid}` : o['applicationName'];
   if (typeof applicationName !== 'string') add('applicationName', 'invalid_type', 'applicationName must be a string');
+  else if (applicationName.includes('\0')) add('applicationName', 'invalid_value', 'applicationName must not contain U+0000');
 
   for (const key of ['onWarning', 'clock'] as const) {
     if (o[key] !== undefined && typeof o[key] !== 'function') add(key, 'invalid_type', `${key} must be a function`);

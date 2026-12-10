@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
-import { InvalidOptionError, StoreFormatError, StoreRequestError, StoreUnavailableError, StoreVersionError } from '@sureq/core';
+import { InvalidOptionError, Queue, StoreFormatError, StoreRequestError, StoreUnavailableError, StoreVersionError } from '@sureq/core';
 import { migrate } from '../src/migrations/runner.js';
 import { checkServerVersion, connectionParams } from '../src/connection.js';
 import { clockCte } from '../src/sql/clock.js';
@@ -73,6 +73,22 @@ describe('lifecycle', () => {
     await own.close();
   });
 
+  it('pg: ready on a database that does not exist fails at once, without waiting out its timeout', async () => {
+    const missing = new URL(url);
+    missing.pathname = `/sureq_missing_${process.pid}`;
+    const own = new PostgresStore({ connectionString: missing.toString(), schema, listen: false });
+    const q = new Queue('q', { store: own, logger: false });
+    try {
+      const started = Date.now();
+      const error = await caught(() => q.ready({ timeoutMs: 20_000 }));
+      expect(error).toMatchObject({ retryable: false });
+      expect(Date.now() - started).toBeLessThan(5_000);
+    } finally {
+      await q.close();
+      await own.close();
+    }
+  });
+
   it('pg: close ends only a pool the store created and is idempotent', async () => {
     const userPool = new pg.Pool({ connectionString: url, max: 2 });
     try {
@@ -136,6 +152,7 @@ describe('lifecycle', () => {
       { clock: 1 },
       { onWarning: 'log' },
       { onWarning: null },
+      { applicationName: 'a\0b' },
       { statementTimeoutMs: null },
       { wakeCoalesceMs: null },
       { finalsTtlMs: null },
