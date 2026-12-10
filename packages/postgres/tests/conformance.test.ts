@@ -10,7 +10,9 @@ import { dropSchema, freshSchema, pgUrl } from './helpers/pg.js';
 // The whole conformance suite against Postgres. Excluded from `npm test`; run with `npm run test:conformance`.
 // Pods of one test must share a backend, so every store of this run works on one migrated schema; tests keep apart by
 // namespace, which the suite makes unique per test. The schema is dropped after the last test.
-vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
+// Above the kit's own longest limit (600 s, the 100k claim): the kit enforces each test's time and reports it; a runner
+// limit below it cut that test off on GitHub's slower runners.
+vi.setConfig({ testTimeout: 660_000, hookTimeout: 120_000 });
 
 let shared: Promise<{ url: string; schema: string }> | undefined;
 
