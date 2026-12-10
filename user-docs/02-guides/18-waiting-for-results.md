@@ -66,7 +66,7 @@ Output:
 - It rejects `JobFailedError` when the job failed for good, and `JobCancelledError` when it was cancelled.
 - It rejects `JobNotFoundError` when no record of the job is left, or when its id is now held by a later job.
 - A job that fails and is still to be retried does not settle the call. It settles on the final outcome.
-- Producers and queues both have `finished()`. The job you get from `add`, `getJob` or `getJobs` has it.
+- `finished()` is a method of the job, on a producer as on a queue: the job you get from `add`, `getJob` or `getJobs` has it.
 
 ## Always pass a timeout
 

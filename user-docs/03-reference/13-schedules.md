@@ -154,6 +154,7 @@ The queue's `defaultJobOptions` apply when each job is made, so changing them ch
 ## Fired jobs
 
 - Each fired job has the id `sched:<key>:<scheduledFor>` and `runAt` set to `scheduledFor`.
+- A fire the store fails leaves the schedule as it was, so a later scheduler turn tries the tick again. It is an `error` event with `source: 'store'`. A store outage is reported once per outage, and so is a failure whose outcome is unknown, even when it is not retryable (a full disk, for one). A refusal no retry can fix is reported once per schedule and message.
 - `job.schedule` is `{ key, scheduledFor }` on a fired job and `null` on others. See [Job and context](07-job-and-context.md#job).
 
 ```ts

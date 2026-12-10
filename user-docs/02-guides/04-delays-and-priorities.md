@@ -33,7 +33,7 @@ await new Promise<void>((resolve) => queue.once('drained', () => resolve()))
 await queue.close()
 ```
 
-Output:
+Output (on a busy machine a worker can take more than 500 ms to start, and then every line says `late`):
 
 ```text
 { waiting: 4, delayed: 1 }

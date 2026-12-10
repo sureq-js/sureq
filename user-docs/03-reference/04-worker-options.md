@@ -117,7 +117,7 @@ A released job goes back to `waiting` at once, with its attempt refunded, so ano
 | `sweepInterval` | `Duration` | `'5s'` | How often this pod looks for jobs whose lease expired, ±20 %. 500 ms to 1 d. |
 | `sweepBatch` | `number` | `100` | Most expired jobs one sweep recovers, 1 to 1000. Capped to the store's limit, with one warning. |
 | `heartbeatInterval` | `Duration` | `'10s'` | How often the worker refreshes its record in the worker list. 1 s to 1 d. |
-| `host` | `string` | the machine's host name | The host shown in the worker list and attempt records. Not empty. |
+| `host` | `string` | the machine's host name | The host shown in the worker list and attempt records. Not empty, and without U+0000 or an unpaired surrogate. |
 | `labels` | `Record<string, string>` | `{}` | Tags shown in the worker list. At most 10; each key and value 1 to 64 characters, without U+0000 or an unpaired surrogate. |
 
 ```ts

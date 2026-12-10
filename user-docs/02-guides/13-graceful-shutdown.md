@@ -55,7 +55,7 @@ await reader.close()
 await store.close()
 ```
 
-Output (lines of different jobs can come in another order):
+Output (lines of different jobs, and the `closing` line, can come in another order):
 
 ```text
 store is not durable; jobs are lost on restart { queue: 'emails' }

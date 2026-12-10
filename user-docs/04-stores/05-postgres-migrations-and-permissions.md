@@ -56,7 +56,7 @@ if (s.pending.length > 0 || !s.checksumOk) throw new Error('schema not ready')
 await verify({ connectionString })
 ```
 
-Each takes exactly one of `connectionString` and `pool`, and `schema` (default `'sureq'`). `migrate` also takes `target`, `dryRun` and `lockTimeoutMs`, how long to wait for the migration lock (default 60 000 ms). A `pool` you pass is never ended.
+Each takes exactly one of `connectionString` and `pool`, and `schema` (default `'sureq'`). `migrate` also takes `target`, `dryRun` and `lockTimeoutMs`, how long to wait for the migration lock (default 60 000 ms). A `pool` you pass is never ended. An unknown option, a `null`, or a value of the wrong type, such as `dryRun: 0`, throws `InvalidOptionError` before anything connects.
 
 ## How a run stays safe
 
