@@ -38,7 +38,7 @@ export function applyReplace(existing: JobRecord, job: NewJob, now: number): Job
   if (set('idempotencyKey')) next.idempotencyKey = job.idempotencyKey ?? null;
   if (set('keep')) next.keep = job.keep ?? null;
   const fresh = reservedOf(job);
-  for (const k of RESERVED) if (job[k] !== undefined) Object.assign(next, { [k]: fresh[k] });
+  for (const k of RESERVED) if (Object.hasOwn(job, k)) Object.assign(next, { [k]: fresh[k] });
   if (job.runAt !== undefined) next.runAt = job.runAt;
   else if (job.delayMs !== undefined) next.runAt = now + job.delayMs;
   next.state = next.runAt > now ? 'delayed' : 'waiting';

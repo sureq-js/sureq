@@ -360,4 +360,38 @@ describe('createStore', () => {
     expect(await check.get(s, 'y1')).toBeNull();
     expect(await check.getSchedule(s, { key: 'k' })).toEqual(before.schedule);
   });
+
+  it('builder: a replace that sends a reserved field as undefined clears it, as MemoryStore does', async () => {
+    const tagsAfter = async (store: Store): Promise<unknown> => {
+      await store.open();
+      await store.add(s, [job('r', { tags: ['a'], meta: '{"m":1}' })]);
+      // A plain-JavaScript caller can send the keys as undefined; the types forbid it.
+      await store.add(s, [job('r', { data: '2', tags: undefined, meta: undefined, onDuplicate: 'replace' } as unknown as Partial<NewJob>)]);
+      const rec = await store.get(s, 'r');
+      return { tags: rec?.tags, meta: rec?.meta };
+    };
+    const want = await tagsAfter(new MemoryStore());
+    expect(want).toEqual({ tags: null, meta: null });
+    expect(await tagsAfter(createStore(new MapBackend()))).toEqual(want);
+  });
+
+  it('builder: a schedule job whose runAt passes the safe integer range is refused before anything is written, as MemoryStore refuses it', async () => {
+    const schedule: NewSchedule = {
+      formatVersion: 1, key: 'k', kind: 'every', everyMs: 60_000, anchorAt: 0, template: { name: null, data: '1', opts: {} }, overlap: 'allow', maxQueued: 5,
+      paused: false, nextRunAt: 1, lastFiredFor: null, lastJobId: null, queuedTicks: [], runCount: 0, definitionHash: 'h', definitionVersion: 1,
+    };
+    const far = job('far', { delayMs: Number.MAX_SAFE_INTEGER });
+    const refused = async (store: Store): Promise<unknown[]> => {
+      await store.open();
+      const first = await store.putSchedule(s, { schedule, expectedRev: null, firstJob: far }).catch((e: unknown) => e);
+      const made = await store.putSchedule(s, { schedule, expectedRev: null });
+      if (!made.ok) throw new Error('schedule not created');
+      const fired = await store.fireSchedule(s, { key: 'k', expectedRev: made.schedule.rev, mode: 'tick', nextRunAt: 60_001, job: far }).catch((e: unknown) => e);
+      expect(await store.get(s, 'far')).toBeNull();
+      expect((await store.getSchedule(s, { key: 'k' }))?.rev).toBe(made.schedule.rev);
+      return [first, fired].map((e) => e instanceof StoreRequestError && /beyond the safe integer range/.test(e.message));
+    };
+    expect(await refused(new MemoryStore())).toEqual([true, true]);
+    expect(await refused(createStore(new MapBackend()))).toEqual([true, true]);
+  });
 });

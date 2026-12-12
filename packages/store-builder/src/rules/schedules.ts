@@ -6,7 +6,7 @@ import type {
   ListSchedulesRequest, ListSchedulesResult, NewJob, PutScheduleRequest, PutScheduleResult, ScheduleRecord, Scope,
 } from '@sureq/core';
 import type { RuleTx as Tx } from '../facade.js';
-import { bad, bool, check, checkExt, checkJob, idOf, int, isObj, oneOf, payload, text } from './check.js';
+import { bad, bool, check, checkExt, checkJob, idOf, int, isObj, oneOf, payload, safeAt, text } from './check.js';
 
 type Body<T> = (tx: Tx, now: number) => Promise<T>;
 /** Inserts one job inside the caller's transaction (`addOne` of store.ts). */
@@ -54,6 +54,7 @@ export function putSchedule(scope: Scope, req: PutScheduleRequest, maxIdBytes: n
   const timing = req.schedule.kind === 'cron' ? 'cron' : 'everyMs';
   if (req.schedule[timing] === undefined) bad(op, `kind ${req.schedule.kind} needs ${timing}`);
   return async (tx, now) => {
+    if (req.firstJob) safeAt(op, req.firstJob.runAt ?? now + (req.firstJob.delayMs ?? 0), 'job runAt');
     const stored = await tx.getSchedule(scope, req.schedule.key);
     if (req.expectedRev === null && stored) return { ok: false, reason: 'exists' };
     if (req.expectedRev !== null && stored?.rev !== req.expectedRev) return { ok: false, reason: 'conflict' };
@@ -167,6 +168,7 @@ export function fireSchedule(
     if (job.singletonKey != null) bad(op, 'a fired job takes no singletonKey');
   }
   return async (tx, now) => {
+    for (const job of jobs) safeAt(op, job.runAt ?? now + (job.delayMs ?? 0), 'job runAt');
     const rec = await tx.getSchedule(scope, req.key);
     const ended = (rec?.endedReason ?? null) !== null;
     if (!rec || (ended && (req.mode === 'tick' || rec.queuedTicks.length === 0))) return { outcome: 'gone' };
