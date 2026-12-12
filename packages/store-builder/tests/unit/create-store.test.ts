@@ -327,4 +327,14 @@ describe('createStore', () => {
     expect((await store.listSchedules(s, { limit: 10 })).schedules).toEqual([]);
     expect(await store.get(s, 'j')).toBeNull();
   });
+
+  it('builder: the ext limit counts UTF-8 bytes of JSON, not characters', async () => {
+    const store = await opened(new MapBackend());
+    // {"k":"..."} is 8 bytes around the string; each é is 2 bytes, so 8188 of them make exactly 16_384 bytes.
+    const fit = { k: 'é'.repeat(8188) };
+    expect(new TextEncoder().encode(JSON.stringify(fit)).length).toBe(16_384);
+    expect((await store.add(s, [job('fit', { ext: fit })]))[0]).toMatchObject({ status: 'added' });
+    expect((await store.get(s, 'fit'))?.ext).toEqual(fit);
+    await expect(store.add(s, [job('over', { ext: { k: 'é'.repeat(8188) + 'x' } })])).rejects.toThrow(StoreRequestError);
+  });
 });

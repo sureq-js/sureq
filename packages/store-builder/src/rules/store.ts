@@ -28,7 +28,7 @@ import { fenceCheck, type FinalKind, type Verdict } from './fence.js';
 import { checkGetAttempts, closeAttempt, closeOpenAttempt, historyOf, noteRenew, openAttempt, pageAttempts } from './attempts.js';
 import { ensureNamespaceMeta, getNamespaceMeta } from './namespace.js';
 import { checkRedrive, deadLetterFilter, deadLetterOf, listScan, markDeadLetter, redrive, removeSuperseded, takeOrSkipKey } from './dlq.js';
-import { applyReplace } from './replace.js';
+import { applyReplace, reservedOf } from './replace.js';
 import { finish, retentionOf } from './retention.js';
 import { deleteSchedule, fireSchedule, getSchedule, listDueSchedules, listSchedules, putSchedule } from './schedules.js';
 import { heartbeatWorker, inNamespace, listWorkers, purgeWorkers, registerWorker, unregisterWorker } from './workers.js';
@@ -202,7 +202,7 @@ export class BuiltStore implements Store {
       backoff: job.backoff ?? null, timeout: job.timeout ?? null, idempotencyKey: job.idempotencyKey ?? null, workerId: null, uniqueWhile: job.uniqueWhile ?? 'pending',
       singletonKey: key, singletonHeld: key !== null, rev: 1, createdAt: now, startedAt: null, finishedAt: null,
       deadLetter: null, retainUntil: null, keep: job.keep ?? null, progress: null, batchProgress: null, redriveCount: 0, lastError: null,
-      attemptsTruncated: 0, scheduleKey: null, scheduledFor: null, cancelReason: null,
+      attemptsTruncated: 0, scheduleKey: null, scheduledFor: null, cancelReason: null, ...reservedOf(job), snoozeCount: 0,
     };
     await tx.put(scope, rec);
     return { status: 'added', job: rec };
@@ -490,7 +490,9 @@ export class BuiltStore implements Store {
    */
   async update(scope: Scope, req: UpdateRequest): Promise<UpdateResult> {
     check('update', 'request', req, { id: text, expectedRev: int(1), patch: isObj }, ['id', 'expectedRev', 'patch']);
-    check('update', 'patch', req.patch, { data: payload, priority: int(Number.MIN_SAFE_INTEGER), delayMs: int(0), runAt: int(0) });
+    check('update', 'patch', req.patch, {
+      data: payload, priority: int(Number.MIN_SAFE_INTEGER), delayMs: int(0), runAt: int(0), dataVersion: (v) => v === null || int(-2_147_483_648, 2_147_483_647)(v),
+    });
     if (Object.keys(req.patch).length === 0) bad('update', 'patch must set at least one field');
     if (req.patch.delayMs !== undefined && req.patch.runAt !== undefined) bad('update', 'delayMs and runAt cannot both be set');
     return this.#run('update', scope, async (tx, now) => {
@@ -503,6 +505,7 @@ export class BuiltStore implements Store {
       if (runAt !== undefined) safeAt('update', runAt, 'delayMs puts runAt');
       if (patch.data !== undefined) rec.data = patch.data;
       if (patch.priority !== undefined) rec.priority = patch.priority;
+      if (patch.dataVersion !== undefined) rec.dataVersion = patch.dataVersion;
       if (runAt !== undefined) {
         rec.runAt = runAt;
         rec.state = runAt > now ? 'delayed' : 'waiting';

@@ -2,6 +2,17 @@
 import type { JobRecord, NewJob } from '@sureq/core';
 import { isObj } from './check.js';
 
+/** The reserved fields a job carries, kept as given. */
+export const RESERVED = ['tags', 'context', 'codec', 'meta', 'ext', 'missedTicks'] as const;
+
+// WHY: the store keeps its own copy, so a caller changing the arrays, bytes or object it passed changes nothing stored.
+const own = <T>(v: T | null | undefined): T | null => (v === undefined || v === null ? null : structuredClone(v));
+
+/** The reserved fields of a new job: each as given, copied, or null. */
+export function reservedOf(job: NewJob): Pick<JobRecord, (typeof RESERVED)[number]> {
+  return { tags: own(job.tags), context: own(job.context), codec: own(job.codec), meta: own(job.meta), ext: own(job.ext), missedTicks: job.missedTicks ?? null };
+}
+
 function parseOrUndefined(v: string): unknown {
   try { return JSON.parse(v); } catch { return undefined; }
 }
@@ -26,6 +37,8 @@ export function applyReplace(existing: JobRecord, job: NewJob, now: number): Job
   if (set('timeout')) next.timeout = was && given ? JSON.stringify({ ...was, ...given }) : job.timeout ?? null;
   if (set('idempotencyKey')) next.idempotencyKey = job.idempotencyKey ?? null;
   if (set('keep')) next.keep = job.keep ?? null;
+  const fresh = reservedOf(job);
+  for (const k of RESERVED) if (job[k] !== undefined) Object.assign(next, { [k]: fresh[k] });
   if (job.runAt !== undefined) next.runAt = job.runAt;
   else if (job.delayMs !== undefined) next.runAt = now + job.delayMs;
   next.state = next.runAt > now ? 'delayed' : 'waiting';
