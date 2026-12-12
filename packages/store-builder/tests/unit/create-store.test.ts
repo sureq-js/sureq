@@ -315,4 +315,16 @@ describe('createStore', () => {
     await store.close();
     expect(backend.data.subscribers.get('ns|q')?.size).toBe(0);
   });
+
+  it('builder: U+0000 in a schedule key or a job name is refused before anything is written', async () => {
+    const store = await opened(new MapBackend());
+    const schedule: NewSchedule = {
+      formatVersion: 1, key: 'a\0b', kind: 'every', everyMs: 60_000, anchorAt: 0, template: { name: null, data: '1', opts: {} }, overlap: 'queue', maxQueued: 5,
+      paused: false, nextRunAt: 0, lastFiredFor: null, lastJobId: null, queuedTicks: [], runCount: 0, definitionHash: 'h', definitionVersion: 1,
+    };
+    await expect(store.putSchedule(s, { schedule, expectedRev: null })).rejects.toThrow(StoreRequestError);
+    await expect(store.add(s, [job('j', { name: 'x\0' })])).rejects.toThrow(StoreRequestError);
+    expect((await store.listSchedules(s, { limit: 10 })).schedules).toEqual([]);
+    expect(await store.get(s, 'j')).toBeNull();
+  });
 });

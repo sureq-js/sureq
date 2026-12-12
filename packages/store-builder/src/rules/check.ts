@@ -9,8 +9,14 @@ export const bad = (op: string, message: string): never => {
 };
 export const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 export const int = (min: number, max = Number.MAX_SAFE_INTEGER): Pred => (v) => Number.isSafeInteger(v) && (v as number) >= min && (v as number) <= max;
-export const text: Pred = (v) => typeof v === 'string' && v !== '';
-export const optText: Pred = (v) => v === null || typeof v === 'string';
+// WHY: U+0000 and half of a surrogate pair are refused in every string kept as text: Postgres text refuses the first
+// and silently replaces the second, so a store that kept them would read back something else.
+const BAD_TEXT = /\0|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+/** A string with no U+0000 and no unpaired surrogate. */
+export const goodText = (v: string): boolean => !BAD_TEXT.test(v);
+export const str: Pred = (v) => typeof v === 'string' && goodText(v);
+export const text: Pred = (v) => str(v) && v !== '';
+export const optText: Pred = (v) => v === null || str(v);
 export const bool: Pred = (v) => typeof v === 'boolean';
 export const payload: Pred = (v) => typeof v === 'string' || v instanceof Uint8Array;
 export const optPayload: Pred = (v) => v === null || payload(v);
