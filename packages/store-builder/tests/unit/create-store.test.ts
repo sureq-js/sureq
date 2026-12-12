@@ -9,8 +9,8 @@ const METHODS = [
   'unregisterWorker', 'listWorkers', 'purgeWorkers', 'ensureNamespaceMeta', 'getNamespaceMeta', 'putSchedule', 'getSchedule',
   'listSchedules', 'deleteSchedule', 'listDueSchedules', 'fireSchedule',
 ] as const satisfies readonly (keyof Store)[];
-// Fails to compile when the contract gains a method this list does not have.
-type Unlisted = Exclude<keyof Store, 'contractVersion' | 'capabilities' | 'subscribe' | (typeof METHODS)[number]>;
+// Fails to compile when the contract gains a method this list does not have; the optional channels are left out, as in the kit.
+type Unlisted = Exclude<keyof Store, 'contractVersion' | 'capabilities' | 'subscribe' | 'subscribeEvents' | 'changedSince' | (typeof METHODS)[number]>;
 const _complete: [Unlisted] extends [never] ? true : false = true;
 void _complete;
 
