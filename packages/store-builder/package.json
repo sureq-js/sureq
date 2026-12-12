@@ -1,0 +1,60 @@
+{
+  "name": "@sureq/store-builder",
+  "version": "1.0.0",
+  "description": "Build a full SureQ store from a small backend",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sureq-js/sureq.git",
+    "directory": "packages/store-builder"
+  },
+  "homepage": "https://github.com/sureq-js/sureq/tree/main/packages/store-builder#readme",
+  "bugs": {
+    "url": "https://github.com/sureq-js/sureq/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "sideEffects": false,
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {},
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --exclude tests/conformance.test.ts --exclude tests/conformance-kv.test.ts --exclude 'tests/dist/**'",
+    "test:conformance": "vitest run tests/conformance.test.ts tests/conformance-kv.test.ts",
+    "coverage": "vitest run --coverage",
+    "test:dist": "npm run build -w @sureq/core -w @sureq/store-builder && vitest run -c vitest.dist.config.ts",
+    "check:pkg": "npm run build -w @sureq/core -w @sureq/store-builder && node ../../scripts/check-pkg.mjs"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
+  "peerDependencies": {
+    "@sureq/core": "^1.1.0"
+  },
+  "devDependencies": {
+    "@sureq/core": "^1.1.0",
+    "@sureq/store-test": "^1.1.0"
+  }
+}

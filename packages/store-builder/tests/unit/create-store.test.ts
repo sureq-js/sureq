@@ -1,0 +1,318 @@
+import { MemoryStore, STORE_CONTRACT_VERSION, StoreRequestError, type NewJob, type NewSchedule, type Scope, type Store } from '@sureq/core';
+import { describe, expect, it } from 'vitest';
+import { createStore, type StoreBackend } from '../../src/index.js';
+import { MapBackend, newMapData } from '../helpers/map-backend.js';
+
+const METHODS = [
+  'open', 'close', 'now', 'add', 'claim', 'renew', 'complete', 'fail', 'release', 'sweep', 'cancel', 'remove', 'update', 'get', 'list', 'counts',
+  'setPaused', 'isPaused', 'stats', 'getAttempts', 'clean', 'obliterate', 'redrive', 'setProgress', 'registerWorker', 'heartbeatWorker',
+  'unregisterWorker', 'listWorkers', 'purgeWorkers', 'ensureNamespaceMeta', 'getNamespaceMeta', 'putSchedule', 'getSchedule',
+  'listSchedules', 'deleteSchedule', 'listDueSchedules', 'fireSchedule',
+] as const satisfies readonly (keyof Store)[];
+// Fails to compile when the contract gains a method this list does not have.
+type Unlisted = Exclude<keyof Store, 'contractVersion' | 'capabilities' | 'subscribe' | (typeof METHODS)[number]>;
+const _complete: [Unlisted] extends [never] ? true : false = true;
+void _complete;
+
+const s: Scope = { namespace: 'ns', queue: 'q' };
+const job = (id: string, over: Partial<NewJob> = {}): NewJob => ({ id, data: '1', formatVersion: 1, maxAttempts: 1, ...over });
+const ZERO = { waiting: 0, delayed: 0, active: 0, completed: 0, failed: 0, cancelled: 0, blocked: 0 };
+
+async function opened(backend: MapBackend): Promise<Store> {
+  const store = createStore(backend);
+  await store.open();
+  return store;
+}
+
+describe('createStore', () => {
+  it('builder: a store from createStore has all 37 contract methods and contract version 1', () => {
+    const store = createStore(new MapBackend()) as unknown as Record<string, unknown>;
+    expect(METHODS).toHaveLength(37);
+    for (const name of METHODS) expect(typeof store[name], name).toBe('function');
+    expect(store['contractVersion']).toBe(STORE_CONTRACT_VERSION);
+    expect(STORE_CONTRACT_VERSION).toBe(1);
+  });
+
+  it('builder: capabilities set transactions true, notify only with both subscribe and notify, and pass durable, shared and limits through', () => {
+    const plain = createStore(new MapBackend());
+    expect(Object.isFrozen(plain.capabilities)).toBe(true);
+    expect(plain.capabilities).toMatchObject({ transactions: true, notify: false, skipLocked: false, durable: false, shared: false });
+    expect(plain.subscribe).toBeUndefined();
+
+    const full = createStore(new MapBackend({ notify: true, capabilities: { durable: true, shared: true, skipLocked: true, limits: { maxIdBytes: 100, maxClaimLimit: 50 } } }));
+    expect(full.capabilities).toMatchObject({ transactions: true, notify: true, skipLocked: true, durable: true, shared: true, limits: { maxIdBytes: 100, maxClaimLimit: 50 } });
+    expect(typeof full.subscribe).toBe('function');
+
+    const half = new MapBackend({ notify: true });
+    delete half.subscribe;
+    expect(createStore(half).capabilities.notify).toBe(false);
+    expect(createStore(half).subscribe).toBeUndefined();
+  });
+
+  it('builder: a call that throws after writing leaves no write behind and rethrows the store error', async () => {
+    const store = await opened(new MapBackend());
+    const outcomes = await store.add(s, [job('a'), job('a', { onDuplicate: 'reject' })], { atomic: true });
+    expect(outcomes.map((o) => o.status)).toEqual(['not-applied', 'duplicate']);
+    expect(await store.get(s, 'a')).toBeNull();
+    expect({ ...(await store.counts(s)) }).toEqual(ZERO);
+    // The second job's runAt passes the safe integer range: the check throws inside the transaction, after `a` was written.
+    const err = await store.add(s, [job('a'), job('b', { delayMs: Number.MAX_SAFE_INTEGER })]).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(StoreRequestError);
+    expect(err).toMatchObject({ code: 'STORE_BAD_REQUEST', operation: 'add' });
+    expect(await store.get(s, 'a')).toBeNull();
+    expect({ ...(await store.counts(s)) }).toEqual(ZERO);
+  });
+
+  it('builder: a backend that returns its stored objects unchanged does not see edits made by a call that later throws', async () => {
+    const store = await opened(new MapBackend({ live: true }));
+    await store.add(s, [job('a'), job('a', { onDuplicate: 'reject' })], { atomic: true });
+    expect(await store.get(s, 'a')).toBeNull();
+    await store.add(s, [job('a')]);
+    expect((await store.get(s, 'a'))?.rev).toBe(1);
+    // a replace edits the record it read, then the call throws: the stored record must not change
+    const err = await store.add(s, [job('a', { onDuplicate: 'replace', data: '2', priority: 5 }), job('b', { delayMs: Number.MAX_SAFE_INTEGER })]).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(StoreRequestError);
+    expect(await store.get(s, 'a')).toMatchObject({ rev: 1, data: '1', priority: 0 });
+  });
+
+  it('builder: a delayed job past its runAt reads as waiting from get, list, counts and stats without a claim', async () => {
+    let t = 1000;
+    const store = await opened(new MapBackend({ clock: () => t }));
+    await store.add(s, [job('a', { delayMs: 100 })]);
+    expect((await store.get(s, 'a'))?.state).toBe('delayed');
+    t += 200;
+    expect((await store.get(s, 'a'))?.state).toBe('waiting');
+    expect((await store.list(s, { state: 'waiting', offset: 0, limit: 10, order: 'asc' })).map((r) => r.id)).toEqual(['a']);
+    expect(await store.counts(s)).toMatchObject({ waiting: 1, delayed: 0 });
+    expect(await store.stats(s, {})).toMatchObject({ counts: { waiting: 1, delayed: 0 }, oldestWaitingRunAt: 1100, now: 1200 });
+  });
+
+  it('builder: notify is called once after an add that adds a job and not after one that is ignored as a duplicate', async () => {
+    const backend = new MapBackend({ notify: true });
+    const store = await opened(backend);
+    let wakes = 0;
+    const off = await store.subscribe!(s, () => void wakes++);
+    await store.add(s, [job('a')]);
+    expect(backend.calls.notify).toEqual([s]);
+    await store.add(s, [job('a')]);
+    expect(backend.calls.notify).toHaveLength(1);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(wakes).toBe(1);
+    await off();
+  });
+
+  it('builder: a rejected notify does not fail the call that triggered it', async () => {
+    const backend = new MapBackend({ notify: true });
+    backend.notify = () => Promise.reject(new Error('down'));
+    const store = await opened(backend);
+    expect((await store.add(s, [job('a')]))[0]?.status).toBe('added');
+    const throwing = new MapBackend({ notify: true });
+    throwing.notify = () => {
+      throw new Error('down');
+    };
+    const other = await opened(throwing);
+    expect((await other.add(s, [job('a')]))[0]?.status).toBe('added');
+  });
+
+  it('builder: a backend that runs every transaction twice gives the same jobs, seq and token values as one that runs it once', async () => {
+    const rerun = new MapBackend({ clock: () => 1_000_000, rerun: true });
+    let runs = 0;
+    // The rerun backend really runs fn twice and resolves with the second run's result.
+    expect(await rerun.transact({ namespace: 'ns', queue: 'q' }, async () => ++runs)).toBe(2);
+    const onceStore = await opened(new MapBackend({ clock: () => 1_000_000 }));
+    const rerunStore = await opened(rerun);
+    for (const store of [onceStore, rerunStore]) {
+      await store.add(s, [job('a'), job('b'), job('c')]);
+      const [a, b] = (await store.claim(s, { workerId: 'w', claimId: 'c', limit: 2, leaseMs: 60_000 })).jobs;
+      await store.complete(s, { id: a!.id, token: a!.token, result: 'done' });
+      await store.fail(s, { id: b!.id, token: b!.token, error: 'boom' });
+    }
+    for (const id of ['a', 'b', 'c']) expect(await rerunStore.get(s, id), id).toEqual(await onceStore.get(s, id));
+  });
+
+  it('builder: a backend that runs every transaction twice calls notify once per add that leaves a job waiting', async () => {
+    const backend = new MapBackend({ notify: true, rerun: true });
+    const store = await opened(backend);
+    await store.add(s, [job('a')]);
+    expect(backend.calls.notify).toEqual([s]);
+    await store.add(s, [job('a')]);
+    expect(backend.calls.notify).toHaveLength(1);
+  });
+
+  it('builder: a rerun backend rethrows an error from the first run and does not run fn again', async () => {
+    const backend = new MapBackend({ rerun: true });
+    const boom = new Error('boom');
+    let runs = 0;
+    const call = backend.transact({ namespace: 'ns', queue: 'q' }, async () => {
+      runs++;
+      throw boom;
+    });
+    await expect(call).rejects.toBe(boom);
+    expect(runs).toBe(1);
+  });
+
+  it('builder: fireSchedule does not wake when only a thrown-away run added the job and the committing run saw a duplicate', async () => {
+    const clock = (): number => 1_000_000;
+    const schedule: NewSchedule = {
+      formatVersion: 1, key: 'k', kind: 'every', everyMs: 60_000, anchorAt: 0, template: { name: null, data: '1', opts: {} }, overlap: 'queue', maxQueued: 5,
+      paused: false, nextRunAt: 960_000, lastFiredFor: null, lastJobId: null, queuedTicks: [], runCount: 0, definitionHash: 'h', definitionVersion: 1,
+    };
+    // Two databases with the same schedule; only the real one already holds the tick's job.
+    const scratch = new MapBackend({ clock });
+    const real = new MapBackend({ clock, notify: true });
+    for (const backend of [scratch, real]) {
+      const store = await opened(backend);
+      expect(await store.putSchedule(s, { schedule, expectedRev: null })).toMatchObject({ ok: true });
+    }
+    await (await opened(new MapBackend({ clock, data: real.data }))).add(s, [job('sched:k:960000')]);
+    // Each transaction runs first on the scratch data, where the job is new, then for real, where it is a duplicate.
+    const retrying: StoreBackend = {
+      open: async () => undefined, close: async () => undefined, subscribe: real.subscribe!, notify: real.notify!,
+      transact: async (lock, fn) => {
+        await scratch.transact(lock, fn);
+        return real.transact(lock, fn);
+      },
+    };
+    const store = createStore(retrying);
+    await store.open();
+    const rev = (await store.getSchedule(s, { key: 'k' }))!.rev;
+    const fired = await store.fireSchedule(s, { key: 'k', expectedRev: rev, mode: 'tick', nextRunAt: 1_020_000, job: job('sched:k:960000') });
+    expect(fired).toMatchObject({ outcome: 'fired', jobId: 'sched:k:960000' });
+    expect(real.calls.notify).toEqual([]);
+  });
+
+  it('builder: clean deletes expired tombstones and keeps live ones', async () => {
+    let t = 1_000_000;
+    const data = newMapData();
+    const store = await opened(new MapBackend({ clock: () => t, data }));
+    await store.add(s, [job('old'), job('new')]);
+    const [a, b] = (await store.claim(s, { workerId: 'w', claimId: 'c', limit: 2, leaseMs: 3_600_000 })).jobs;
+    await store.complete(s, { id: 'old', token: a!.token, result: null });
+    await store.remove(s, { id: 'old' });
+    t += 300_000;
+    await store.complete(s, { id: 'new', token: b!.token, result: null });
+    await store.remove(s, { id: 'new' });
+    const tombstones = (): string[] => [...(data.records.get('tombstone|ns|q')?.keys() ?? [])].sort();
+    expect(tombstones()).toEqual(['new', 'old']);
+    t += 300_000; // the first tombstone has now expired, the second has 300 s left
+    expect(await store.clean(s, { state: 'completed', limit: 10 })).toEqual({ removed: 0, remaining: false });
+    expect(tombstones()).toEqual(['new']);
+    expect(await store.complete(s, { id: 'new', token: b!.token, result: null })).toMatchObject({ ok: true, repeated: true });
+  });
+
+  it('builder: open and close call the backend once each, close twice is harmless, and a call after close is refused', async () => {
+    const backend = new MapBackend();
+    const store = createStore(backend);
+    await expect(store.get(s, 'a')).rejects.toMatchObject({ code: 'STORE_BAD_REQUEST' });
+    await store.open();
+    await store.open();
+    expect(backend.calls.open).toBe(1);
+    const pending = store.add(s, [job('a')]);
+    await store.close();
+    await store.close();
+    expect(backend.calls.close).toBe(1);
+    await expect(pending).rejects.toMatchObject({ code: 'STORE_BAD_REQUEST' });
+    await expect(store.now()).rejects.toMatchObject({ code: 'STORE_BAD_REQUEST' });
+  });
+
+  it('builder: a replace merges a stored timeout only when it is an object of integer fields', async () => {
+    const store = await opened(new MapBackend());
+    const replaced = async (id: string, stored: string, given: string) => {
+      await store.add(s, [job(id, { timeout: stored })]);
+      await store.add(s, [job(id, { data: '2', timeout: given, onDuplicate: 'replace' })]);
+      return (await store.get(s, id))?.timeout;
+    };
+    expect(await replaced('obj', '{"ms":1,"graceMs":2}', '{"ms":5}')).toBe('{"ms":5,"graceMs":2}');
+    expect(await replaced('arr', '[1,2]', '{"ms":5}')).toBe('{"ms":5}');
+    expect(await replaced('frac', '{"ms":1.5}', '{"graceMs":3}')).toBe('{"graceMs":3}');
+    expect(await replaced('str', '"x"', '{"ms":5}')).toBe('{"ms":5}');
+    expect(await replaced('bad', 'not json', '{"ms":5}')).toBe('{"ms":5}');
+  });
+
+  it('builder: a schedule with a queued tick in the future is listed as due, as MemoryStore lists it', async () => {
+    const schedule: NewSchedule = {
+      formatVersion: 1, key: 'k', kind: 'every', everyMs: 60_000, anchorAt: 0, template: { name: null, data: '1', opts: {} }, overlap: 'queue', maxQueued: 5,
+      paused: false, nextRunAt: 9_000_000_000_000, lastFiredFor: null, lastJobId: null, queuedTicks: [8_000_000_000_000], runCount: 0, definitionHash: 'h',
+      definitionVersion: 1,
+    };
+    const due = async (store: Store): Promise<string[]> => {
+      await store.open();
+      expect(await store.putSchedule(s, { schedule, expectedRev: null })).toMatchObject({ ok: true });
+      return (await store.listDueSchedules(s, { limit: 10 })).due.map((d) => d.key);
+    };
+    expect(await due(new MemoryStore())).toEqual(['k']);
+    expect(await due(createStore(new MapBackend()))).toEqual(['k']);
+  });
+
+  it('builder: two open calls at once open the backend once, and a failed open is retried by the next', async () => {
+    const backend = new MapBackend();
+    let fail = true;
+    const open = backend.open.bind(backend);
+    backend.open = async () => {
+      await open();
+      if (fail) throw new StoreRequestError('connect failed', { operation: 'open' });
+    };
+    const store = createStore(backend);
+    await expect(Promise.all([store.open(), store.open()])).rejects.toThrow('connect failed');
+    expect(backend.calls.open).toBe(1);
+    fail = false;
+    await Promise.all([store.open(), store.open()]);
+    expect(backend.calls.open).toBe(2);
+    await store.open();
+    expect(backend.calls.open).toBe(2);
+    expect(await store.get(s, 'a')).toBeNull();
+  });
+
+  it('builder: a backend open that throws synchronously can be retried by the next open', async () => {
+    const backend = new MapBackend();
+    let fail = true;
+    const open = backend.open.bind(backend);
+    backend.open = () => {
+      if (fail) throw new StoreRequestError('connect failed', { operation: 'open' });
+      return open();
+    };
+    const store = createStore(backend);
+    await expect(store.open()).rejects.toThrow('connect failed');
+    fail = false;
+    await store.open();
+    expect(backend.calls.open).toBe(1);
+    expect(await store.get(s, 'a')).toBeNull();
+  });
+
+  it('builder: a subscribe that resolves after close is unsubscribed and refused', async () => {
+    const backend = new MapBackend({ notify: true });
+    const subscribe = backend.subscribe!;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    backend.subscribe = async (scope, onWake) => {
+      await gate;
+      return subscribe(scope, onWake);
+    };
+    const store = createStore(backend);
+    await store.open();
+    const pending = store.subscribe!(s, () => undefined);
+    await store.close();
+    release();
+    await expect(pending).rejects.toMatchObject({ code: 'STORE_BAD_REQUEST', operation: 'subscribe' });
+    expect(backend.data.subscribers.get('ns|q')?.size ?? 0).toBe(0);
+  });
+
+  it('builder: subscribe checks the store is open and its arguments, and close drops its subscriptions', async () => {
+    const backend = new MapBackend({ notify: true });
+    const store = createStore(backend);
+    await expect(store.subscribe!(s, () => undefined)).rejects.toMatchObject({ code: 'STORE_BAD_REQUEST', operation: 'subscribe' });
+    await store.open();
+    await expect(store.subscribe!(s, 'x' as unknown as () => void)).rejects.toMatchObject({ code: 'STORE_BAD_REQUEST' });
+    await expect(store.subscribe!({ namespace: '', queue: 'q' }, () => undefined)).rejects.toMatchObject({ code: 'STORE_BAD_REQUEST' });
+    let wakes = 0;
+    await store.subscribe!(s, () => {
+      wakes++;
+      throw new Error('a broken subscriber');
+    });
+    await store.add(s, [job('a')]);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(wakes).toBe(1);
+    await store.close();
+    expect(backend.data.subscribers.get('ns|q')?.size).toBe(0);
+  });
+});

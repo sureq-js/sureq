@@ -1,0 +1,98 @@
+// The worker registry: one record per running worker, per namespace. Core only reads it to show who is running
+// (queue.getWorkers) and to warn about version skew; claims, renewals and sweeps never look at it, so a lost or
+// wiped record costs nothing but a listing until the worker's next heartbeat registers it again.
+// Same rules as store.ts: each function checks its request first, then returns the body store.ts runs inside
+// its one transaction with the one clock read.
+import type { HeartbeatWorkerRequest, ListWorkersResult, NamespaceScope, RegisterWorkerRequest, RegisterWorkerResult } from '@sureq/core';
+import { facade, type RuleTx as Tx } from '../facade.js';
+import type { StoreBackend } from '../types.js';
+import { bool, check, int, isObj, oneOf, text } from './check.js';
+
+type Body<T> = (tx: Tx, now: number) => Promise<T>;
+
+const MAX_PURGE_LIMIT = 1000;
+const REGISTER = {
+  workerId: text, queues: (v: unknown) => Array.isArray(v) && v.every(text), names: (v: unknown) => Array.isArray(v) && v.every((n) => n === null || typeof n === 'string'),
+  concurrency: int(1), sureqVersion: text, formatVersion: int(1), heartbeatIntervalMs: int(1), host: (v: unknown) => typeof v === 'string',
+  pid: (v: unknown) => v === null || int(0)(v), labels: (v: unknown) => isObj(v) && Object.values(v).every((x) => typeof x === 'string'), scheduler: bool,
+};
+const HEARTBEAT = { workerId: text, activeJobs: int(0), concurrency: int(1), status: oneOf('running', 'paused', 'draining'), scheduler: bool };
+
+/** A namespace-wide call (rules 1 and 2): open check, scope check, one transaction, one clock read; `ready` runs again inside it. */
+export function inNamespace<T>(backend: StoreBackend, ready: () => void, op: string, ns: NamespaceScope, body: Body<T>): Promise<T> {
+  ready();
+  check(op, 'scope', ns, { namespace: text }, ['namespace']);
+  // WHY: a call queued before close must not be served after it.
+  return backend.transact({ namespace: ns.namespace, queue: null }, async (stx) => {
+    ready();
+    const tx = facade(stx);
+    return body(tx, await tx.now());
+  });
+}
+
+/*
+ * SUREQ-CONTRACT: registerWorker
+ * WHY: an upsert that keeps nothing of an old record: a worker whose record was purged registers again under the
+ * same id with a new `startedAt`. `startedAt` and `lastHeartbeatAt` are both store now; a new record runs, idle.
+ */
+export function registerWorker(ns: NamespaceScope, req: RegisterWorkerRequest): Body<RegisterWorkerResult> {
+  check('registerWorker', 'request', req, REGISTER, Object.keys(REGISTER).filter((k) => k !== 'names'));
+  return async (tx, now) => {
+    const { names, ...rest } = req;
+    await tx.putWorker(ns.namespace, { ...rest, names: names ?? null, activeJobs: 0, status: 'running', startedAt: now, lastHeartbeatAt: now });
+    return { startedAt: now, now };
+  };
+}
+
+/*
+ * SUREQ-CONTRACT: heartbeatWorker
+ * WHY: refreshes `lastHeartbeatAt` to store now with the worker's counters; a record that is gone is not
+ * recreated (`ok: false`), so the worker knows to register again.
+ */
+export function heartbeatWorker(ns: NamespaceScope, req: HeartbeatWorkerRequest): Body<{ ok: boolean }> {
+  check('heartbeatWorker', 'request', req, HEARTBEAT, Object.keys(HEARTBEAT));
+  return async (tx, now) => {
+    const rec = await tx.getWorker(ns.namespace, req.workerId);
+    if (!rec) return { ok: false };
+    const { activeJobs, concurrency, status, scheduler } = req;
+    await tx.putWorker(ns.namespace, { ...rec, activeJobs, concurrency, status, scheduler, lastHeartbeatAt: now });
+    return { ok: true };
+  };
+}
+
+/*
+ * SUREQ-CONTRACT: unregisterWorker
+ * WHY: a graceful shutdown deletes the record; deleting one that is gone is not an error.
+ */
+export function unregisterWorker(ns: NamespaceScope, req: { workerId: string }): Body<void> {
+  check('unregisterWorker', 'request', req, { workerId: text }, ['workerId']);
+  return (tx) => tx.deleteWorker(ns.namespace, req.workerId);
+}
+
+/*
+ * SUREQ-CONTRACT: listWorkers
+ * WHY: every record of the namespace, or those whose `queues` include `queue`, with store now: core judges
+ * liveness as `now - lastHeartbeatAt` on the store's one clock, never a pod's.
+ */
+export function listWorkers(ns: NamespaceScope, req: { queue?: string }): Body<ListWorkersResult> {
+  check('listWorkers', 'request', req, { queue: text });
+  return async (tx, now) => {
+    const workers = (await tx.scanWorkers(ns.namespace)).filter((w) => req.queue === undefined || w.queues.includes(req.queue));
+    return { workers, now };
+  };
+}
+
+/*
+ * SUREQ-CONTRACT: purgeWorkers
+ * WHY: deletes at most `limit` records whose `lastHeartbeatAt` is before `now - staleIntervals × heartbeatIntervalMs`, by
+ * store time and each by its own interval, so a worker that beats slowly is never purged at a faster worker's pace; a
+ * dead worker's record goes away without anyone unregistering it.
+ */
+export function purgeWorkers(ns: NamespaceScope, req: { staleIntervals: number; limit: number }): Body<{ removed: number }> {
+  check('purgeWorkers', 'request', req, { staleIntervals: int(0), limit: int(1, MAX_PURGE_LIMIT) }, ['staleIntervals', 'limit']);
+  return async (tx, now) => {
+    const stale = (await tx.scanWorkers(ns.namespace)).filter((w) => w.lastHeartbeatAt < now - req.staleIntervals * w.heartbeatIntervalMs).slice(0, req.limit);
+    for (const w of stale) await tx.deleteWorker(ns.namespace, w.workerId);
+    return { removed: stale.length };
+  };
+}
