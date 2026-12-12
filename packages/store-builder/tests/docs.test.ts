@@ -1,7 +1,7 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import ts from 'typescript';
 import { describe, expect, it, onTestFinished } from 'vitest';
 
 const here = import.meta.dirname;
@@ -13,12 +13,14 @@ const files = {
 };
 const text = (f: string): string => (existsSync(f) ? readFileSync(f, 'utf8') : '');
 
-/** The member names of an interface declared in a source file, read with the TypeScript API. */
+// WHY: the tsc binary, not the compiler API: TypeScript 7 ships no JavaScript API, and CI checks both 5 and 7.
+const tsc = join(repo, 'node_modules/.bin/tsc');
+
+/** The member names of an interface declared in a source file: its two-space-indented `name(` or `name:` lines. */
 function interfaceMembers(file: string, name: string): string[] {
-  const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.ES2022, true);
-  const decl = source.statements.find((s): s is ts.InterfaceDeclaration => ts.isInterfaceDeclaration(s) && s.name.text === name);
-  expect(decl, `interface ${name}`).toBeDefined();
-  return decl!.members.flatMap((m) => (m.name && ts.isIdentifier(m.name) ? [m.name.text] : []));
+  const body = new RegExp(`^export interface ${name}\\b[^{]*\\{\\n([\\s\\S]*?)^\\}`, 'm').exec(readFileSync(file, 'utf8'))?.[1];
+  expect(body, `interface ${name}`).toBeDefined();
+  return [...body!.matchAll(/^ {2}(\w+)\??[(:]/gm)].map((m) => m[1]!);
 }
 
 describe('docs', () => {
@@ -61,19 +63,21 @@ describe('docs', () => {
       }
     }
     expect(samples.length).toBeGreaterThanOrEqual(3);
-    const options: ts.CompilerOptions = {
-      strict: true, module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext, target: ts.ScriptTarget.ES2022,
-      noEmit: true, skipLibCheck: true, exactOptionalPropertyTypes: true, noUncheckedIndexedAccess: true, types: ['node'],
-      typeRoots: [join(repo, 'node_modules/@types')],
+    const compilerOptions = {
+      strict: true, module: 'nodenext', moduleResolution: 'nodenext', target: 'es2023', noEmit: true, skipLibCheck: true,
+      exactOptionalPropertyTypes: true, noUncheckedIndexedAccess: true, types: ['node'], typeRoots: [join(repo, 'node_modules/@types')],
       paths: {
         '@sureq/core': [join(repo, 'packages/core/src/index.ts')],
         '@sureq/store-builder': [join(repo, 'packages/store-builder/src/index.ts')],
         '@sureq/store-test': [join(repo, 'packages/store-test/src/index.ts')],
       },
     };
-    const program = ts.createProgram(samples, options);
-    const diagnostics = ts.getPreEmitDiagnostics(program).filter((d) => d.file && samples.includes(d.file.fileName));
-    expect(diagnostics.map((d) => `${d.file!.fileName}: ${ts.flattenDiagnosticMessageText(d.messageText, '\n')}`)).toEqual([]);
+    writeFileSync(join(dir, 'tsconfig.json'), JSON.stringify({ compilerOptions, files: samples }));
+    const r = spawnSync(tsc, ['-p', join(dir, 'tsconfig.json'), '--pretty', 'false'], { cwd: dir, encoding: 'utf8' });
+    // Errors in the samples only, whatever path form tsc prints; core and the builder are type-checked by their own packages.
+    const errors = `${r.stdout}${r.stderr}`.split('\n').filter((l) => /(^|\/)sample\d+\.ts\(/.test(l));
+    expect(errors).toEqual([]);
+    expect(r.error).toBeUndefined();
   });
 
   it('docs: the page lists every StoreTx operation', () => {
