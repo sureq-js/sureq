@@ -18,7 +18,7 @@ const s: Scope = { namespace: 'ns', queue: 'q' };
 const job = (id: string, over: Partial<NewJob> = {}): NewJob => ({ id, data: '1', formatVersion: 1, maxAttempts: 1, ...over });
 const ZERO = { waiting: 0, delayed: 0, active: 0, completed: 0, failed: 0, cancelled: 0, blocked: 0 };
 
-async function opened(backend: MapBackend): Promise<Store> {
+async function opened(backend: StoreBackend): Promise<Store> {
   const store = createStore(backend);
   await store.open();
   return store;
@@ -336,5 +336,28 @@ describe('createStore', () => {
     expect((await store.add(s, [job('fit', { ext: fit })]))[0]).toMatchObject({ status: 'added' });
     expect((await store.get(s, 'fit'))?.ext).toEqual(fit);
     await expect(store.add(s, [job('over', { ext: { k: 'é'.repeat(8188) + 'x' } })])).rejects.toThrow(StoreRequestError);
+  });
+
+  it('builder: a fire whose second job fails to write inserts no job and leaves the schedule as it was', async () => {
+    const clock = (): number => 1_000_000;
+    const real = new MapBackend({ clock });
+    const schedule: NewSchedule = {
+      formatVersion: 1, key: 'k', kind: 'every', everyMs: 60_000, anchorAt: 0, template: { name: null, data: '1', opts: {} }, overlap: 'allow', maxQueued: 5,
+      paused: false, nextRunAt: 960_000, lastFiredFor: null, lastJobId: null, queuedTicks: [], runCount: 0, definitionHash: 'h', definitionVersion: 1,
+    };
+    const before = await (await opened(real)).putSchedule(s, { schedule, expectedRev: null });
+    if (!before.ok) throw new Error('schedule not created');
+    // The same data, but the backend refuses to write the job y2, as a full disk would.
+    const failing: StoreBackend = new Proxy(real, {
+      get: (target, prop, receiver) => prop !== 'transact' ? Reflect.get(target, prop, receiver) : (lock: Parameters<StoreBackend['transact']>[0], fn: Parameters<StoreBackend['transact']>[1]) =>
+        target.transact(lock, (stx) => fn(new Proxy(stx, {
+          get: (t, p, r) => p !== 'putJob' ? Reflect.get(t, p, r) : (scope: Scope, rec: { id: string }) => rec.id === 'y2' ? Promise.reject(new Error('disk full')) : t.putJob(scope, rec as never),
+        }))),
+    });
+    const store = await opened(failing);
+    await expect(store.fireSchedule(s, { key: 'k', expectedRev: before.schedule.rev, mode: 'tick', nextRunAt: 1_020_000, jobs: [job('y1'), job('y2')] })).rejects.toThrow('disk full');
+    const check = await opened(new MapBackend({ clock, data: real.data }));
+    expect(await check.get(s, 'y1')).toBeNull();
+    expect(await check.getSchedule(s, { key: 'k' })).toEqual(before.schedule);
   });
 });

@@ -23,12 +23,15 @@ export type ScanFilter = JobScan & {
 
 /**
  * What `scanSchedules` selects: keys after `afterKey`; with `dueAtMost`, only schedules with `nextRunAt <= dueAtMost`
- * or a queued tick; with `paused: false`, only running ones; in `order` (default key), at most `limit`.
+ * or a queued tick, never an ended schedule without one; with `paused: false`, only unpaused ones; with `running`, only
+ * ones that have not ended; in `order` (default key), at most `limit`.
  */
 export interface ScheduleScan {
   afterKey?: string;
   dueAtMost?: number;
   paused?: false;
+  /** Only schedules that have not ended. */
+  running?: true;
   order?: 'key' | 'nextRunAt';
   limit?: number;
 }
@@ -84,7 +87,10 @@ const atNs = (kind: SideKind, namespace: string, key: string): SideAddress => ({
  * The number a schedule is scanned by: its `nextRunAt`, or the lowest safe integer while it has a queued tick, since a
  * queued tick makes it due whatever the time.
  */
-const scheduleSort = (rec: ScheduleRecord): number => (rec.queuedTicks.length > 0 ? Number.MIN_SAFE_INTEGER : rec.nextRunAt);
+// WHY: a queued tick is due at once; an ended schedule with none left is never due again, so it sorts past every due time.
+const ended = (rec: ScheduleRecord): boolean => (rec.endedReason ?? null) !== null;
+const scheduleSort = (rec: ScheduleRecord): number =>
+  rec.queuedTicks.length > 0 ? Number.MIN_SAFE_INTEGER : ended(rec) ? Number.MAX_SAFE_INTEGER : rec.nextRunAt;
 
 /** The rules' typed operations over one backend transaction. */
 export function facade(tx: StoreTx): RuleTx {
@@ -152,17 +158,18 @@ export function facade(tx: StoreTx): RuleTx {
     getSchedule: (scope, key) => read<ScheduleRecord>(at('schedule', scope, key)),
     putSchedule: (scope, rec) => write(at('schedule', scope, rec.key), scheduleSort(rec), rec),
     deleteSchedule: (scope, key) => tx.deleteRecord(at('schedule', scope, key)),
-    scanSchedules: async (scope, { afterKey, dueAtMost, paused, order = 'key', limit }) => {
+    scanSchedules: async (scope, { afterKey, dueAtMost, paused, running, order = 'key', limit }) => {
       // A plain key-ordered page goes to the backend whole; any other filter or order is applied here after decoding.
-      const plain = dueAtMost === undefined && paused === undefined && order === 'key';
+      const plain = dueAtMost === undefined && paused === undefined && running === undefined && order === 'key';
       const rows = await tx.scanRecords({
         kind: 'schedule', namespace: scope.namespace, queue: scope.queue,
         ...(afterKey !== undefined && { afterKey }), ...(dueAtMost !== undefined && { sortAtMost: dueAtMost }), ...(plain && limit !== undefined && { limit }),
       });
       return rows
         .map((r) => decodeBody<ScheduleRecord>(r.body))
-        .filter((rec) => dueAtMost === undefined || rec.nextRunAt <= dueAtMost || rec.queuedTicks.length > 0)
+        .filter((rec) => dueAtMost === undefined || rec.queuedTicks.length > 0 || (!ended(rec) && rec.nextRunAt <= dueAtMost))
         .filter((rec) => paused === undefined || !rec.paused)
+        .filter((rec) => running === undefined || !ended(rec))
         .sort((a, b) => (order === 'nextRunAt' && a.nextRunAt !== b.nextRunAt ? a.nextRunAt - b.nextRunAt : a.key < b.key ? -1 : 1))
         .slice(0, limit);
     },

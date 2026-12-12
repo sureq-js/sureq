@@ -14,7 +14,7 @@ import {
   CapabilityError, defineCapabilities, STORE_CONTRACT_VERSION,
   type AddOutcome, type CancelRequest, type CancelResult, type CleanRequest, type CleanResult, type ObliterateRequest, type ObliterateResult, type ClaimRequest, type ClaimResult, type CompleteRequest, type CompleteResult,
   type DeleteScheduleRequest, type DeleteScheduleResult, type EnsureNamespaceMetaRequest, type EnsureNamespaceMetaResult, type FailRequest,
-  type FailResult, type FireScheduleRequest, type FireScheduleResult, type GetAttemptsRequest, type GetAttemptsResult, type JobCounts,
+  type FailResult, type FireScheduleBatchRequest, type FireScheduleRequest, type FireScheduleResult, type GetAttemptsRequest, type GetAttemptsResult, type JobCounts,
   type JobRecord, type JobState, type ListDueSchedulesResult, type ListRequest, type ListSchedulesRequest, type ListSchedulesResult,
   type HeartbeatWorkerRequest, type ListWorkersResult, type NamespaceScope, type NewJob, type PutScheduleRequest, type PutScheduleResult,
   type RedriveOutcome, type RedriveRequest, type RegisterWorkerRequest, type RegisterWorkerResult, type ReleaseRequest, type ReleaseResult,
@@ -582,7 +582,18 @@ export class BuiltStore implements Store {
   async stats(scope: Scope, req: Record<string, never>): Promise<StatsResult> { return this.#run('stats', scope, stats(scope, req)); }
   async clean(scope: Scope, req: CleanRequest): Promise<CleanResult> { checkClean(req); return this.#run('clean', scope, (tx, now) => cleanTx(tx, scope, req, now)); }
   async obliterate(scope: Scope, req: ObliterateRequest): Promise<ObliterateResult> { checkObliterate(req); return this.#run('obliterate', scope, (tx, now) => obliterateTx(tx, scope, req, now)); }
-  async putSchedule(scope: Scope, req: PutScheduleRequest): Promise<PutScheduleResult> { return this.#run('putSchedule', scope, putSchedule(scope, req)); }
+  async putSchedule(scope: Scope, req: PutScheduleRequest): Promise<PutScheduleResult> {
+    let added = false;
+    const body = putSchedule(scope, req, this.capabilities.limits.maxIdBytes, async (tx, job, now) => {
+      const outcome = await this.#addOne(tx, scope, job, now);
+      added = outcome.status === 'added';
+      return outcome;
+    });
+    // WHY: fn may run more than once (rule 5), so each run starts the flag afresh and only the committed run's add counts.
+    const result = await this.#run('putSchedule', scope, (tx, now) => ((added = false), body(tx, now)));
+    if (added && result.ok) this.#wake(scope);
+    return result;
+  }
   async getSchedule(scope: Scope, req: { key: string }): Promise<ScheduleRecord | null> { return this.#run('getSchedule', scope, getSchedule(scope, req)); }
   async listSchedules(scope: Scope, req: ListSchedulesRequest): Promise<ListSchedulesResult> { return this.#run('listSchedules', scope, listSchedules(scope, req)); }
   async deleteSchedule(scope: Scope, req: DeleteScheduleRequest): Promise<DeleteScheduleResult> { return this.#run('deleteSchedule', scope, deleteSchedule(scope, req)); }
@@ -596,11 +607,11 @@ export class BuiltStore implements Store {
   async ensureNamespaceMeta(ns: NamespaceScope, req: EnsureNamespaceMetaRequest): Promise<EnsureNamespaceMetaResult> { this.#ready('ensureNamespaceMeta'); return this.#track(ensureNamespaceMeta(this.#backend, () => this.#ready('ensureNamespaceMeta'), ns, req)); }
   async getNamespaceMeta(ns: NamespaceScope): Promise<StoreMeta | null> { this.#ready('getNamespaceMeta'); return this.#track(getNamespaceMeta(this.#backend, () => this.#ready('getNamespaceMeta'), ns)); }
   async listDueSchedules(scope: Scope, req: { limit: number }): Promise<ListDueSchedulesResult> { return this.#run('listDueSchedules', scope, listDueSchedules(scope, req)); }
-  async fireSchedule(scope: Scope, req: FireScheduleRequest): Promise<FireScheduleResult> {
+  async fireSchedule(scope: Scope, req: FireScheduleRequest | FireScheduleBatchRequest): Promise<FireScheduleResult> {
     let added = false;
     const body = fireSchedule(scope, req, this.capabilities.limits.maxIdBytes, async (tx, job, now) => {
       const outcome = await this.#addOne(tx, scope, job, now);
-      added = outcome.status === 'added';
+      added ||= outcome.status === 'added';
       return outcome;
     });
     // WHY: fn may run more than once (rule 5), so each run starts the flag afresh and only the committed run's add counts.
