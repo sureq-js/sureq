@@ -2,8 +2,6 @@
 
 This page is for building a SureQ store on a key-value database, such as FoundationDB, Deno KV, etcd or Redis. It uses `createStore` from `@sureq/store-builder`, so read [Writing a store with createStore](06-create-store.md) first. That page has the rules a backend keeps. This one shows how to keep them with keys and values instead of tables.
 
-> **Stable from 1.0.** The backend interface changes only in a major release. The stores it builds implement the frozen store contract, `contractVersion` 1.
-
 ## What your database must give
 
 - A transaction over several keys, with strong reads. A read sees every write committed before the transaction began, and its own earlier writes.

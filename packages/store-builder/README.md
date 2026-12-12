@@ -4,9 +4,6 @@ Builds a full SureQ store from a small backend. You write the storage: jobs by i
 side records by key, and a transaction that commits or rolls back. The builder adds the store contract's rules on
 top: claims, leases, fencing tokens, retries, schedules, workers and the rest.
 
-> **Stable from 1.0.** The backend interface changes only in a major release. The stores it builds implement the
-> frozen store contract, `contractVersion` 1.
-
 ```
 npm install @sureq/store-builder @sureq/core
 ```
