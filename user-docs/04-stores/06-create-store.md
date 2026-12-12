@@ -26,7 +26,7 @@ npm install @sureq/store-builder @sureq/core
 
 A backend has three functions, `open`, `close` and `transact`, and inside a transaction ten operations, the `StoreTx`. `createStore(backend)` returns a `Store`.
 
-This example is a Postgres backend. The `pool` is a stand-in with the shape of `node-postgres`; use your own driver. It stores each job as text with `encodeJob`, and its scan loads a queue's jobs and filters them with `matchJobs`. That is enough to pass the suite; [Starting with matchJobs](#starting-with-matchjobs) shows how to make the scan fast later.
+This example is a Postgres backend. `newPool` is a stand-in that makes a pool with the shape of `node-postgres`; use your own driver. The pool is made in `open` and ended in `close`, so a closed store can be opened again. It stores each job as text with `encodeJob`, and its scan loads a queue's jobs and filters them with `matchJobs`. That keeps every rule of the suite, but each scan reads the whole queue, so it is too slow for the suite's largest test; [Starting with matchJobs](#starting-with-matchjobs) shows how to move the scan into SQL.
 
 ```ts
 import { createStore, decodeJob, encodeJob, jobColumns, matchJobs, type StoreTx } from '@sureq/store-builder'
@@ -35,7 +35,9 @@ import { createStore, decodeJob, encodeJob, jobColumns, matchJobs, type StoreTx 
 interface Client {
   query<R = never>(sql: string, params?: unknown[]): Promise<{ rows: R[] }>
 }
-declare const pool: Client & { connect(): Promise<Client & { release(destroy?: boolean): void }>; end(): Promise<void> }
+type Pool = Client & { connect(): Promise<Client & { release(destroy?: boolean): void }>; end(): Promise<void> }
+declare function newPool(): Pool
+let pool: Pool | undefined
 
 // runAt -> run_at, the column names in the tables below
 const snake = (name: string) => name.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)
@@ -110,11 +112,15 @@ function operations(db: Client): StoreTx {
 export const store = createStore({
   capabilities: { durable: true, shared: true },
   open: async () => {
+    pool ??= newPool()
     await pool.query('SELECT 1 FROM jobs, side_records, counters LIMIT 0') // fails here if a table is missing
   },
-  close: () => pool.end(),
+  close: async () => {
+    await pool?.end()
+    pool = undefined
+  },
   transact: async (lock, fn) => {
-    const client = await pool.connect()
+    const client = await pool!.connect()
     let broken = false
     try {
       await client.query('BEGIN')
@@ -212,6 +218,16 @@ CREATE TABLE counters (
 - The builder refuses U+0000 and unpaired surrogates in every string it keeps as text, so a `text` column never sees them. A text payload may hold anything, but `body` is JSON, which escapes U+0000 and lone surrogates, and byte payloads are base64 in it, so `body` is safe in a `text` column too.
 - `COLLATE "C"` orders keys by code point. The builder compares keys as JavaScript strings, by UTF-16 code unit. The two orders differ only between characters above U+FFFF and characters from U+E000 to U+FFFF. A collation for a language would differ much more.
 
+### On MySQL
+
+The SQL on this page is Postgres. A MySQL backend needs these changes:
+
+- A `TEXT` column cannot be part of a key without a length. Use `VARCHAR` for the key columns, or key on a hash of the id or key and keep the full text in a column of its own. With a hash key, check the stored text on read, so a collision throws instead of overwriting.
+- There is no `RETURNING`. In `nextCounter`, run the upsert, then `SELECT value` in the same transaction. The queue lock keeps the two steps together.
+- Take the lock with `GET_LOCK`. Lock names are at most 64 characters, so use a hash of the lock key. A `GET_LOCK` lock outlives `COMMIT`, so call `RELEASE_LOCK` after the commit or rollback, or the next call on that pooled connection still holds it. It also never expires: a holder that hangs with its connection open blocks the queue until that connection closes.
+- MySQL starts transactions in REPEATABLE READ. Run `SET TRANSACTION ISOLATION LEVEL READ COMMITTED` before each `START TRANSACTION` (see rule 2 below).
+- Read the clock with `SYSDATE(3)` or `NOW(3)`. Both give the statement's time, not the transaction's.
+
 ## The rules your transact must keep
 
 `transact(lock, fn)` runs `fn` as one unit. The lock is `{ namespace, queue }`. Each store call is one transaction under its queue's lock. The worker registry and the format record are per namespace, so their calls lock `{ namespace, queue: null }`. `Store.now()` uses `{ namespace: '', queue: null }`; it reads only the clock, so you need not lock anything for it.
@@ -241,7 +257,7 @@ CREATE TABLE counters (
 
 ## Starting with matchJobs
 
-`matchJobs(records, scan)` is the reference answer to a `JobScan`. Load a queue's jobs, pass them to `matchJobs`, and you pass the suite. Each scan then reads the whole queue, so do not stop there for production.
+`matchJobs(records, scan)` is the reference answer to a `JobScan`. Load a queue's jobs and pass them to `matchJobs`, and your store keeps every rule. Each scan then reads the whole queue, so do not stop there. The suite's largest test claims 500 jobs per iteration, 100,000 at the default 200 iterations, and a whole-queue scan cannot finish it in time. While you work, run the suite with `iterations: 20`. With every field of the table below in SQL, the example passes the full suite at the default settings.
 
 Moving filters into SQL makes claims, gets and lists read only the jobs they need. It does not make `stats` and `counts` cheaper: they read every job of every state, as [When to use it](#when-to-use-it) says.
 
