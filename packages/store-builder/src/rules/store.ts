@@ -370,7 +370,7 @@ export class BuiltStore implements Store {
    */
   async release(scope: Scope, req: ReleaseRequest): Promise<ReleaseResult> {
     check('release', 'request', req, {
-      ...FENCED, delayMs: int(0), refundAttempt: bool, handlerStarted: bool, reason: oneOf('shutdown', 'pause'), history: historyOf(false),
+      ...FENCED, delayMs: int(0), refundAttempt: bool, handlerStarted: bool, reason: oneOf('shutdown', 'pause', 'gate', 'rate-limit', 'snooze', 'data-version'), history: historyOf(false),
     }, ['id', 'token', 'refundAttempt', 'handlerStarted']);
     const result = await this.#run('release', scope, async (tx, now): Promise<ReleaseResult> => {
       const verdict = await this.#fenced(tx, scope, req, now, 'release');
@@ -380,11 +380,13 @@ export class BuiltStore implements Store {
       const delayMs = req.delayMs ?? 0;
       safeAt('release', now + delayMs, 'delayMs puts runAt');
       const state = delayMs > 0 ? 'delayed' : 'waiting';
-      await closeAttempt(tx, scope, rec, req.token, now, { outcome: 'released', endedBy: 'shutdown', error: null }, req.history);
+      await closeAttempt(tx, scope, rec, req.token, now, { outcome: 'released', endedBy: 'shutdown', error: null, ...(req.reason !== undefined && { reason: req.reason }) }, req.history);
       rec.lease = null;
       rec.state = state;
       rec.runAt = now + delayMs;
       if (req.refundAttempt) rec.attempt -= 1;
+      // WHY: only a snooze counts; it is written with the release, so a rerun of the transaction counts it once.
+      if (req.reason === 'snooze') rec.snoozeCount = (rec.snoozeCount ?? 0) + 1;
       rec.lastFinal = { token: req.token, kind: 'release', state, runAt: rec.runAt };
       rec.rev += 1;
       await takeOrSkipKey(tx, scope, rec);
