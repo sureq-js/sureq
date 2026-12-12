@@ -2,7 +2,7 @@
 
 `createStore` from `@sureq/store-builder` builds a full store from a small backend. You write the storage: jobs by id, a filtered scan of jobs, three counters, side records by key, and a transaction. The builder adds every rule of the [store contract](01-store-contract.md) on top: claims, leases, fencing tokens, duplicates, retries, sweep, dead letters, retention, schedules and the worker registry.
 
-> **Experimental until 1.1.** The backend interface may change in a minor release before 1.1, like the store contract. Every change is listed in the CHANGELOG.
+> **Stable from 1.0.** The backend interface changes only in a major release. The stores it builds implement the frozen store contract, `contractVersion` 1.
 
 ## When to use it
 
