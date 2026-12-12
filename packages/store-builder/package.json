@@ -2,6 +2,14 @@
   "name": "@sureq/store-builder",
   "version": "1.0.0",
   "description": "Build a full SureQ store from a small backend",
+  "keywords": [
+    "sureq",
+    "job-queue",
+    "queue-store",
+    "store-builder",
+    "key-value",
+    "typescript"
+  ],
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -34,7 +42,8 @@
     "./package.json": "./package.json"
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "dependencies": {},
   "scripts": {
