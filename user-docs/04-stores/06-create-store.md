@@ -367,7 +367,7 @@ runStoreConformance({
 
 - The suite gives a fake clock to most groups. Your `now` reads it when given. If your database clock cannot be faked, pass `realTime: true`.
 - `reopen` returns a new store over the same data, as a second process would see it. The suite needs it when you declare `durable`.
-- The [store template](https://github.com/sureq-js/sureq/tree/main/examples/store-template) is a complete, commented backend that passes the whole suite, with a toy in-memory database. Copy it to start.
+- The backend in [Using a key-value database](07-key-value-store.md#the-backend) is complete and passes the whole suite over a small in-memory key-value store; the builder's own test backend, [`map-backend.ts`](https://github.com/sureq-js/sureq/blob/main/packages/store-builder/tests/helpers/map-backend.ts), does the same over plain maps. Either is a working start to copy.
 
 ## When to write the full contract instead
 

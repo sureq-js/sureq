@@ -37,7 +37,7 @@ Every key is a string of parts joined by `/`. Each part is escaped with `encodeU
 - Each part is escaped so that a `/` inside a name is never read as a separator. Without it, queue `a/b` with id `c` and queue `a` with id `b/c` would both be `job/ns/a/b/c`.
 - A prefix read always ends with `/`. So the jobs of queue `a` are `job/ns/a/`, and they never include queue `ab`.
 - Escaped keys do not sort like raw keys: `%` sorts before letters and digits. The builder wants side records in raw key order, so `scanRecords` decodes the keys and sorts them in code.
-- `encodeURIComponent` throws a `URIError` on a name that is not well-formed UTF-16, such as an id with a lone surrogate, and SureQ accepts such ids. A real backend should check names with `String.prototype.isWellFormed` and reject bad ones with `StoreRequestError` from `@sureq/core`, or use an escaping that handles them.
+- `encodeURIComponent` throws a `URIError` on a string that is not well-formed UTF-16. That never happens here: the builder refuses U+0000 and lone surrogates in every id, name, key and scope with `StoreRequestError` before your backend sees them.
 
 ## The backend
 

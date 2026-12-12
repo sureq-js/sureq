@@ -94,4 +94,11 @@ describe('docs', () => {
     expect(links.length).toBeGreaterThan(0);
     for (const link of links) expect(existsSync(resolve(dirname(file), link)), link).toBe(true);
   });
+
+  it('docs: the guides point to createStore backends and keep the text rule', () => {
+    // The store template is a hand-written 37-method store, not a createStore backend.
+    expect(text(files.page)).not.toContain('examples/store-template');
+    // The builder refuses lone surrogates in every name, so no key a backend escapes can hold one.
+    expect(text(files.kvPage)).not.toContain('SureQ accepts such ids');
+  });
 });
