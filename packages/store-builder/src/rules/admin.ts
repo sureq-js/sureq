@@ -126,9 +126,11 @@ export async function obliterateTx(tx: Tx, scope: Scope, req: ObliterateRequest,
   const page = await tx.scan(scope, { limit: req.limit + 1 });
   for (const rec of page.slice(0, req.limit)) await deleteJob(tx, scope, rec, now);
   if (page.length > req.limit) return { removed: req.limit, done: false };
+  // WHY: superseded records (`id#seq`) are job records too, so they count in `removed`.
+  const superseded = (await tx.scanHistory(scope)).length;
   await tx.clearHistory(scope);
   for (const rec of await tx.scanSchedules(scope, {})) await tx.deleteSchedule(scope, rec.key);
   await tx.setFlag(scope, 'paused', false);
   await tx.setFlag(scope, 'obliterating', false);
-  return { removed: page.length, done: true };
+  return { removed: page.length + superseded, done: true };
 }

@@ -58,6 +58,7 @@ export function checkRedrive(req: RedriveRequest): void {
   }, ['limit']);
   if ((req.ids === undefined) === (req.filter === undefined)) bad('redrive', 'exactly one of ids and filter must be set');
   if (req.ids && req.ids.length > req.limit) bad('redrive', 'ids must have at most limit entries');
+  if (req.ids && new Set(req.ids).size !== req.ids.length) bad('redrive', 'ids must not repeat an id');
 }
 
 /*
