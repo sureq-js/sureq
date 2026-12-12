@@ -17,7 +17,7 @@ Jobs live in a store: an in-memory store is built in, `@sureq/postgres` keeps th
 | [Getting started](01-getting-started/01-install.md) | Install, a first working queue, and the words the rest of the docs use. |
 | [Guides](02-guides/01-adding-jobs.md) | Short, task-based pages, each with one runnable example. |
 | [Reference](03-reference/01-queue.md) | Every option, default, method, event and error. |
-| [Stores](04-stores/01-store-contract.md) | The store contract, writing your own store, the conformance kit, and the Postgres store with its migrations and permissions. |
+| [Stores](04-stores/01-store-contract.md) | The store contract, writing your own store, the conformance kit, the Postgres store with its migrations and permissions, and building a store with `createStore`. |
 | [Operations](05-operations/01-upgrade-notes.md) | Upgrade notes, troubleshooting, FAQ and known limits. |
 
 ## Common tasks
@@ -31,5 +31,7 @@ Jobs live in a store: an in-memory store is built in, `@sureq/postgres` keeps th
 - Add a job in the same transaction as your own rows: [Adding jobs inside your own transaction](02-guides/19-transactional-enqueue.md)
 - Keep jobs in Postgres: [Postgres](04-stores/04-postgres.md)
 - Migrate the Postgres schema and grant the app's role: [Postgres migrations and permissions](04-stores/05-postgres-migrations-and-permissions.md)
+- Build a store for your own database from 13 functions: [Writing a store with createStore](04-stores/06-create-store.md)
+- Keep jobs in a key-value database: [Using a key-value database](04-stores/07-key-value-store.md)
 - Upgrade to a new release: [Upgrade notes](05-operations/01-upgrade-notes.md)
 - Get ready for production: [Going to production](02-guides/16-going-to-production.md)

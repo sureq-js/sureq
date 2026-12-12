@@ -7,8 +7,8 @@ import { describe, expect, it, onTestFinished } from 'vitest';
 const here = import.meta.dirname;
 const repo = resolve(here, '../../..');
 const files = {
-  page: join(repo, 'user-docs/04-stores/04-create-store.md'),
-  kvPage: join(repo, 'user-docs/04-stores/05-key-value-store.md'),
+  page: join(repo, 'user-docs/04-stores/06-create-store.md'),
+  kvPage: join(repo, 'user-docs/04-stores/07-key-value-store.md'),
   readme: join(repo, 'packages/store-builder/README.md'),
 };
 const text = (f: string): string => (existsSync(f) ? readFileSync(f, 'utf8') : '');
