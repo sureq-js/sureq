@@ -80,12 +80,18 @@ const recordKey = (a: SideAddress): string => key('rec', a.kind, a.namespace, a.
 export function kvBackend(kv: Kv, opts: KvBackendOptions = {}): StoreBackend {
   // This KV has no clock of its own, so time comes from this process (see `now` below).
   const clock = opts.clock ?? Date.now;
+  // A clock that returns no number would make every time NaN, so the call fails instead.
+  const read = async (): Promise<number> => {
+    const time = Math.floor(await clock());
+    if (!Number.isFinite(time)) throw new Error(`clock returned ${time}`);
+    return time;
+  };
   // The highest time returned on each lock key. Kept per lock, so a bad time stays on its lock.
   const lastOnLock = new Map<string, number>();
   // The highest time Store.now() returned. It stays in this process and is written to no key.
   let lastClock = -Infinity;
   const clockNow = async (): Promise<number> => {
-    lastClock = Math.max(lastClock, Math.floor(await clock()));
+    lastClock = Math.max(lastClock, await read());
     return lastClock;
   };
 
@@ -152,7 +158,7 @@ export function kvBackend(kv: Kv, opts: KvBackendOptions = {}): StoreBackend {
     // so time never goes back on it even when pods' clocks differ.
     let time = Math.max(Number((await tx.get(lockKey)) ?? '0'), lastOnLock.get(lockKey) ?? 0);
     const now = async (): Promise<number> => {
-      time = Math.max(time, Math.floor(await clock()));
+      time = Math.max(time, await read());
       lastOnLock.set(lockKey, time);
       return time;
     };
@@ -203,7 +209,7 @@ The builder allows a run to be thrown away and run again. From the `StoreBackend
 - Never start a run before the previous run of the same call has ended.
 - A run that throws is never checked against the lock key. On a database without snapshot reads, such as Deno KV or Redis, a rejected duplicate in `add` can then be answered from reads taken on either side of another commit. That is harmless: the answer reflects real data, and nothing is written.
 - Cap the retries. When they run out, throw `StoreUnavailableError` from `@sureq/core` with `retryable: true`, so the caller can try again later.
-- Under heavy contention, short transactions can keep beating a long one until it runs out of retries. Use your database's backoff or priority. FoundationDB's retry loop backs off for you.
+- Under heavy contention, short transactions can keep beating a long one until it runs out of retries. Use your database's backoff or priority. FoundationDB's retry loop backs off for you. Runs that both write still conflict: with Redis `WATCH`/`MULTI`, 20 pods claiming from one queue at once spent most of their runs retrying. If many pods share one queue, choose a database with locks.
 - Your database need not detect conflicts on the prefixes a transaction listed. Every key a run lists or reads belongs to its own lock, and every run that writes anything writes that lock's key.
 - Some databases limit the size of a transaction. Deno KV caps the keys and bytes in one atomic commit. DynamoDB allows at most 100 items per transaction. etcd allows 128 operations by default (`--max-txn-ops`). FoundationDB allows 5 seconds and 10 MB. Redis has no such limit. Count about 2 to 4 keys per job:
   - Adding a job writes the job and a counter. Adding over a finished id also writes a tombstone and a history key, and deletes the old job.

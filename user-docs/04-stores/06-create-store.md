@@ -26,7 +26,7 @@ npm install @sureq/store-builder @sureq/core
 
 A backend has three functions, `open`, `close` and `transact`, and inside a transaction ten operations, the `StoreTx`. `createStore(backend)` returns a `Store`.
 
-This example is a Postgres backend. `newPool` is a stand-in that makes a pool with the shape of `node-postgres`; use your own driver. The pool is made in `open` and ended in `close`, so a closed store can be opened again. It stores each job as text with `encodeJob`, and its scan loads a queue's jobs and filters them with `matchJobs`. That keeps every rule of the suite, but each scan reads the whole queue, so it is too slow for the suite's largest test; [Starting with matchJobs](#starting-with-matchjobs) shows how to move the scan into SQL.
+This example is a Postgres backend. `newPool` is a stand-in that makes a pool with the shape of `node-postgres`; use your own driver. Each call of `pgStore()` makes a store with a pool of its own. The pool is made in `open` and ended in `close`, so a closed store can be opened again, and closing one store leaves the others open. It stores each job as text with `encodeJob`, and its scan loads a queue's jobs and filters them with `matchJobs`. That keeps every rule of the suite, but each scan reads the whole queue, so it is too slow for the suite's largest test; [Starting with matchJobs](#starting-with-matchjobs) shows how to move the scan into SQL.
 
 ```ts
 import { createStore, decodeJob, encodeJob, jobColumns, matchJobs, type StoreTx } from '@sureq/store-builder'
@@ -37,7 +37,6 @@ interface Client {
 }
 type Pool = Client & { connect(): Promise<Client & { release(destroy?: boolean): void }>; end(): Promise<void> }
 declare function newPool(): Pool
-let pool: Pool | undefined
 
 // runAt -> run_at, the column names in the tables below
 const snake = (name: string) => name.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)
@@ -109,36 +108,39 @@ function operations(db: Client): StoreTx {
   }
 }
 
-export const store = createStore({
-  capabilities: { durable: true, shared: true },
-  open: async () => {
-    pool ??= newPool()
-    await pool.query('SELECT 1 FROM jobs, side_records, counters LIMIT 0') // fails here if a table is missing
-  },
-  close: async () => {
-    await pool?.end()
-    pool = undefined
-  },
-  transact: async (lock, fn) => {
-    const client = await pool!.connect()
-    let broken = false
-    try {
-      await client.query('BEGIN')
-      // One at a time per lock. The clock lock (namespace '') reads no data, so it takes no lock.
-      // A waiting call holds its pool connection until it gets the lock.
-      if (lock.namespace !== '') await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`${lock.namespace}|${q(lock.queue)}`])
-      const result = await fn(operations(client))
-      await client.query('COMMIT')
-      return result
-    } catch (err) {
-      // A connection whose ROLLBACK failed is in an unknown state: discard it instead of reusing it.
-      await client.query('ROLLBACK').catch(() => (broken = true))
-      throw err
-    } finally {
-      client.release(broken)
-    }
-  },
-})
+export function pgStore() {
+  let pool: Pool | undefined
+  return createStore({
+    capabilities: { durable: true, shared: true },
+    open: async () => {
+      pool ??= newPool()
+      await pool.query('SELECT 1 FROM jobs, side_records, counters LIMIT 0') // fails here if a table is missing
+    },
+    close: async () => {
+      await pool?.end()
+      pool = undefined
+    },
+    transact: async (lock, fn) => {
+      const client = await pool!.connect()
+      let broken = false
+      try {
+        await client.query('BEGIN')
+        // One at a time per lock. The clock lock (namespace '') reads no data, so it takes no lock.
+        // A waiting call holds its pool connection until it gets the lock.
+        if (lock.namespace !== '') await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`${lock.namespace}|${q(lock.queue)}`])
+        const result = await fn(operations(client))
+        await client.query('COMMIT')
+        return result
+      } catch (err) {
+        // A connection whose ROLLBACK failed is in an unknown state: discard it instead of reusing it.
+        await client.query('ROLLBACK').catch(() => (broken = true))
+        throw err
+      } finally {
+        client.release(broken)
+      }
+    },
+  })
+}
 ```
 
 Each call that waits for the advisory lock holds a pool connection while it waits. Size the pool for the number of calls that can run at once on your busiest queue, plus the other queues.
@@ -226,7 +228,7 @@ The SQL on this page is Postgres. A MySQL backend needs these changes:
 - There is no `RETURNING`. In `nextCounter`, run the upsert, then `SELECT value` in the same transaction. The queue lock keeps the two steps together.
 - Take the lock with `GET_LOCK`. Lock names are at most 64 characters, so use a hash of the lock key. A `GET_LOCK` lock outlives `COMMIT`, so call `RELEASE_LOCK` after the commit or rollback, or the next call on that pooled connection still holds it. It also never expires: a holder that hangs with its connection open blocks the queue until that connection closes.
 - MySQL starts transactions in REPEATABLE READ. Run `SET TRANSACTION ISOLATION LEVEL READ COMMITTED` before each `START TRANSACTION` (see rule 2 below).
-- Read the clock with `SYSDATE(3)` or `NOW(3)`. Both give the statement's time, not the transaction's.
+- Read the clock with `SYSDATE(3)`, the time the statement runs. `NOW(3)` is the time the statement started, which is close. Neither is the transaction's start, so a call that waited for the lock never reads a time from before it got it.
 
 ## The rules your transact must keep
 
@@ -252,12 +254,12 @@ The SQL on this page is Postgres. A MySQL backend needs these changes:
 
    Use READ COMMITTED. Each statement then sees every commit made before it, including the previous lock holder's. Under REPEATABLE READ the snapshot is taken by the lock statement itself, before the lock is granted, so the transaction's reads miss the previous holder's writes. The builder never touches a queue's rows without that queue's lock, so the lock is what keeps calls apart.
 3. **Strong reads.** A read sees every committed write and the transaction's own earlier writes. Read from the primary, never from a replica.
-4. **The database clock in `now`.** Read the database's own clock, never this process's. In Postgres use `clock_timestamp()`, not `now()`: `now()` is the time the transaction began, which can be before it got the lock, so it can go backwards from one call to the next. If your database clock can step back, keep the last value in a row and return the larger one. If your database has no clock, see [The clock](07-key-value-store.md#the-clock).
+4. **The database clock in `now`.** Read the database's own clock, never this process's. In Postgres use `clock_timestamp()`, not `now()`: `now()` is the time the transaction began, which can be before it got the lock, so it can go backwards from one call to the next. If your database clock can step back, keep the last value in a row and return the larger one. Keep one such row per lock: one row shared by every queue makes all their transactions conflict on it. If your database has no clock, see [The clock](07-key-value-store.md#the-clock).
 5. **Durable commits**, if you declare `durable`: a commit is on disk before `transact` resolves (Postgres with `synchronous_commit` on).
 
 ## Starting with matchJobs
 
-`matchJobs(records, scan)` is the reference answer to a `JobScan`. Load a queue's jobs and pass them to `matchJobs`, and your store keeps every rule. Each scan then reads the whole queue, so do not stop there. The suite's largest test claims 500 jobs per iteration, 100,000 at the default 200 iterations, and a whole-queue scan cannot finish it in time. While you work, run the suite with `iterations: 20`. With every field of the table below in SQL, the example passes the full suite at the default settings.
+`matchJobs(records, scan)` is the reference answer to a `JobScan`. Load a queue's jobs and pass them to `matchJobs`, and your store keeps every rule. Each scan then reads the whole queue, so do not stop there. The suite's largest test claims 500 jobs per iteration, 100,000 at the default 200 iterations, and a whole-queue scan cannot finish it in time. While you work, run the suite with `iterations: 20`. With only `state` and `runAtAtMost` in SQL, it passes at `iterations: 20`. With every field of the table below in SQL, it passes the full suite at the default 200.
 
 Moving filters into SQL makes claims, gets and lists read only the jobs they need. It does not make `stats` and `counts` cheaper: they read every job of every state, as [When to use it](#when-to-use-it) says.
 

@@ -124,6 +124,12 @@ describe('kvBackend', () => {
     expect(await backend.transact({ namespace: '', queue: null }, (tx) => tx.now())).toBe(2000);
   });
 
+  it('kv: a clock that returns no number fails the call instead of returning NaN', async () => {
+    const backend = kvBackend(new MemoryKv(), { clock: () => Number.NaN });
+    await expect(backend.transact({ namespace: 'n', queue: 'q' }, (tx) => tx.now())).rejects.toThrow('clock returned NaN');
+    await expect(backend.transact({ namespace: '', queue: null }, (tx) => tx.now())).rejects.toThrow('clock returned NaN');
+  });
+
   it('kv: Store.now takes no lock key and writes nothing', async () => {
     const kv = new MemoryKv();
     const store = await opened(kv);

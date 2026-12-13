@@ -36,12 +36,18 @@ const recordKey = (a: SideAddress): string => key('rec', a.kind, a.namespace, a.
 export function kvBackend(kv: Kv, opts: KvBackendOptions = {}): StoreBackend {
   // This KV has no clock of its own, so time comes from this process (see `now` below).
   const clock = opts.clock ?? Date.now;
+  // A clock that returns no number would make every time NaN, so the call fails instead.
+  const read = async (): Promise<number> => {
+    const time = Math.floor(await clock());
+    if (!Number.isFinite(time)) throw new Error(`clock returned ${time}`);
+    return time;
+  };
   // The highest time returned on each lock key. Kept per lock, so a bad time stays on its lock.
   const lastOnLock = new Map<string, number>();
   // The highest time Store.now() returned. It stays in this process and is written to no key.
   let lastClock = -Infinity;
   const clockNow = async (): Promise<number> => {
-    lastClock = Math.max(lastClock, Math.floor(await clock()));
+    lastClock = Math.max(lastClock, await read());
     return lastClock;
   };
 
@@ -108,7 +114,7 @@ export function kvBackend(kv: Kv, opts: KvBackendOptions = {}): StoreBackend {
     // so time never goes back on it even when pods' clocks differ.
     let time = Math.max(Number((await tx.get(lockKey)) ?? '0'), lastOnLock.get(lockKey) ?? 0);
     const now = async (): Promise<number> => {
-      time = Math.max(time, Math.floor(await clock()));
+      time = Math.max(time, await read());
       lastOnLock.set(lockKey, time);
       return time;
     };
