@@ -1,11 +1,13 @@
 import { StoreUnavailableError, type NewJob, type Scope, type Store } from '@sureq/core';
 import { describe, expect, it } from 'vitest';
-import { createStore, type SideAddress } from '../../src/index.js';
+import { createStore, type SideAddress, type StoreTx } from '../../src/index.js';
 import { kvBackend } from '../helpers/kv-backend.js';
 import { MemoryKv } from '../helpers/memory-kv.js';
 
 const job = (id: string): NewJob => ({ id, data: '1', formatVersion: 1, maxAttempts: 1 });
 const clock = (): number => 1_000_000;
+// A run that writes, so its time is stored in the lock key: a run that writes nothing stores none.
+const nowAndWrite = async (tx: StoreTx): Promise<number> => (await tx.nextCounter({ namespace: 'n', queue: 'x' }, 'seq'), tx.now());
 
 async function opened(kv: MemoryKv): Promise<Store> {
   const store = createStore(kvBackend(kv, { clock }));
@@ -88,8 +90,8 @@ describe('kvBackend', () => {
     const kv = new MemoryKv();
     const [first, second] = [kvBackend(kv, { clock: step }), kvBackend(kv, { clock: step })];
     const lock = { namespace: 'n', queue: 'q' };
-    expect(await first.transact(lock, (tx) => tx.now())).toBe(1000);
-    expect(await second.transact(lock, (tx) => tx.now())).toBe(1000);
+    expect(await first.transact(lock, nowAndWrite)).toBe(1000);
+    expect(await second.transact(lock, nowAndWrite)).toBe(1000);
   });
 
   it('kv: a far-ahead time on one lock does not raise now on another lock or Store.now', async () => {
@@ -97,12 +99,29 @@ describe('kvBackend', () => {
     const kv = new MemoryKv();
     const [bad, good] = [kvBackend(kv, { clock: () => 9_000_000 }), kvBackend(kv, { clock: () => 1000 })];
     const [a, b] = [{ namespace: 'n', queue: 'a' }, { namespace: 'n', queue: 'b' }];
-    expect(await bad.transact(a, (tx) => tx.now())).toBe(9_000_000);
+    expect(await bad.transact(a, nowAndWrite)).toBe(9_000_000);
     // The good pod reads that time on lock a, and keeps its own time on lock b.
-    expect(await good.transact(a, (tx) => tx.now())).toBe(9_000_000);
-    expect(await good.transact(b, (tx) => tx.now())).toBe(1000);
+    expect(await good.transact(a, nowAndWrite)).toBe(9_000_000);
+    expect(await good.transact(b, nowAndWrite)).toBe(1000);
     expect(await good.transact({ namespace: '', queue: null }, (tx) => tx.now())).toBe(1000);
     expect(await kv.transaction((tx) => tx.get('lock/n/b'))).toBe('1000');
+  });
+
+  it('kv: a call that changes nothing writes no lock key, so readers never make a writer run again', async () => {
+    const kv = new MemoryKv();
+    const store = await opened(kv);
+    const s: Scope = { namespace: 'n', queue: 'q' };
+    await store.get(s, 'a');
+    await store.counts(s);
+    expect(await kv.transaction((tx) => tx.list('lock/'))).toEqual([]);
+    await store.add(s, [job('a')]);
+    expect(await kv.transaction((tx) => tx.get('lock/n/q'))).toBe('1000000');
+  });
+
+  it('kv: the clock may return a promise, as a database clock such as Redis TIME does', async () => {
+    const backend = kvBackend(new MemoryKv(), { clock: async () => 2000 });
+    expect(await backend.transact({ namespace: 'n', queue: 'q' }, (tx) => tx.now())).toBe(2000);
+    expect(await backend.transact({ namespace: '', queue: null }, (tx) => tx.now())).toBe(2000);
   });
 
   it('kv: Store.now takes no lock key and writes nothing', async () => {

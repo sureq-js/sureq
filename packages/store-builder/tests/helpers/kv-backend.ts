@@ -15,14 +15,16 @@ export interface KvTx {
 export interface Kv {
   /** Run fn as one transaction; the database runs it again on a conflict. */
   transaction<T>(fn: (tx: KvTx) => Promise<T>): Promise<T>;
+  /** Connect. A closed store can be opened again, so this runs again after close. */
+  open(): Promise<void>;
   close(): Promise<void>;
 }
 
 export interface KvBackendOptions {
   /** What the backend promises, passed through to the store. */
   capabilities?: BackendCapabilities;
-  /** The clock `now` reads; by default this process's clock. */
-  clock?: () => number;
+  /** The clock `now` reads; by default this process's clock. It may be async, like Redis `TIME`. */
+  clock?: () => number | Promise<number>;
 }
 
 // Each part is escaped, so a `/` inside a name can never be read as a separator:
@@ -39,7 +41,7 @@ export function kvBackend(kv: Kv, opts: KvBackendOptions = {}): StoreBackend {
   // The highest time Store.now() returned. It stays in this process and is written to no key.
   let lastClock = -Infinity;
   const clockNow = async (): Promise<number> => {
-    lastClock = Math.max(lastClock, Math.floor(clock()));
+    lastClock = Math.max(lastClock, Math.floor(await clock()));
     return lastClock;
   };
 
@@ -97,26 +99,34 @@ export function kvBackend(kv: Kv, opts: KvBackendOptions = {}): StoreBackend {
     // The clock lock (`Store.now`) reads and writes no key,
     // so clock reads never conflict with each other.
     if (lock.namespace === '') return fn(operations(tx, clockNow));
-    // Every run reads its lock key before any other key, and writes it at the end.
-    // Two runs on one lock always touch that key,
+    // Every run reads its lock key before any other key, and a run that wrote anything writes it at the end.
+    // Two runs on one lock that both write always touch that key,
     // so the KV's conflict check makes them behave as if run one at a time.
+    // A run that wrote nothing leaves the key alone, so readers never make a writer run again.
     const lockKey = key('lock', lock.namespace, lock.queue ?? '');
     // Raised to the last time stored for this lock and the last this process returned on it,
     // so time never goes back on it even when pods' clocks differ.
     let time = Math.max(Number((await tx.get(lockKey)) ?? '0'), lastOnLock.get(lockKey) ?? 0);
     const now = async (): Promise<number> => {
-      time = Math.max(time, Math.floor(clock()));
+      time = Math.max(time, Math.floor(await clock()));
       lastOnLock.set(lockKey, time);
       return time;
     };
-    const result = await fn(operations(tx, now));
-    await tx.set(lockKey, String(time));
+    let wrote = false;
+    const tracked: KvTx = {
+      get: (k) => tx.get(k),
+      list: (p) => tx.list(p),
+      set: (k, v) => ((wrote = true), tx.set(k, v)),
+      delete: (k) => ((wrote = true), tx.delete(k)),
+    };
+    const result = await fn(operations(tracked, now));
+    if (wrote) await tx.set(lockKey, String(time));
     return result;
   }
 
   return {
     ...(opts.capabilities && { capabilities: opts.capabilities }),
-    open: async () => undefined,
+    open: () => kv.open(),
     close: () => kv.close(),
     // The KV may run this more than once; each run gets a fresh StoreTx,
     // and only the committed run counts.

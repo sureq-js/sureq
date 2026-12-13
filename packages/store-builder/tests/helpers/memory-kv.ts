@@ -14,7 +14,8 @@ const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve)
  * An optimistic in-memory KV, like FoundationDB or Deno KV: no locks. A run reads a snapshot plus its own buffered
  * writes; its commit fails when a key it read was committed since its snapshot, and the run is thrown away and run
  * again. Keys a `list` did not return are not tracked (no range conflicts). The backend needs none: every queue or
- * namespace transaction reads and writes its lock key, so two runs on one lock always conflict on that key. With
+ * namespace transaction reads its lock key and, when it writes, writes it, so two writing runs on one lock always
+ * conflict on that key. With
  * `lockKeysOnly`, a commit checks only the `lock/` keys it read, as the key-value guide says a backend may.
  */
 export class MemoryKv implements Kv {
@@ -88,6 +89,8 @@ export class MemoryKv implements Kv {
       open();
     };
   }
+
+  async open(): Promise<void> {}
 
   async close(): Promise<void> {}
 

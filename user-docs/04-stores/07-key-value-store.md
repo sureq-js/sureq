@@ -19,7 +19,7 @@ This page is for building a SureQ store on a key-value database, such as Foundat
 | DynamoDB | Possible, with care: at most 100 items per transaction. |
 | Cloudflare Workers KV, Memcached | No. They have no transactions; Workers KV is eventually consistent, and Memcached may drop data. |
 
-Redis has no ordered keys and no prefix range read. Keep a set of keys per prefix and update it in the same transaction, or use `SCAN MATCH`, which walks the whole keyspace and may return a key twice.
+Redis has no ordered keys and no prefix range read. Keep a set of keys per prefix and update it in the same transaction, or use `SCAN MATCH`, which walks the whole keyspace and may return a key twice. In a `MATCH` pattern, escape `*` as `\*`: `encodeURIComponent` leaves `*` alone, so the jobs of queue `a*b` would also match queue `aXb`.
 
 ## Keys and values
 
@@ -39,7 +39,7 @@ Every key is a string of parts joined by `/`. Each part is escaped with `encodeU
 
 ## The backend
 
-This backend passes the full conformance suite in the SureQ repository, and its `Kv` interface is the small part of your database it needs.
+In the SureQ repository this backend passes the full conformance suite over an in-memory `Kv`. Its `Kv` interface is the small part of your database it needs.
 
 ```ts
 import {
@@ -59,14 +59,16 @@ export interface KvTx {
 export interface Kv {
   /** Run fn as one transaction; the database runs it again on a conflict. */
   transaction<T>(fn: (tx: KvTx) => Promise<T>): Promise<T>;
+  /** Connect. A closed store can be opened again, so this runs again after close. */
+  open(): Promise<void>;
   close(): Promise<void>;
 }
 
 export interface KvBackendOptions {
   /** What the backend promises, passed through to the store. */
   capabilities?: BackendCapabilities;
-  /** The clock `now` reads; by default this process's clock. */
-  clock?: () => number;
+  /** The clock `now` reads; by default this process's clock. It may be async, like Redis `TIME`. */
+  clock?: () => number | Promise<number>;
 }
 
 // Each part is escaped, so a `/` inside a name can never be read as a separator:
@@ -83,7 +85,7 @@ export function kvBackend(kv: Kv, opts: KvBackendOptions = {}): StoreBackend {
   // The highest time Store.now() returned. It stays in this process and is written to no key.
   let lastClock = -Infinity;
   const clockNow = async (): Promise<number> => {
-    lastClock = Math.max(lastClock, Math.floor(clock()));
+    lastClock = Math.max(lastClock, Math.floor(await clock()));
     return lastClock;
   };
 
@@ -141,26 +143,34 @@ export function kvBackend(kv: Kv, opts: KvBackendOptions = {}): StoreBackend {
     // The clock lock (`Store.now`) reads and writes no key,
     // so clock reads never conflict with each other.
     if (lock.namespace === '') return fn(operations(tx, clockNow));
-    // Every run reads its lock key before any other key, and writes it at the end.
-    // Two runs on one lock always touch that key,
+    // Every run reads its lock key before any other key, and a run that wrote anything writes it at the end.
+    // Two runs on one lock that both write always touch that key,
     // so the KV's conflict check makes them behave as if run one at a time.
+    // A run that wrote nothing leaves the key alone, so readers never make a writer run again.
     const lockKey = key('lock', lock.namespace, lock.queue ?? '');
     // Raised to the last time stored for this lock and the last this process returned on it,
     // so time never goes back on it even when pods' clocks differ.
     let time = Math.max(Number((await tx.get(lockKey)) ?? '0'), lastOnLock.get(lockKey) ?? 0);
     const now = async (): Promise<number> => {
-      time = Math.max(time, Math.floor(clock()));
+      time = Math.max(time, Math.floor(await clock()));
       lastOnLock.set(lockKey, time);
       return time;
     };
-    const result = await fn(operations(tx, now));
-    await tx.set(lockKey, String(time));
+    let wrote = false;
+    const tracked: KvTx = {
+      get: (k) => tx.get(k),
+      list: (p) => tx.list(p),
+      set: (k, v) => ((wrote = true), tx.set(k, v)),
+      delete: (k) => ((wrote = true), tx.delete(k)),
+    };
+    const result = await fn(operations(tracked, now));
+    if (wrote) await tx.set(lockKey, String(time));
     return result;
   }
 
   return {
     ...(opts.capabilities && { capabilities: opts.capabilities }),
-    open: async () => undefined,
+    open: () => kv.open(),
     close: () => kv.close(),
     // The KV may run this more than once; each run gets a fresh StoreTx,
     // and only the committed run counts.
@@ -169,19 +179,21 @@ export function kvBackend(kv: Kv, opts: KvBackendOptions = {}): StoreBackend {
 }
 ```
 
-- **`kv.transaction`** wraps your database's retrying transaction. On FoundationDB, call `doTransaction`, which runs the function again on a conflict. On Deno KV, etcd or Redis `WATCH`/`MULTI`, write the loop: run `fn` on a fresh view, try to commit, and run it again only when the commit failed on a conflict. On an ordered database, `list(prefix)` is a range read from `prefix` up to the last key that starts with it.
-  - The commit must fail when the lock key changed after this run read it. On Deno KV, use `atomic().check({ key: lockKey, versionstamp })` with the versionstamp from the read. On Redis, `WATCH` the lock key before the read. On etcd, add a `Compare` on the lock key's `mod_revision`. The lock key is the one that starts with `lock/`.
+- **`kv.transaction`** wraps your database's retrying transaction. On FoundationDB, call `doTransaction`, which runs the function again on a conflict. On Deno KV, etcd or Redis `WATCH`/`MULTI`, write the loop: run `fn` on a fresh view, try to commit, and run it again only when the commit failed on a conflict. Commit a run that wrote nothing too: its check on the lock key is what makes its reads agree with each other. On Redis, a failed `EXEC` resolves to `null` in ioredis, but throws a `WatchError` in node-redis 4 and later. On an ordered database, `list(prefix)` is a range read from `prefix` up to the last key that starts with it.
+  - The commit must fail when the lock key changed after this run read it. On Deno KV, use `atomic().check({ key: lockKey, versionstamp })` with the versionstamp from the read. On Redis, `WATCH` the lock key before the read: since the run reads its lock key first, your `KvTx` can watch any key that starts with `lock/` when it reads it. On etcd, add a `Compare` on the lock key's `mod_revision`. The lock key is the one that starts with `lock/`.
   - Read the lock key before any other key in the run, as the sample does. On Deno KV and Redis, each read sees the latest commit. A key read before the lock key could miss a commit that landed between the two reads, and the check on the lock key would not catch it.
   - Checking the lock key alone is enough, because a lock's keys change only under that lock. Checking every key the run read could exceed a database's per-commit check limit on a whole-queue scan.
   - Your `KvTx` must keep the run's writes and serve later reads in the same run from them. Deno KV atomics and Redis `MULTI` do not do this, and the builder writes and then reads inside one transaction.
-- **`close`** ends your client. The store waits for its running transactions before it calls `close`.
+- **`open`** connects your client and **`close`** ends it. The store waits for its running transactions before it calls `close`. A closed store can be opened again, so `open` must connect again after `close`.
 - **`capabilities`** go in the options: `kvBackend(kv, { capabilities: { durable: true, shared: true } })`. Declare `durable` when a commit is on disk before it resolves. Declare `shared` when several processes use the same data and your conflict check covers them all. The `clock` option is for the conformance suite's fake clock.
 
 ## Transactions: locks or retries
 
 A database with locks keeps transactions on one queue one at a time by itself. Most key-value databases do not lock. They check at commit whether a key the transaction read has changed, and if so they throw its writes away and run it again.
 
-That is why every run reads and then writes its lock key, `lock/<namespace>/<queue>`. Two runs on the same lock both read that key and both write it. Whichever commits second finds that the key changed since it read it, so its commit fails and it runs again on fresh data. The runs then behave as if one ran after the other, which is rule 2 of the [rules your transact must keep](06-create-store.md#the-rules-your-transact-must-keep).
+That is why every run reads its lock key, `lock/<namespace>/<queue>`, and every run that writes anything writes it too. Two such runs on the same lock both read that key and both write it. Whichever commits second finds that the key changed since it read it, so its commit fails and it runs again on fresh data. The runs then behave as if one ran after the other, which is rule 2 of the [rules your transact must keep](06-create-store.md#the-rules-your-transact-must-keep).
+
+A run that changes nothing, such as `get` or `counts`, does not write the lock key. A writer's commit then never fails because of a reader, so a monitor polling a queue cannot starve its workers. The reader's own commit still fails when a writer committed after it read the lock key, and it runs again.
 
 The builder allows a run to be thrown away and run again. From the `StoreBackend.transact` doc comment:
 
@@ -192,25 +204,26 @@ The builder allows a run to be thrown away and run again. From the `StoreBackend
 - A run that throws is never checked against the lock key. On a database without snapshot reads, such as Deno KV or Redis, a rejected duplicate in `add` can then be answered from reads taken on either side of another commit. That is harmless: the answer reflects real data, and nothing is written.
 - Cap the retries. When they run out, throw `StoreUnavailableError` from `@sureq/core` with `retryable: true`, so the caller can try again later.
 - Under heavy contention, short transactions can keep beating a long one until it runs out of retries. Use your database's backoff or priority. FoundationDB's retry loop backs off for you.
-- Your database need not detect conflicts on the prefixes a transaction listed. Every key a run lists or reads belongs to its own lock, and every run writes that lock's key.
-- Some databases limit the size of a transaction. Deno KV caps the keys and bytes in one atomic commit. DynamoDB allows at most 100 items per transaction. etcd allows 128 operations by default (`--max-txn-ops`). FoundationDB allows 5 seconds and 10 MB. Count about 2 to 4 keys per job:
+- Your database need not detect conflicts on the prefixes a transaction listed. Every key a run lists or reads belongs to its own lock, and every run that writes anything writes that lock's key.
+- Some databases limit the size of a transaction. Deno KV caps the keys and bytes in one atomic commit. DynamoDB allows at most 100 items per transaction. etcd allows 128 operations by default (`--max-txn-ops`). FoundationDB allows 5 seconds and 10 MB. Redis has no such limit. Count about 2 to 4 keys per job:
   - Adding a job writes the job and a counter. Adding over a finished id also writes a tombstone and a history key, and deletes the old job.
   - A claim writes each job and its attempts record. `limits.maxClaimLimit` in `capabilities` caps the jobs one claim takes, and so one sweep too.
   - `clean` deletes up to `limit` jobs and up to `limit` tombstones.
-  - Every call also writes its lock key.
+  - Every call that changes anything also writes its lock key.
 - Keep `addBulk` batches and `clean` limits small enough to fit, and set `limits.maxClaimLimit`.
 - Every call first moves all of the queue's due delayed jobs to waiting, in its own transaction, however many there are. If more delayed jobs are due than your database's cap allows, every call on that queue fails. Keep the number of delayed jobs that can come due at once under the cap, or choose a database without one.
 
 ## The clock
 
-`now` must never go backwards on a lock. Read the database's own clock first, when it has one: for example, Redis `TIME`.
+`now` must never go backwards on a lock. The backend above reads its `clock` option, by default this process's clock, raises that to the last time stored in the lock key, and writes it back when the run writes. So time never goes backwards on a lock, even when pods' clocks differ.
 
-FoundationDB, Deno KV and etcd have no clock you can read. The backend above then uses this process's clock, raised to the last time stored in the lock key and written back in the same transaction. So time never goes backwards on a lock, even when pods' clocks differ.
+The `clock` option may return a promise. On Redis, pass a function that reads `TIME`, so every pod reads one clock. FoundationDB, Deno KV and etcd have no clock you can read, so leave the option out.
 
 - Keep pods' clocks in sync with NTP. Skew moves lease expiry, delays and schedules by up to the skew, earlier or later.
 - While a lock holds a time ahead of a pod's clock, time on that lock stands still for that pod. So a clock set far ahead freezes the lock for that long, and resetting the lock key would make time go backwards.
 - A bad time stays on the locks it was written to. The backend keeps the last time it returned per lock, so it never copies one lock's time to another.
 - Across locks and pods, time can go back by up to the skew between pods' clocks. Only time on one lock never goes back.
+- A run that changes nothing stores no time, so a pod's next write on that lock can carry an earlier time than another pod's read, by up to the skew. Nothing was written at the read's time, so no stored state goes back.
 - Fencing tokens keep this safe. A stale lease holder's writes are rejected, so in the worst case a job starts again a little early. SureQ already promises at-least-once, so that is allowed.
 - The clock lock (namespace `''`, used only by `Store.now`) takes no lock key and writes nothing. It returns this process's clock, raised to the last time `Store.now` returned in this process, so `Store.now` calls never conflict.
 
@@ -223,6 +236,7 @@ To narrow it, add index keys built from the `jobColumns(rec)` fields, for exampl
 - Write the index key in `putJob`, and remove it in `deleteJob`. When any indexed field (state, priority or seq) changes, `putJob` must remove the old index key and write the new one, so read the old job first. A stale key would point a scan at the same job twice.
 - Write numbers so that they sort as text: add an offset and pad them to a fixed width. Invert the priority, because higher priorities come first.
 - A scan with a `state` lists `idx/<namespace>/<queue>/<state>/`, then gets each job by id. Keep `matchJobs` on that narrowed set: filtering a smaller set gives the same answer.
+- On Redis, an `idx/` prefix read is still a `SCAN` of the whole keyspace. Keep a sorted set per queue and state instead, updated in the same `MULTI`.
 - `stats` and `counts` still read every job of the queue, as [When to use it](06-create-store.md#when-to-use-it) says. Index keys do not change that.
 
 ## Running the conformance suite
