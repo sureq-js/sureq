@@ -19,8 +19,8 @@ import { checkDeleteSchedule, checkListDue, checkListSchedules, checkPutSchedule
 // its obliterate marker, so an obliterate (which takes the row FOR UPDATE) either waits for them or is seen by them.
 // Lock order is always the `queues` row, then the schedule row, then job rows.
 //
-// Keys are compared and ordered by code point (`COLLATE "C"`), as the memory store compares them, whatever the
-// database's collation.
+// Keys are compared and ordered by code point (`COLLATE "C"`), whatever the database's collation. The memory store
+// orders by UTF-16 code unit, so the two orders differ only for keys with characters above U+FFFF, such as emoji.
 
 /** What the schedule operations need from the store. */
 export interface ScheduleContext extends AdminContext {

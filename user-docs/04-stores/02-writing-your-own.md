@@ -7,6 +7,7 @@ This page walks you through writing a store adapter: a `Store` over your own dat
 ## Before you start
 
 - A store is 37 methods plus the optional `subscribe`, `subscribeEvents` and `changedSince`. The list is in [The Store interface](01-store-contract.md#the-store-interface).
+- Most databases do not need all 37: [Writing a store with createStore](06-create-store.md) builds the full store from 13 functions and a transaction, and [Using a key-value database](07-key-value-store.md) does the same over compare-and-set. Write the full contract when you need the speed of database-native claims.
 - Required: an atomic claim, fencing tokens, a store clock and unique ids. Everything a capability flag describes is optional.
 - Plan for days, not hours, for a first adapter. Most of the time goes into the atomic operations and into running the race tests against a real database.
 - Stop here if your database cannot change a single record only when it still has the value you read, or cannot read its own clock inside the atomic step that writes a lease. A store that falls back to the pod's clock fails the `clock:` tests and is not conformant.

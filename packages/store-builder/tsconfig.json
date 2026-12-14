@@ -1,0 +1,18 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "paths": {
+      "@sureq/core": [
+        "../core/src/index.ts"
+      ],
+      "@sureq/store-test": [
+        "../store-test/src/index.ts"
+      ]
+    }
+  },
+  "include": [
+    "src",
+    "tests",
+    "*.ts"
+  ]
+}
