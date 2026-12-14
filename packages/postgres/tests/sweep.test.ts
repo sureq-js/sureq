@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import { QueueObliteratingError, StoreRequestError } from '@sureq/core';
@@ -98,6 +99,27 @@ describe('sweep', () => {
     expect((await store.sweep(sc, sweepReq())).swept).toEqual([]);
     expect(await row(j.seq)).toMatchObject({ state: 'active', crash_count: 0, lease_owner: 'w1' });
     expect(await store.complete(sc, { id: j.id, token: j.token, result: null })).toMatchObject({ ok: true });
+  });
+
+  it('pg: sweep waits for an expired row a slow write holds past the quick retries, then sweeps it', async () => {
+    const sc = scope();
+    const j = await claimed(sc);
+    time += LEASE + 1;
+    const blocker = new pg.Client({ connectionString: url });
+    await blocker.connect();
+    try {
+      // a release judging the lease expired: it holds the row a while and changes nothing
+      await blocker.query('BEGIN');
+      await blocker.query(`SELECT 1 FROM ${s}.jobs WHERE seq = $1 FOR UPDATE`, [j.seq]);
+      const sweeping = store.sweep(sc, sweepReq());
+      await sleep(300);
+      await blocker.query('COMMIT');
+      const res = await sweeping;
+      expect(res.swept.map((x) => x.id)).toEqual([j.id]);
+    } finally {
+      await blocker.end();
+    }
+    expect(await row(j.seq)).toMatchObject({ state: 'waiting', crash_count: 1 });
   });
 
   it('pg: sweep of a held lease refunds the attempt and does not count a crash; of a started lease counts one', async () => {
