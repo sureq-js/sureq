@@ -5,7 +5,7 @@ import type {
   AddOutcome, DeleteScheduleRequest, DeleteScheduleResult, FireScheduleBatchRequest, FireScheduleRequest, FireScheduleResult, JobState, ListDueSchedulesResult,
   ListSchedulesRequest, ListSchedulesResult, NewJob, PutScheduleRequest, PutScheduleResult, ScheduleRecord, Scope,
 } from '@sureq/core';
-import type { Tx } from './backend.js';
+import { compareKeys, type Tx } from './backend.js';
 import { bad, bool, check, checkJob, extOf, idOf, int, isObj, oneOf, payload, text } from './check.js';
 
 type Body<T> = (tx: Tx, now: number) => T;
@@ -89,7 +89,7 @@ export function getSchedule(scope: Scope, req: { key: string }): Body<ScheduleRe
 export function listSchedules(scope: Scope, req: ListSchedulesRequest): Body<ListSchedulesResult> {
   check('listSchedules', 'request', req, { cursor: text, limit: int(1, MAX_LIST_LIMIT) }, ['limit']);
   return (tx) => {
-    // REPLACE-ME: a key-ordered page read one past the limit: SQL WHERE key > $cursor ORDER BY key LIMIT n + 1, Redis ZRANGEBYLEX on a sorted set of keys per queue, Mongo find({ key: { $gt: cursor } }).sort({ key: 1 }).limit(n + 1).
+    // REPLACE-ME: a key-ordered page read one past the limit: SQL WHERE key > $cursor ORDER BY key LIMIT n + 1 on a `COLLATE "C"` column (code point order), Redis ZRANGEBYLEX on a sorted set of keys per queue, Mongo find({ key: { $gt: cursor } }).sort({ key: 1 }).limit(n + 1).
     const rows = tx.scanSchedules(scope, { ...(req.cursor !== undefined && { afterKey: req.cursor }), limit: req.limit + 1 });
     const schedules = rows.slice(0, req.limit);
     return { schedules, nextCursor: rows.length > req.limit ? schedules.at(-1)!.key : null };
@@ -127,7 +127,7 @@ export function listDueSchedules(scope: Scope, req: { limit: number }): Body<Lis
     // WHY: an ended schedule is due only for the ticks it queued before it ended; no `nextRunAt` is due (MIN_SAFE_INTEGER)
     const ending = tx.scanSchedules(scope, { paused: false, ended: true, dueAtMost: Number.MIN_SAFE_INTEGER, order: 'nextRunAt', limit: req.limit });
     const due = [...running, ...ending]
-      .sort((a, b) => (a.nextRunAt !== b.nextRunAt ? a.nextRunAt - b.nextRunAt : a.key < b.key ? -1 : 1))
+      .sort((a, b) => (a.nextRunAt !== b.nextRunAt ? a.nextRunAt - b.nextRunAt : compareKeys(a.key, b.key)))
       .slice(0, req.limit);
     const first = tx.scanSchedules(scope, { paused: false, ended: false, order: 'nextRunAt', limit: 1 })[0];
     return { now, due, nextDueAt: first?.nextRunAt ?? null };
