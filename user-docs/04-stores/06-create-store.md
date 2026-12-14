@@ -383,6 +383,8 @@ runStoreConformance({
 
 - The suite gives a fake clock to most groups. Your `now` reads it when given. If your database clock cannot be faked, pass `realTime: true`.
 - `reopen` returns a new store over the same data, as a second process would see it. The suite needs it when you declare `durable`.
+- The race tests have time limits. A store from `createStore` runs one transaction per lock at a time, and each waits for the one before it to commit, so on a disk with slow fsync the suite can fail on time with every answer right. Run it on a machine with a fast disk; while you work on a slow one, use `iterations: 20`.
+- Errors from your database reach a caller of the store unchanged. `Queue` and `Worker` wrap them in a `SureQError`, so only code that calls the store directly, such as your own tests, sees the driver's error.
 - The backend in [Using a key-value database](07-key-value-store.md#the-backend) is complete and passes the whole suite over a small in-memory key-value store; the builder's own test backend, [`map-backend.ts`](https://github.com/sureq-js/sureq/blob/main/packages/store-builder/tests/helpers/map-backend.ts), does the same over plain maps. Either is a working start to copy.
 
 ## When to write the full contract instead
