@@ -119,7 +119,8 @@ function registerGroup(opts: ResolvedOptions, group: ConformanceGroup, collector
         if (!run) throw createError;
         collector.started++;
         try {
-          await withTimeout(runTest(run, body, times), (o.timeoutMs ?? DEFAULT_TIMEOUT_MS) * (run.mode === 'real' ? opts.timeScale : 1), title);
+          // a slow store is slow under the fake clock too, so the limit always scales
+          await withTimeout(runTest(run, body, times), (o.timeoutMs ?? DEFAULT_TIMEOUT_MS) * opts.timeScale, title);
           collector.pass();
         } catch (err) {
           collector.fail();

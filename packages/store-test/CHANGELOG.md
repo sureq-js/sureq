@@ -4,6 +4,16 @@ All notable changes to `@sureq/store-test`, the conformance suite for SureQ stor
 `@sureq/core` peer dependency says which core versions it works with. Core's own changes are in
 [packages/core/CHANGELOG.md](../core/CHANGELOG.md).
 
+## 1.1.1 - unreleased
+
+**Fixed**
+- `timeScale` now also stretches each test's time limit for stores that run under the suite's fake clock. It used to
+  stretch the limit only under `realTime`, so a store with slow durable commits could fail on time with every answer
+  right whatever `timeScale` it set.
+- Under the real clock, a test's wait now lasts the whole time by the wall clock. A Node timer can fire a millisecond
+  early by `Date.now`, so a store that reads the wall clock could see a little less time pass than the test waited and
+  fail a check such as `progress: write with current token is stored with store-time updatedAt`.
+
 ## 1.1.0 - 2026-12-10
 
 **Added**

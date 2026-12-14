@@ -11,7 +11,7 @@ export interface TestOptions {
   core?: true;
   /** Needs a store that follows an injected clock; skipped under `realTime` without costing conformance. */
   fakeClock?: true;
-  /** Per-test time limit; multiplied by `timeScale` in real mode. */
+  /** Per-test time limit; multiplied by `timeScale`. */
   timeoutMs?: number;
 }
 

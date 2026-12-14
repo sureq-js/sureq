@@ -107,8 +107,10 @@ export function makeEnv(run: GroupRun): { env: TestEnv; dispose: () => Promise<v
       return out;
     },
     async elapse(ms) {
-      if (run.clock) run.clock.advance(ms);
-      else await sleep(ms);
+      if (run.clock) return run.clock.advance(ms);
+      // a timer can fire a little early by the wall clock, which a real-clock store reads: wait until it has moved on
+      const until = Date.now() + ms;
+      for (let left = ms; left > 0; left = until - Date.now()) await sleep(left);
     },
     job(over = {}) {
       return { id: newId(), data: '{}', formatVersion: 1, maxAttempts: 3, ...over };
