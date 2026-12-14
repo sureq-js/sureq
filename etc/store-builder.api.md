@@ -21,6 +21,9 @@ export interface BackendCapabilities {
 }
 
 // @public
+export function compareKeys(a: string, b: string): number;
+
+// @public
 export function createStore(backend: StoreBackend): Store;
 
 // @public

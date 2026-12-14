@@ -1,5 +1,5 @@
 import {
-  decodeJob, encodeJob, matchJobs,
+  compareKeys, decodeJob, encodeJob, matchJobs,
   type BackendCapabilities, type SideAddress, type SideRecord,
   type StoreBackend, type StoreTx, type TxLock,
 } from '../../src/index.js';
@@ -90,12 +90,11 @@ export function kvBackend(kv: Kv, opts: KvBackendOptions = {}): StoreBackend {
           return { ...rec, key: decodeURIComponent(k.slice(start.length)) };
         });
         const rows = all.filter((r) => {
-          const afterKey = scan.afterKey === undefined || r.key > scan.afterKey;
+          const afterKey = scan.afterKey === undefined || compareKeys(r.key, scan.afterKey) > 0;
           const sortAtMost = scan.sortAtMost === undefined || r.sort <= scan.sortAtMost;
           return afterKey && sortAtMost;
         });
-        const byKey = (a: { key: string }, b: { key: string }): number =>
-          a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+        const byKey = (a: { key: string }, b: { key: string }): number => compareKeys(a.key, b.key);
         rows.sort(scan.order === 'sort' ? (a, b) => a.sort - b.sort || byKey(a, b) : byKey);
         return rows.slice(0, scan.limit);
       },

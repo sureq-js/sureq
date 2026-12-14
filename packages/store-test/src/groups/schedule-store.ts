@@ -76,6 +76,13 @@ export function registerScheduleStore(t: GroupApi): void {
     for (const r of rest.schedules) assert.deepEqual([r.namespace, r.queue], [s.namespace, s.queue]);
   });
 
+  t.test('schedule-store: list orders keys by code point, also above U+FFFF', async (env) => {
+    const s = env.scope();
+    // by UTF-16 code unit the emoji (U+1F600, stored as D83D DE00) would come before U+FFFD
+    for (const key of ['\u{1F600}', '�', 'z']) await created(env, s, key);
+    assert.deepEqual(await pages(env, s, 1), [['z'], ['�'], ['\u{1F600}']]);
+  });
+
   t.test('schedule-store: delete honours expectedRev and reports a missing key', async (env) => {
     const s = env.scope();
     const rec = await created(env, s, 'k');

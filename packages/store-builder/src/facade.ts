@@ -3,6 +3,7 @@
 // copies, so a rule can edit what it read and a backend may hand out its live objects.
 import type { JobRecord, JobState, ScheduleRecord, Scope, StoredAttempt, StoreMeta, WorkerRecord } from '@sureq/core';
 import { decodeBody, decodeJob, encodeBody, encodeJob } from './codec.js';
+import { compareKeys } from './keys.js';
 import { matchJobs } from './match.js';
 import type { JobScan, SideAddress, SideKind, StoreTx } from './types.js';
 
@@ -170,7 +171,7 @@ export function facade(tx: StoreTx): RuleTx {
         .filter((rec) => dueAtMost === undefined || rec.queuedTicks.length > 0 || (!ended(rec) && rec.nextRunAt <= dueAtMost))
         .filter((rec) => paused === undefined || !rec.paused)
         .filter((rec) => running === undefined || !ended(rec))
-        .sort((a, b) => (order === 'nextRunAt' && a.nextRunAt !== b.nextRunAt ? a.nextRunAt - b.nextRunAt : a.key < b.key ? -1 : 1))
+        .sort((a, b) => (order === 'nextRunAt' && a.nextRunAt !== b.nextRunAt ? a.nextRunAt - b.nextRunAt : compareKeys(a.key, b.key)))
         .slice(0, limit);
     },
     getMeta: (namespace) => read<StoreMeta>(atNs('meta', namespace, 'format')),
