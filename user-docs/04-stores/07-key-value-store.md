@@ -82,8 +82,9 @@ export function kvBackend(kv: Kv, opts: KvBackendOptions = {}): StoreBackend {
   const clock = opts.clock ?? Date.now;
   // A clock that returns no number would make every time NaN, so the call fails instead.
   const read = async (): Promise<number> => {
-    const time = Math.floor(await clock());
-    if (!Number.isFinite(time)) throw new Error(`clock returned ${time}`);
+    const raw: unknown = await clock();
+    const time = typeof raw === 'number' ? Math.floor(raw) : Number.NaN;
+    if (!Number.isFinite(time)) throw new Error(`clock returned ${typeof raw === 'number' ? raw : JSON.stringify(raw)}`);
     return time;
   };
   // The highest time returned on each lock key. Kept per lock, so a bad time stays on its lock.

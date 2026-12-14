@@ -130,6 +130,13 @@ describe('kvBackend', () => {
     await expect(backend.transact({ namespace: '', queue: null }, (tx) => tx.now())).rejects.toThrow('clock returned NaN');
   });
 
+  it('kv: a clock that returns null or a string fails the call instead of reading it as a number', async () => {
+    for (const bad of [null, '1234567']) {
+      const backend = kvBackend(new MemoryKv(), { clock: () => bad as unknown as number });
+      await expect(backend.transact({ namespace: 'n', queue: 'q' }, (tx) => tx.now())).rejects.toThrow(`clock returned ${JSON.stringify(bad)}`);
+    }
+  });
+
   it('kv: Store.now takes no lock key and writes nothing', async () => {
     const kv = new MemoryKv();
     const store = await opened(kv);
