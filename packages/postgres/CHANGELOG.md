@@ -6,8 +6,9 @@
 - A sweep no longer misses an expired job whose row another write holds for a while. The sweep skips held rows and
   tried them again for about 77 ms; on a loaded server a release or complete that judged the lease expired could hold
   the row longer, so neither it nor the sweep acted, and the job stayed active until the next sweep. After the quick
-  retries the sweep now waits up to 1 s for each row still held. A row held longer, as by an open transaction of the
-  application's, is still left for the next sweep.
+  retries the sweep now waits up to 1 s in all for the rows still held, or less when the pool's `statement_timeout` is
+  shorter, and judges each row by the clock once it holds it. A row held longer, as by an open transaction of the
+  application's, is still left for the next sweep; the rows that came free meanwhile are swept.
 
 ## 1.0.0 - 2026-12-10
 
