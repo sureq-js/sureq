@@ -170,6 +170,53 @@ describe('sweep', () => {
     expect(await row(b.seq)).toMatchObject({ state: 'active', lease_owner: 'w1' });
   });
 
+  it('pg: when the waiting pass may have committed, the sweep runs no other pass after it', async () => {
+    const lossy = new pg.Pool({ connectionString: url, max: 2 });
+    let lost = false;
+    let after = 0;
+    const plain = lossy.query.bind(lossy) as (...a: unknown[]) => Promise<unknown>;
+    (lossy as unknown as { query: unknown }).query = (...a: unknown[]) => {
+      if (lost && String(a[0]).includes('SKIP LOCKED')) after++;
+      return plain(...a);
+    };
+    const connect = lossy.connect.bind(lossy) as (...a: unknown[]) => Promise<pg.PoolClient>;
+    // pool.query connects with a callback: that form is left alone, only the store's own connect() is wrapped
+    (lossy as unknown as { connect: unknown }).connect = async (...a: unknown[]) => {
+      if (a.length > 0) return connect(...a);
+      const c = await connect();
+      const q = c.query.bind(c) as (...a: unknown[]) => Promise<unknown>;
+      (c as unknown as { query: unknown }).query = async (...a: unknown[]) => {
+        const res = await q(...a);
+        // the commit lands, but its reply never reaches the store
+        if (a[0] === 'COMMIT') {
+          lost = true;
+          throw Object.assign(new Error('connection lost'), { code: '08006' });
+        }
+        return res;
+      };
+      return c;
+    };
+    const st = new PostgresStore({ pool: lossy, schema, listen: false, ...({ clock: () => time } as object) });
+    await st.open();
+    const sc = scope();
+    const j = await claimed(sc);
+    time += LEASE + 1;
+    const [blocker] = await holding([j.seq]);
+    try {
+      const sweeping = st.sweep(sc, sweepReq());
+      await blockedBy(blocker!, sweeping);
+      await blocker!.query('COMMIT');
+      await sweeping;
+      expect(lost).toBe(true);
+      expect(after).toBe(0);
+    } finally {
+      await blocker!.end();
+      await st.close();
+      await lossy.end();
+    }
+    expect(await row(j.seq)).toMatchObject({ state: 'waiting' });
+  });
+
   it('pg: the sweep never waits for a held row past a shorter statement_timeout the pool set', async () => {
     const short = new pg.Pool({ connectionString: url, max: 2, statement_timeout: 200 });
     const st = new PostgresStore({ pool: short, schema, listen: false, ...({ clock: () => time } as object) });

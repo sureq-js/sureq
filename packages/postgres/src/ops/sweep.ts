@@ -61,7 +61,7 @@ export async function sweep(ctx: FencedContext & { maxClaimLimit: number }, scop
       // a waiting pass that fails (a row held past the wait, a lost key race) rolls back whole; the rows that came
       // free meanwhile are still swept by one more plain pass, which keeps the key-race retries
       rows = wait
-        ? await waitingPass(ctx, scope, { ...req, limit }).catch(() => runKeyed(ctx, 'sweep', build))
+        ? ((await waitingPass(ctx, scope, { ...req, limit })) ?? (await runKeyed(ctx, 'sweep', build)))
         : await runKeyed(ctx, 'sweep', build);
     } catch (error) {
       // a later pass is only a retry: the jobs earlier passes swept are committed, so they are reported, not lost
@@ -86,13 +86,16 @@ export async function sweep(ctx: FencedContext & { maxClaimLimit: number }, scop
 /**
  * Locks the expired rows, waiting for held ones up to `HELD_ROW_WAIT_MS` in all (or a shorter statement_timeout the
  * pool set), then runs the sweep statement in the same transaction. It reads its clock and snapshot once the rows are
- * held, so a wait on a lock counts, as for every write. A wait that runs out rolls the pass back and throws.
+ * held, so a wait on a lock counts, as for every write. Returns null when the pass failed and was rolled back (a row
+ * held past the wait, say); throws when it failed at its commit, which may have landed.
  */
-async function waitingPass(ctx: FencedContext, scope: Scope, req: SweepRequest): Promise<Row[]> {
+async function waitingPass(ctx: FencedContext, scope: Scope, req: SweepRequest): Promise<Row[] | null> {
   const client = await ctx.pool.connect();
   let broken = false;
+  let committing = false;
   try {
-    await client.query('BEGIN');
+    // read committed whatever the session's default: the sweep statement must see the rows as they are once locked
+    await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');
     const limitWait = `SELECT current_setting('statement_timeout') AS before, set_config('statement_timeout',
         CASE WHEN current_setting('statement_timeout')::interval > interval '0'
           AND current_setting('statement_timeout')::interval < interval '${HELD_ROW_WAIT_MS} ms'
@@ -104,6 +107,7 @@ async function waitingPass(ctx: FencedContext, scope: Scope, req: SweepRequest):
     // the rows this transaction holds are not skipped by its own SKIP LOCKED
     const { sql, params } = sweepStatement(ctx, scope, req);
     const { rows } = await client.query<Row>(sql, params);
+    committing = true;
     await client.query('COMMIT');
     return rows;
   } catch (error) {
@@ -111,7 +115,9 @@ async function waitingPass(ctx: FencedContext, scope: Scope, req: SweepRequest):
     await client.query('ROLLBACK').catch(() => {
       broken = true;
     });
-    throw mapPgError(error, 'sweep', true);
+    // a commit whose reply was lost may have swept rows: no other pass may run as if it had not
+    if (committing) throw mapPgError(error, 'sweep', true);
+    return null;
   } finally {
     client.release(broken);
   }
