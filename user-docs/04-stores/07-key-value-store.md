@@ -34,7 +34,7 @@ Every key is a string of parts joined by `/`. Each part is escaped with `encodeU
 
 - Each part is escaped so that a `/` inside a name is never read as a separator. Without it, queue `a/b` with id `c` and queue `a` with id `b/c` would both be `job/ns/a/b/c`.
 - A prefix read always ends with `/`. So the jobs of queue `a` are `job/ns/a/`, and they never include queue `ab`.
-- Escaped keys do not sort like raw keys: `%` sorts before letters and digits. The builder wants side records in raw key order, so `scanRecords` decodes the keys and sorts them in code.
+- Escaped keys do not sort like raw keys: `%` sorts before letters and digits. The builder wants side records in raw key order, so `scanRecords` decodes the keys and sorts them in code with `compareKeys`, by code point.
 - `encodeURIComponent` throws a `URIError` on a string that is not well-formed UTF-16. That never happens here: the builder refuses U+0000 and lone surrogates in every id, name, key and scope with `StoreRequestError` before your backend sees them.
 
 ## The backend
@@ -43,7 +43,7 @@ In the SureQ repository this backend passes the full conformance suite over an i
 
 ```ts
 import {
-  decodeJob, encodeJob, matchJobs,
+  compareKeys, decodeJob, encodeJob, matchJobs,
   type BackendCapabilities, type SideAddress, type SideRecord,
   type StoreBackend, type StoreTx, type TxLock,
 } from '@sureq/store-builder';
@@ -134,12 +134,11 @@ export function kvBackend(kv: Kv, opts: KvBackendOptions = {}): StoreBackend {
           return { ...rec, key: decodeURIComponent(k.slice(start.length)) };
         });
         const rows = all.filter((r) => {
-          const afterKey = scan.afterKey === undefined || r.key > scan.afterKey;
+          const afterKey = scan.afterKey === undefined || compareKeys(r.key, scan.afterKey) > 0;
           const sortAtMost = scan.sortAtMost === undefined || r.sort <= scan.sortAtMost;
           return afterKey && sortAtMost;
         });
-        const byKey = (a: { key: string }, b: { key: string }): number =>
-          a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+        const byKey = (a: { key: string }, b: { key: string }): number => compareKeys(a.key, b.key);
         rows.sort(scan.order === 'sort' ? (a, b) => a.sort - b.sort || byKey(a, b) : byKey);
         return rows.slice(0, scan.limit);
       },

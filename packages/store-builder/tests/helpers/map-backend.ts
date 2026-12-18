@@ -1,5 +1,5 @@
 import type { JobRecord, Scope } from '@sureq/core';
-import { matchJobs, type BackendCapabilities, type JobScan, type SideAddress, type SideRecord, type SideScan, type StoreBackend, type StoreTx, type TxLock } from '../../src/index.js';
+import { compareKeys, matchJobs, type BackendCapabilities, type JobScan, type SideAddress, type SideRecord, type SideScan, type StoreBackend, type StoreTx, type TxLock } from '../../src/index.js';
 
 /** Everything a MapBackend stores. Two backends given one MapData behave like two pods on one database. */
 export interface MapData {
@@ -146,9 +146,9 @@ export class MapBackend implements StoreBackend {
       deleteRecord: async (addr) => void write(records, this.data.records, tableKey(addr)).delete(addr.key),
       scanRecords: async (scan: SideScan) => {
         const rows = [...read(records, this.data.records, tableKey(scan)).entries()]
-          .filter(([key, rec]) => (scan.afterKey === undefined || key > scan.afterKey) && (scan.sortAtMost === undefined || rec.sort <= scan.sortAtMost))
+          .filter(([key, rec]) => (scan.afterKey === undefined || compareKeys(key, scan.afterKey) > 0) && (scan.sortAtMost === undefined || rec.sort <= scan.sortAtMost))
           .map(([key, rec]) => ({ ...rec, key }));
-        const byKey = (a: { key: string }, b: { key: string }): number => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+        const byKey = (a: { key: string }, b: { key: string }): number => compareKeys(a.key, b.key);
         rows.sort(scan.order === 'sort' ? (a, b) => a.sort - b.sort || byKey(a, b) : byKey);
         return rows.slice(0, scan.limit);
       },

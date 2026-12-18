@@ -1,6 +1,6 @@
 {
   "name": "@sureq/store-test",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Store conformance suite for SureQ",
   "keywords": [
     "sureq",

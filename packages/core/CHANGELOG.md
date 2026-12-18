@@ -4,6 +4,14 @@ All notable changes to `@sureq/core`. From 1.0, semver applies to the public API
 The store contract is frozen at `contractVersion` 1: within 1.x it only gains what an existing store can leave out (see "Store contract versioning" in `CONTRIBUTING.md`).
 1.0.0 is the first published release;
 
+## 1.2.0 - unreleased
+
+**Changed**
+- The memory store lists schedules, and orders due schedules with the same run time, by code point, the order the
+  store contract now names and Postgres `COLLATE "C"` uses. It compared keys as JavaScript strings, by UTF-16 code
+  unit, which put a key with a character above U+FFFF, such as an emoji, before one from U+E000 to U+FFFF. Keys
+  without such characters list as before.
+
 ## 1.1.0 - 2026-12-10
 
 The store contract grows with fields and rules that later features and database stores need. Every new field is optional on the types a custom store builds, and `contractVersion` stays `1`: a queue run on the memory store behaves as before, and a store written against 1.0 still compiles (see the note for one request type that widens).

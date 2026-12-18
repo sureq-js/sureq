@@ -70,7 +70,7 @@ export interface ConformanceOptions {
   concurrency?: number;
   /** Repeats per race test (default 200). */
   iterations?: number;
-  /** Multiplies every real wait (default 1). */
+  /** Multiplies every real wait and each test's time limit (default 1). */
   timeScale?: number;
   /** Groups to skip; only `capabilities:<flag>` names keep the run conformant. */
   skip?: string[];
