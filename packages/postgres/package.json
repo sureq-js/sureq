@@ -1,6 +1,6 @@
 {
   "name": "@sureq/postgres",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Postgres store for SureQ",
   "keywords": [
     "sureq",

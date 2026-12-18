@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import { QueueObliteratingError, StoreRequestError } from '@sureq/core';
@@ -72,6 +73,35 @@ async function attempts(seq: number): Promise<Record<string, unknown>[]> {
   return rows;
 }
 
+/** One client per row, each holding its row's lock in an open transaction, as a slow write would. */
+async function holding(seqs: number[]): Promise<pg.Client[]> {
+  const clients: pg.Client[] = [];
+  for (const seq of seqs) {
+    const c = new pg.Client({ connectionString: url });
+    await c.connect();
+    await c.query('BEGIN');
+    await c.query(`SELECT 1 FROM ${s}.jobs WHERE seq = $1 FOR UPDATE`, [seq]);
+    clients.push(c);
+  }
+  return clients;
+}
+
+/** Resolves once Postgres reports a statement waiting on `holder`'s lock; fails if `sweeping` settles first. */
+async function blockedBy(holder: pg.Client, sweeping: Promise<unknown>): Promise<void> {
+  const pid = (await holder.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
+  let settled = false;
+  sweeping.then(
+    () => (settled = true),
+    () => (settled = true),
+  );
+  for (;;) {
+    const { rowCount } = await pool.query('SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))', [pid]);
+    if (rowCount) return;
+    if (settled) throw new Error('the sweep finished without waiting for the held row');
+    await sleep(5);
+  }
+}
+
 describe('sweep', () => {
   it('pg: sweep skips a row locked by a renew and never undoes it', async () => {
     const sc = scope();
@@ -98,6 +128,136 @@ describe('sweep', () => {
     expect((await store.sweep(sc, sweepReq())).swept).toEqual([]);
     expect(await row(j.seq)).toMatchObject({ state: 'active', crash_count: 0, lease_owner: 'w1' });
     expect(await store.complete(sc, { id: j.id, token: j.token, result: null })).toMatchObject({ ok: true });
+  });
+
+  it('pg: sweep waits for an expired row a slow write holds past the quick retries, then sweeps it', async () => {
+    const sc = scope();
+    const j = await claimed(sc);
+    time += LEASE + 1;
+    // a release judging the lease expired: it holds the row a while and changes nothing
+    const [blocker] = await holding([j.seq]);
+    try {
+      const sweeping = store.sweep(sc, sweepReq());
+      await blockedBy(blocker!, sweeping);
+      // the store's clock moves on while the sweep waits: its write is judged when it holds the row
+      time += 500;
+      await blocker!.query('COMMIT');
+      const res = await sweeping;
+      expect(res.swept.map((x) => x.id)).toEqual([j.id]);
+      expect(res.now).toBe(time);
+    } finally {
+      await blocker!.end();
+    }
+    expect(await row(j.seq)).toMatchObject({ state: 'waiting', crash_count: 1, run_at: time, updated_at: time });
+  });
+
+  it('pg: a row held past the wait does not keep the sweep from rows that came free', async () => {
+    const sc = scope();
+    const a = await claimed(sc, { name: 'a' }, { names: ['a'] });
+    const b = await claimed(sc, { name: 'b' }, { names: ['b'] });
+    time += LEASE + 1;
+    const [ha, hb] = await holding([a.seq, b.seq]);
+    try {
+      const sweeping = store.sweep(sc, sweepReq());
+      await blockedBy(ha!, sweeping);
+      await ha!.query('COMMIT');
+      const res = await sweeping;
+      expect(res.swept.map((x) => x.id)).toEqual([a.id]);
+    } finally {
+      await ha!.end();
+      await hb!.end();
+    }
+    expect(await row(b.seq)).toMatchObject({ state: 'active', lease_owner: 'w1' });
+  });
+
+  it('pg: when the waiting pass may have committed, the sweep runs no other pass after it', async () => {
+    const lossy = new pg.Pool({ connectionString: url, max: 2 });
+    let lost = false;
+    let after = 0;
+    const plain = lossy.query.bind(lossy) as (...a: unknown[]) => Promise<unknown>;
+    (lossy as unknown as { query: unknown }).query = (...a: unknown[]) => {
+      if (lost && String(a[0]).includes('SKIP LOCKED')) after++;
+      return plain(...a);
+    };
+    const connect = lossy.connect.bind(lossy) as (...a: unknown[]) => Promise<pg.PoolClient>;
+    // pool.query connects with a callback: that form is left alone, only the store's own connect() is wrapped
+    (lossy as unknown as { connect: unknown }).connect = async (...a: unknown[]) => {
+      if (a.length > 0) return connect(...a);
+      const c = await connect();
+      const q = c.query.bind(c) as (...a: unknown[]) => Promise<unknown>;
+      (c as unknown as { query: unknown }).query = async (...a: unknown[]) => {
+        const res = await q(...a);
+        // the commit lands, but its reply never reaches the store
+        if (a[0] === 'COMMIT') {
+          lost = true;
+          throw Object.assign(new Error('connection lost'), { code: '08006' });
+        }
+        return res;
+      };
+      return c;
+    };
+    const st = new PostgresStore({ pool: lossy, schema, listen: false, ...({ clock: () => time } as object) });
+    await st.open();
+    const sc = scope();
+    const j = await claimed(sc);
+    time += LEASE + 1;
+    const [blocker] = await holding([j.seq]);
+    try {
+      const sweeping = st.sweep(sc, sweepReq());
+      await blockedBy(blocker!, sweeping);
+      await blocker!.query('COMMIT');
+      await sweeping;
+      expect(lost).toBe(true);
+      expect(after).toBe(0);
+    } finally {
+      await blocker!.end();
+      await st.close();
+      await lossy.end();
+    }
+    expect(await row(j.seq)).toMatchObject({ state: 'waiting' });
+  });
+
+  it('pg: the sweep never waits for a held row past a shorter statement_timeout the pool set', async () => {
+    const short = new pg.Pool({ connectionString: url, max: 2, statement_timeout: 200 });
+    const st = new PostgresStore({ pool: short, schema, listen: false, ...({ clock: () => time } as object) });
+    await st.open();
+    const sc = scope();
+    const j = await claimed(sc);
+    time += LEASE + 1;
+    const [blocker] = await holding([j.seq]);
+    try {
+      const started = Date.now();
+      expect((await st.sweep(sc, sweepReq())).swept).toEqual([]);
+      expect(Date.now() - started).toBeLessThan(800);
+      // the pool's own timeout is back for the session's later statements
+      expect((await short.query('SHOW statement_timeout')).rows[0]).toEqual({ statement_timeout: '200ms' });
+    } finally {
+      await blocker!.end();
+      await st.close();
+      await short.end();
+    }
+  });
+
+  it('pg: the sweep waits for held rows 1 s in all, not 1 s for each', async () => {
+    const sc = scope();
+    const a = await claimed(sc, { name: 'a' }, { names: ['a'] });
+    const b = await claimed(sc, { name: 'b' }, { names: ['b'] });
+    time += LEASE + 1;
+    const [ha, hb] = await holding([a.seq, b.seq]);
+    try {
+      const sweeping = store.sweep(sc, sweepReq());
+      await blockedBy(ha!, sweeping);
+      // each row comes free within 1 s of the last, but the second only after 1 s in all
+      await sleep(700);
+      await ha!.query('COMMIT');
+      await sleep(700);
+      await hb!.query('COMMIT');
+      const res = await sweeping;
+      expect(res.swept.map((x) => x.id)).toEqual([a.id]);
+    } finally {
+      await ha!.end();
+      await hb!.end();
+    }
   });
 
   it('pg: sweep of a held lease refunds the attempt and does not count a crash; of a started lease counts one', async () => {

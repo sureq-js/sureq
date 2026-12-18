@@ -17,8 +17,9 @@ import { checkSweep } from './validate.js';
 
 // The sweeper's write: the active jobs of the scope whose lease has run out, oldest expiry first, in one statement per
 // pass. The rows are taken with FOR UPDATE SKIP LOCKED over jobs_sweep: a row another write holds (a renew in flight, a
-// finishing write, another sweeper) is skipped, and a skipped row whose lease a renew extended is never undone. Each
-// row is re-checked once locked, so a renew that committed first leaves its job out.
+// finishing write, another sweeper) is skipped, and a skipped row whose lease a renew extended is never undone. Skipped
+// rows are tried again, the last time after waiting for their locks (see SKIPPED_RETRY_MS). Each row is re-checked
+// once locked, so a renew that committed first leaves its job out.
 //   held lease (the handler never started): given back as a refunded release, no crash counted;
 //   otherwise crash_count + 1, then failed with poisonError at maxCrashes (it wins when both apply), failed with
 //   failError when the attempts are used up, else back to waiting.
@@ -34,10 +35,16 @@ const FINALS_MAX_BATCHES = 10;
 /**
  * Pauses before another pass over expired rows that were skipped because a write held them. Every write of the store
  * holds a job's row only for one statement or one short transaction, so a fenced write that judged the lease expired
- * (and changed nothing) has let go of it within these few milliseconds; a row a write still holds after them is left
- * for the next sweep.
+ * (and changed nothing) usually lets go of it within these few milliseconds. Rows still held after them get one last
+ * pass that waits for their locks, up to `HELD_ROW_WAIT_MS` in all: on a loaded server a write can hold a row longer,
+ * and skipping it then would leave the job to neither the write nor this sweep. When a row is held past that wait, as
+ * by an open transaction of the application's, the rows that came free are still swept and that one is left for the
+ * next sweep.
  */
 export const SKIPPED_RETRY_MS = [2, 5, 10, 20, 40];
+
+/** The most the last pass waits for held rows, in all. */
+export const HELD_ROW_WAIT_MS = 1000;
 
 /** Expires leases that ran out, then reports each job it acted on in expiry order. */
 export async function sweep(ctx: FencedContext & { maxClaimLimit: number }, scope: Scope, req: SweepRequest): Promise<SweepResult> {
@@ -45,11 +52,17 @@ export async function sweep(ctx: FencedContext & { maxClaimLimit: number }, scop
   await dropExpiredFinals(ctx, scope.namespace);
   const swept: SweptJob[] = [];
   let now = 0;
+  let wait = false;
   for (let pass = 0; ; pass++) {
     const limit = req.limit - swept.length;
     let rows: Row[];
     try {
-      rows = await runKeyed(ctx, 'sweep', () => sweepStatement(ctx, scope, { ...req, limit }));
+      const build = (): { sql: string; params: unknown[] } => sweepStatement(ctx, scope, { ...req, limit });
+      // a waiting pass that fails (a row held past the wait, a lost key race) rolls back whole; the rows that came
+      // free meanwhile are still swept by one more plain pass, which keeps the key-race retries
+      rows = wait
+        ? ((await waitingPass(ctx, scope, { ...req, limit })) ?? (await runKeyed(ctx, 'sweep', build)))
+        : await runKeyed(ctx, 'sweep', build);
     } catch (error) {
       // a later pass is only a retry: the jobs earlier passes swept are committed, so they are reported, not lost
       if (pass === 0) throw error;
@@ -62,11 +75,52 @@ export async function sweep(ctx: FencedContext & { maxClaimLimit: number }, scop
     now = Number(head['now']);
     const taken = rows.filter((r) => r['id'] !== null && r['id'] !== undefined).map(toSwept);
     swept.push(...taken);
+    if (head['skipped'] !== true || swept.length >= req.limit || wait) break;
     const delay = SKIPPED_RETRY_MS[pass];
-    if (head['skipped'] !== true || swept.length >= req.limit || delay === undefined) break;
-    await sleep(delay);
+    if (delay === undefined) wait = true;
+    else await sleep(delay);
   }
   return { swept, now };
+}
+
+/**
+ * Locks the expired rows, waiting for held ones up to `HELD_ROW_WAIT_MS` in all (or a shorter statement_timeout the
+ * pool set), then runs the sweep statement in the same transaction. It reads its clock and snapshot once the rows are
+ * held, so a wait on a lock counts, as for every write. Returns null when the pass failed and was rolled back (a row
+ * held past the wait, say); throws when it failed at its commit, which may have landed.
+ */
+async function waitingPass(ctx: FencedContext, scope: Scope, req: SweepRequest): Promise<Row[] | null> {
+  const client = await ctx.pool.connect();
+  let broken = false;
+  let committing = false;
+  try {
+    // read committed whatever the session's default: the sweep statement must see the rows as they are once locked
+    await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');
+    const limitWait = `SELECT current_setting('statement_timeout') AS before, set_config('statement_timeout',
+        CASE WHEN current_setting('statement_timeout')::interval > interval '0'
+          AND current_setting('statement_timeout')::interval < interval '${HELD_ROW_WAIT_MS} ms'
+        THEN current_setting('statement_timeout') ELSE '${HELD_ROW_WAIT_MS}ms' END, true)`;
+    const before = (await client.query<{ before: string }>(limitWait)).rows[0]!.before;
+    const lock = lockStatement(ctx, scope, req);
+    await client.query(lock.sql, lock.params);
+    await client.query(`SELECT set_config('statement_timeout', $1, true)`, [before]);
+    // the rows this transaction holds are not skipped by its own SKIP LOCKED
+    const { sql, params } = sweepStatement(ctx, scope, req);
+    const { rows } = await client.query<Row>(sql, params);
+    committing = true;
+    await client.query('COMMIT');
+    return rows;
+  } catch (error) {
+    // a rollback that fails means the connection is gone: it is not given back to the pool
+    await client.query('ROLLBACK').catch(() => {
+      broken = true;
+    });
+    // a commit whose reply was lost may have swept rows: no other pass may run as if it had not
+    if (committing) throw mapPgError(error, 'sweep', true);
+    return null;
+  } finally {
+    client.release(broken);
+  }
 }
 
 function bad(what: string): never {
@@ -84,6 +138,21 @@ function toSwept(r: Row): SweptJob {
   };
 }
 
+/** The jobs of the scope whose lease ran out by the statement clock, as row `j`. */
+function expiredSql(req: SweepRequest, arg: (v: unknown, type?: string) => string): string {
+  const format = req.maxFormat === undefined ? '' : `AND j.format_version <= ${arg(req.maxFormat, 'bigint')}`;
+  return `j.namespace = $1 AND j.queue = $2 AND j.state = 'active' AND j.lease_expires_at <= ${T} AND NOT j.superseded ${format}`;
+}
+
+/** Locks the expired rows the sweep statement would take, in its order, waiting for each one another write holds. */
+function lockStatement(ctx: FencedContext, scope: Scope, req: SweepRequest): { sql: string; params: unknown[] } {
+  const { params, arg } = paramsOf(scope.namespace, scope.queue);
+  const sql = `WITH ${clockCte(params, ctx.clock)}
+    SELECT j.seq FROM ${ts(ctx.schema, 'jobs')} j WHERE ${expiredSql(req, arg)}
+    ORDER BY j.lease_expires_at, j.token LIMIT ${arg(req.limit, 'int')} FOR UPDATE OF j`;
+  return { sql, params };
+}
+
 function sweepStatement(ctx: FencedContext, scope: Scope, req: SweepRequest): { sql: string; params: unknown[] } {
   const { params, arg } = paramsOf(scope.namespace, scope.queue);
   const { schema } = ctx;
@@ -95,7 +164,6 @@ function sweepStatement(ctx: FencedContext, scope: Scope, req: SweepRequest): { 
   const keepOk = range(keepMs);
   const retainOk = range(retainMs);
   const maxCrashes = arg(req.maxCrashes, 'int');
-  const format = req.maxFormat === undefined ? '' : `AND j.format_version <= ${arg(req.maxFormat, 'bigint')}`;
   // only a plain failure takes `retention`; a dead letter keeps its own life
   const discard = dead === false && req.retention?.discard === true;
   const at = (ms: number | undefined): string => (ms === undefined ? 'NULL' : fromMs(`(${NOW_MS} + ${arg(ms, 'bigint')})`));
@@ -161,7 +229,7 @@ function sweepStatement(ctx: FencedContext, scope: Scope, req: SweepRequest): { 
       reason: `CASE WHEN m.ev_state = 'failed' AND m.ev_dead THEN 'dead-letter' END`,
     })}`
     : '';
-  const expired = `j.namespace = $1 AND j.queue = $2 AND j.state = 'active' AND j.lease_expires_at <= ${T} AND NOT j.superseded ${format}`;
+  const expired = expiredSql(req, arg);
   const sql = `WITH ${clockCte(params, ctx.clock)},
     q AS MATERIALIZED (
       SELECT COALESCE(bool_or(obliterating), false) AS obliterating FROM ${ts(schema, 'queues')} WHERE namespace = $1 AND queue = $2),
