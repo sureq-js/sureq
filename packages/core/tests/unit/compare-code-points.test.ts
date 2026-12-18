@@ -15,12 +15,17 @@ describe('compareCodePoints', () => {
   it('memory store: code point order matches UTF-8 byte order for random well-formed strings', () => {
     const pool = ['a', 'z', 'é', '中', '', '�', '￿', '\u{10000}', '\u{1F600}', '\u{10FFFF}'];
     let seed = 7;
-    const next = (n: number): number => ((seed = (seed * 1103515245 + 12345) % 2 ** 31), seed % n);
+    // 32-bit LCG with Math.imul, so no bits are lost; its high bits are the well-mixed ones
+    const next = (n: number): number => ((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0), (seed >>> 16) % n);
     const word = (): string => Array.from({ length: next(4) }, () => pool[next(pool.length)]).join('');
+    let both = 0;
     for (let i = 0; i < 2000; i++) {
       const a = word();
       const b = word();
+      if (a !== '' && b !== '' && a !== b) both++;
       expect(sign(compareCodePoints(a, b)), `${JSON.stringify(a)} vs ${JSON.stringify(b)}`).toBe(sign(reference(a, b)));
     }
+    // most pairs must be two different nonempty words, or the test checks little beyond the empty string
+    expect(both).toBeGreaterThan(1000);
   });
 });
