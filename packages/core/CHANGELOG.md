@@ -4,6 +4,13 @@ All notable changes to `@sureq/core`. From 1.0, semver applies to the public API
 The store contract is frozen at `contractVersion` 1: within 1.x it only gains what an existing store can leave out (see "Store contract versioning" in `CONTRIBUTING.md`).
 1.0.0 is the first published release;
 
+## 1.2.1 - unreleased
+
+**Fixed**
+- Retention by count keeps up with a busy queue. A cleanup pass deleted one page (500 jobs) per count, so a worker that
+  completed more than about 8 jobs a second on the default settings left finished jobs piling up without limit. A pass
+  now deletes up to 10 pages per count, as it did for ages, and goes on at the next sweep when more are left.
+
 ## 1.2.0 - 2026-12-22
 
 **Changed**

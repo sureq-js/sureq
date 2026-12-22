@@ -243,7 +243,7 @@ new Queue('emails', { deadLetter: { keep: { age: '30d' } } })
 
 ### retention
 
-`RetentionOptions`. Cleanup runs on pods that run a worker, from the worker's sweep: a pass starts at a sweep tick once `interval` has passed, so an `interval` shorter than the worker's `sweepInterval` runs once per sweep. The first pass runs at the first sweep tick, whatever `interval` is.
+`RetentionOptions`. Cleanup runs on pods that run a worker, from the worker's sweep: a pass starts at a sweep tick once `interval` has passed, so an `interval` shorter than the worker's `sweepInterval` runs once per sweep. The first pass runs at the first sweep tick, whatever `interval` is. A pass deletes up to 10 pages of `pageSize` jobs per rule; when more are left, it goes on at the next sweep tick without waiting for `interval`.
 
 | Name | Type | Default | Meaning |
 |---|---|---|---|
