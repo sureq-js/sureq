@@ -4,14 +4,12 @@ All notable changes to `@sureq/store-test`, the conformance suite for SureQ stor
 `@sureq/core` peer dependency says which core versions it works with. Core's own changes are in
 [packages/core/CHANGELOG.md](../core/CHANGELOG.md).
 
-## 1.2.0 - unreleased
+## 1.2.0 - 2026-12-22
 
 **Added**
 - `schedule-store: list orders keys by code point, also above U+FFFF`: `listSchedules` pages keys by code point, so
   U+FFFD comes before an emoji. A store that sorts keys with JavaScript's `<` fails it; sort by code point, as
   Postgres `COLLATE "C"` and UTF-8 bytes do. The memory store of `@sureq/core` 1.2.0 passes it; 1.1's does not.
-
-## 1.1.1 - unreleased
 
 **Fixed**
 - `timeScale` now also stretches each test's time limit for stores that run under the suite's fake clock. It used to
