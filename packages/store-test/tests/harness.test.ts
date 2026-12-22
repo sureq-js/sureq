@@ -3,8 +3,9 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defineCapabilities, MemoryStore, Queue, type Store } from '@sureq/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ConformanceGroup } from '../src/groups/types.js';
+import { makeEnv } from '../src/harness.js';
 import { ConformanceTimeoutError, registerAll } from '../src/register.js';
 import { runGroups } from '../src/run.js';
 import type { ConformanceReport, HarnessContext } from '../src/types.js';
@@ -80,6 +81,31 @@ describe('harness', () => {
     expect((out.errors['probe: type error'] as Error).message).toBe('iteration 0: bug in the suite');
     expect(out.errors['probe: hangs']).toBeInstanceOf(ConformanceTimeoutError);
     expect(out.errors['probe: hangs']).not.toBeInstanceOf(assert.AssertionError);
+  });
+
+  it('suite: timeScale stretches the time limit of a fake-clock test too', async () => {
+    const probe = group('probe', (t) => {
+      t.test('probe: slow store', () => new Promise<void>((resolve) => setTimeout(resolve, 60)), { timeoutMs: 30 });
+    });
+    const out = await collect((r) => registerAll(resolved(r, { timeScale: 4 }), [probe]));
+    expect(out.errors['probe: slow store']).toBeUndefined();
+  });
+
+  it('suite: a real-clock elapse lets the whole wait pass on the wall clock, even when a timer fires early', async () => {
+    const f = memoryFactory();
+    const handle = await f.createStore({ clock: null, scopeId: 'elapse' });
+    const { env } = makeEnv({ mode: 'real', handle, clock: null, createStore: f.createStore, concurrency: 1, iterations: 1, timeScale: 1 });
+    // a wall clock at half the timers' pace: each timer fires early by its clock
+    const real = Date.now.bind(Date);
+    const t0 = real();
+    const now = vi.spyOn(Date, 'now').mockImplementation(() => t0 + Math.floor((real() - t0) / 2));
+    try {
+      const start = Date.now();
+      await env.elapse(100);
+      expect(Date.now() - start).toBeGreaterThanOrEqual(100);
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it('suite: the core merge race runs in a namespace of its own, which the harness cleans up', async () => {

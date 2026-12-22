@@ -154,6 +154,15 @@ type Entry =
   | ['wdel', string, string];
 
 const scopeKey = (s: Scope): string => `${s.namespace}\u0000${s.queue}`;
+// WHY: schedules list in code point order, as SQL `COLLATE "C"` and UTF-8 bytes sort. JavaScript's `<` compares UTF-16
+// code units and puts a character above U+FFFF before one from U+E000 to U+FFFF; moving the surrogates up fixes that.
+const rank = (unit: number): number => (unit >= 0xd800 && unit <= 0xdfff ? unit + 0x2000 : unit >= 0xe000 ? unit - 0x800 : unit);
+export const compareKeys = (a: string, b: string): number => {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    if (a.charCodeAt(i) !== b.charCodeAt(i)) return rank(a.charCodeAt(i)) - rank(b.charCodeAt(i));
+  }
+  return a.length - b.length;
+};
 const sleepOneTurn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
 // JSON has no byte arrays: write them as base64 and read them back, so a reopened store returns the same data.
@@ -357,11 +366,11 @@ export class ToyBackend implements TemplateBackend {
       },
       scanSchedules: (scope, { afterKey, dueAtMost, paused, ended, order = 'key', limit }) =>
         [...this.#data(scope).schedules.values()]
-          .filter((rec) => afterKey === undefined || rec.key > afterKey)
+          .filter((rec) => afterKey === undefined || compareKeys(rec.key, afterKey) > 0)
           .filter((rec) => dueAtMost === undefined || rec.nextRunAt <= dueAtMost || rec.queuedTicks.length > 0)
           .filter((rec) => paused === undefined || !rec.paused)
           .filter((rec) => ended === undefined || ((rec.endedReason ?? null) !== null) === ended)
-          .sort((a, b) => (order === 'nextRunAt' && a.nextRunAt !== b.nextRunAt ? a.nextRunAt - b.nextRunAt : a.key < b.key ? -1 : 1))
+          .sort((a, b) => (order === 'nextRunAt' && a.nextRunAt !== b.nextRunAt ? a.nextRunAt - b.nextRunAt : compareKeys(a.key, b.key)))
           .slice(0, limit)
           .map((rec) => structuredClone(rec)),
       getMeta: (ns) => {

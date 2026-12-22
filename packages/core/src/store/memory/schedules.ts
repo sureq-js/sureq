@@ -40,10 +40,27 @@ export function getSchedule(table: ScheduleTable, key: string): ScheduleRecord |
   return rec ? out(rec) : null;
 }
 
+/**
+ * Compares two strings by code point, as Postgres `COLLATE "C"` and UTF-8 bytes order them. JavaScript's `<` compares
+ * UTF-16 code units, which puts a character above U+FFFF (a surrogate pair, D800 to DFFF) before one from U+E000 to
+ * U+FFFF; moving the surrogates above that range fixes it. Keys are well formed, so both strings hold a pair there.
+ */
+export function compareCodePoints(a: string, b: string): number {
+  const n = Math.min(a.length, b.length);
+  for (let i = 0; i < n; i++) {
+    const x = a.charCodeAt(i);
+    const y = b.charCodeAt(i);
+    if (x !== y) return rank(x) - rank(y);
+  }
+  return a.length - b.length;
+}
+
+const rank = (unit: number): number => (unit >= 0xd800 && unit <= 0xdfff ? unit + 0x2000 : unit >= 0xe000 ? unit - 0x800 : unit);
+
 /** One page in key order after `cursor`; the cursor handed back is the page's last key. */
 export function listSchedules(table: ScheduleTable, req: ListSchedulesRequest): ListSchedulesResult {
   // ponytail: sorts every key on each page (O(n log n)); an ordered index if a memory user holds many thousands of schedules
-  const keys = [...table.keys()].filter((k) => req.cursor === undefined || k > req.cursor).sort();
+  const keys = [...table.keys()].filter((k) => req.cursor === undefined || compareCodePoints(k, req.cursor) > 0).sort(compareCodePoints);
   const page = keys.slice(0, req.limit);
   return { schedules: page.map((k) => out(table.get(k)!)), nextCursor: keys.length > req.limit ? page.at(-1)! : null };
 }
@@ -74,7 +91,7 @@ export function listDue(table: ScheduleTable, limit: number, now: number): ListD
     if (nextDueAt === null || rec.nextRunAt < nextDueAt) nextDueAt = rec.nextRunAt;
     if (rec.nextRunAt <= now || queued) due.push(rec);
   }
-  due.sort((a, b) => a.nextRunAt - b.nextRunAt || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  due.sort((a, b) => a.nextRunAt - b.nextRunAt || compareCodePoints(a.key, b.key));
   return { now, due: due.slice(0, limit).map(out), nextDueAt };
 }
 

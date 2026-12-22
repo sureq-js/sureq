@@ -218,7 +218,7 @@ CREATE TABLE counters (
 - `node-postgres` returns `bigint` as a string, so the example converts with `Number`.
 - Namespaces and queue names are never empty, so `''` is free for "no queue".
 - The builder refuses U+0000 and unpaired surrogates in every string it keeps as text, so a `text` column never sees them. A text payload may hold anything, but `body` is JSON, which escapes U+0000 and lone surrogates, and byte payloads are base64 in it, so `body` is safe in a `text` column too.
-- `COLLATE "C"` orders keys by code point. The builder compares keys as JavaScript strings, by UTF-16 code unit. The two orders differ only between characters above U+FFFF and characters from U+E000 to U+FFFF. A collation for a language would differ much more.
+- `COLLATE "C"` orders keys by code point, the order the store contract lists schedules in and the builder uses. A collation for a language orders them differently. Where your backend sorts keys in JavaScript, sort them with `compareKeys`: `<` compares UTF-16 code units, which puts a character above U+FFFF, such as an emoji, before one from U+E000 to U+FFFF.
 
 ### On MySQL
 

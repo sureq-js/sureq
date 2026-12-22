@@ -14,3 +14,4 @@ export { createStore } from './create-store.js';
 export type { JobColumns } from './codec.js';
 export { decodeJob, encodeJob, jobColumns } from './codec.js';
 export { matchJobs } from './match.js';
+export { compareKeys } from './keys.js';
