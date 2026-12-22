@@ -26,14 +26,17 @@ describe('monorepo', () => {
     }
   });
 
-  it('pkg: the root test scripts leave the Postgres store out; test:postgres runs it, and build and the API and package checks include it', () => {
+  it('pkg: the root test scripts leave the Postgres and SQLite stores out; test:postgres and test:sqlite run them, and build and the API and package checks include it', () => {
     const scripts = readJson('package.json')['scripts'];
     for (const s of ['test', 'test:conformance', 'test:stress', 'test:gates', 'coverage']) {
-      expect(scripts[s], s).not.toMatch(/--workspaces|@sureq\/postgres/);
+      expect(scripts[s], s).not.toMatch(/--workspaces|@sureq\/(postgres|sqlite)/);
     }
     expect(scripts['test:postgres']).toBe('npm test -w @sureq/postgres && npm run test:conformance -w @sureq/postgres');
-    expect(scripts['build']).toContain('-w @sureq/postgres');
-    expect(scripts['api:check']).toContain('packages/postgres/api-extractor.json');
+    expect(scripts['test:sqlite']).toBe('npm test -w @sureq/sqlite && npm run test:conformance -w @sureq/sqlite');
+    for (const dir of ['postgres', 'sqlite']) {
+      expect(scripts['build']).toContain(`-w @sureq/${dir}`);
+      expect(scripts['api:check']).toContain(`packages/${dir}/api-extractor.json`);
+    }
     expect(scripts['check:pkg']).toContain('--workspaces');
     // the package's own stress script runs the stress group of its conformance file
     expect(readJson('packages/postgres/package.json')['scripts']['test:stress']).toBe('vitest run tests/conformance.test.ts -t "stress: "');
@@ -53,7 +56,7 @@ describe('monorepo', () => {
     expect(kit['test:stress']).toContain('tests/memory-store.test.ts');
   });
 
-  it.each(['core', 'store-test', 'postgres'])(
+  it.each(['core', 'store-test', 'postgres', 'sqlite'])(
     'pkg: every package has the same shape (type module, sideEffects false, engines, exports, files dist, no runtime dependencies): %s',
     (dir) => {
       const p = readJson(`packages/${dir}/package.json`);

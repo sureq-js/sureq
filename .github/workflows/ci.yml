@@ -198,10 +198,29 @@ jobs:
       - run: npm test -w @sureq/postgres
       - run: npm run test:conformance -w @sureq/postgres
 
+  # the SQLite store on each system it supports: file locks and killed processes behave differently on each
+  sqlite:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test -w @sureq/sqlite
+      - run: npm run test:conformance -w @sureq/sqlite
+
   # the one check the main branch requires: every job passed, or was skipped for a documentation-only change
   ci:
     if: always()
-    needs: [changes, docs, test, conformance, stress, types, postgres]
+    needs: [changes, docs, test, conformance, stress, types, postgres, sqlite]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed or was skipped

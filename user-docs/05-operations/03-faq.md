@@ -14,7 +14,7 @@ Short answers to common questions. Each one links to the page with the details.
 
 ## Stores
 
-**Which stores ship with SureQ?** Two. The in-memory `MemoryStore` keeps jobs in the process, so they are lost when the process exits and other processes cannot see them; see [MemoryStore](../03-reference/10-memory-store.md). `@sureq/postgres` keeps them in Postgres, durable and shared by every pod; see [Postgres](../04-stores/04-postgres.md).
+**Which stores ship with SureQ?** Three. The in-memory `MemoryStore` keeps jobs in the process, so they are lost when the process exits and other processes cannot see them; see [MemoryStore](../03-reference/10-memory-store.md). `@sureq/postgres` keeps them in Postgres, durable and shared by every pod; see [Postgres](../04-stores/04-postgres.md). `@sureq/sqlite` keeps them in one file, durable and shared by the processes of one machine; see [SQLite](../04-stores/08-sqlite.md).
 
 **How do I use my own database?** Write a store adapter that implements the store contract, and check it with the conformance kit. See [Writing your own store](../04-stores/02-writing-your-own.md).
 

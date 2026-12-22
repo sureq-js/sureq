@@ -22,6 +22,7 @@ Using a coding agent? Install the [SureQ agent skill](skills/sureq) with `npx sk
 | [`@sureq/core`](packages/core) | The queue, workers and the contract every store implements |
 | [`@sureq/store-test`](packages/store-test) | Conformance suite for stores |
 | [`@sureq/postgres`](packages/postgres) | The official Postgres store: durable jobs shared by many pods |
+| [`@sureq/sqlite`](packages/sqlite) | The official SQLite store: durable jobs in one file, on one machine |
 
 Upgrading from an earlier release: read [UPGRADING.md](UPGRADING.md) for the order of a rolling upgrade and each release's steps.
 

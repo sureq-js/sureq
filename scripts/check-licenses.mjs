@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 
 const ALLOWED = new Set(['MIT', 'ISC', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause']);
 /** Peers outside @sureq a package may name: the driver a store talks to, and its types, which the store's declarations use. */
-const PEERS = new Set(['pg', '@types/pg']);
+const PEERS = new Set(['pg', '@types/pg', 'better-sqlite3']);
 /** The licence of an installed peer, or undefined when it is not installed. */
 const peerLicence = (name) => {
   try {
