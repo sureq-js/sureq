@@ -243,7 +243,7 @@ To narrow it, add index keys built from the `jobColumns(rec)` fields, for exampl
 - Write numbers so that they sort as text: add an offset and pad them to a fixed width. Invert the priority, because higher priorities come first.
 - A scan with a `state` lists `idx/<namespace>/<queue>/<state>/`, then gets each job by id. Keep `matchJobs` on that narrowed set: filtering a smaller set gives the same answer.
 - On Redis, an `idx/` prefix read is still a `SCAN` of the whole keyspace. Keep a sorted set per queue and state instead, updated in the same `MULTI`.
-- `stats` and `counts` still read every job of the queue, as [When to use it](06-create-store.md#when-to-use-it) says. Index keys do not change that.
+- `stats` and `counts` read every job of the queue unless your `StoreTx` has [`countJobs`](06-create-store.md#counting-jobs). With index keys it can count the keys of a state instead of loading the jobs.
 
 ## Running the conformance suite
 

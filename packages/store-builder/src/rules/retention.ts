@@ -1,6 +1,8 @@
 // Retention: the write that finishes a job deletes it or stamps when it may be deleted, and `clean` deletes by those rules.
 import type { CleanRequest, JobRecord, RetentionDirective, Scope } from '@sureq/core';
 import type { RuleTx as Tx } from '../facade.js';
+import { matchRetention } from '../match.js';
+import type { RetentionScan } from '../types.js';
 import { deleteJob } from './admin.js';
 import { bad, int, isObj, safeAt, type Pred } from './check.js';
 
@@ -32,30 +34,16 @@ export function checkCleanModes(req: CleanRequest): void {
   if ((req.keepLast !== undefined || req.retainExpired === true) && (req.state === 'waiting' || req.state === 'delayed')) bad('clean', 'keepLast and retainExpired need a finished state');
 }
 
-/** The `name` / `excludeNames` filter; an unnamed job is never excluded. */
-export const named = (rec: JobRecord, req: CleanRequest): boolean =>
-  (req.name === undefined || rec.name === req.name) && !(rec.name !== null && req.excludeNames?.includes(rec.name));
-
-/**
- * When `retainExpired` takes a record: at its `retainUntil`; with `olderThanMs`, a record a previous-release pod finished
- * (no `retainUntil`, no own `keep`, no dead letter, not `retained`) at `finishedAt + olderThanMs`.
- */
-const expiryOf = (rec: JobRecord, req: CleanRequest): number | undefined =>
-  rec.retainUntil ?? (req.olderThanMs !== undefined && rec.keep === null && rec.deadLetter === null && rec.uniqueWhile !== 'retained' && named(rec, req)
-    ? rec.finishedAt! + req.olderThanMs : undefined);
-
-/**
- * The jobs a retention `clean` matches, in the order it deletes them.
- * WHY: `retainExpired` goes oldest expiry first; `keepLast: n` skips the newest n by (finishedAt, seq) and never counts a
- * dead letter or a `retained` job (their ids or their `deadLetter.keep` decide), then takes only jobs at least `olderThanMs` old.
- */
-export async function retentionMatches(tx: Tx, scope: Scope, req: CleanRequest, now: number): Promise<JobRecord[]> {
-  if (req.retainExpired) {
-    // WHY: a superseded record (`id#seq`, read only by getAttempts) expires by the same rule as a live one; a superseded
-    // dead letter is a dead letter still and never expires here.
-    const hits = [...(await tx.scan(scope, { state: req.state })), ...(await tx.scanHistory(scope)).filter((r) => r.state === req.state && r.deadLetter === null)].filter((r) => (expiryOf(r, req) ?? Infinity) <= now);
-    return hits.sort((a, b) => expiryOf(a, req)! - expiryOf(b, req)! || a.seq - b.seq);
-  }
-  const ranked = (await tx.scan(scope, { state: req.state, order: { by: 'finishedAt', dir: 'desc' } })).filter((r) => named(r, req) && r.deadLetter === null && r.uniqueWhile !== 'retained');
-  return ranked.slice(req.keepLast).filter((r) => now - r.finishedAt! >= (req.olderThanMs ?? 0)).reverse();
+/** The jobs a retention `clean` matches, in the order it deletes them: the first `limit + 1`, enough to know if any remain. */
+export async function retentionMatches(tx: Tx, scope: Scope, req: CleanRequest, history: readonly JobRecord[], now: number): Promise<JobRecord[]> {
+  const { state, keepLast, olderThanMs, name, excludeNames } = req;
+  const scan: RetentionScan = {
+    state: state as RetentionScan['state'], now, limit: req.limit + 1, ...(keepLast !== undefined && { keepLast }),
+    ...(olderThanMs !== undefined && { olderThanMs }), ...(name !== undefined && { name }), ...(excludeNames !== undefined && { excludeNames }),
+  };
+  const live = await tx.retention(scope, scan);
+  // WHY: a superseded record (`id#seq`) expires by the same rule as a live one but is never counted; a superseded dead
+  // letter is a dead letter still and never expires here.
+  const old = keepLast === undefined ? history.filter((r) => r.deadLetter === null) : [];
+  return old.length > 0 ? matchRetention([...live, ...old], scan) : live;
 }

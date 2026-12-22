@@ -1,5 +1,17 @@
 # @sureq/store-builder
 
+## 1.2.0 - Unreleased
+
+**Added**
+- `StoreTx.countJobs(scope, scan)`, optional: how many jobs match a scan. Core asks for counts after every finished
+  job, and a backend without it answers by reading every job of the queue, which limits a worker to tens of jobs a
+  second on a queue of a few thousand. A backend without `countJobs` works as before.
+- `StoreTx.scanRetention(scope, scan)` and the type `RetentionScan`, optional: the finished jobs a retention pass may
+  delete. A backend without it works as before, and reads every finished job of the state for each page.
+
+**Fixed**
+- The README's links to the guide pages.
+
 ## 1.1.0 - 2026-12-22
 
 **Added**

@@ -1,5 +1,5 @@
 import type { JobRecord } from '@sureq/core';
-import type { JobScan } from './types.js';
+import type { JobScan, RetentionScan } from './types.js';
 
 /**
  * The reference semantics of `scanJobs`: the records that match every filter of `scan`, ordered (by default `seq`
@@ -33,4 +33,33 @@ export function matchJobs(records: readonly JobRecord[], scan: JobScan): JobReco
   }
   const start = f.offset ?? 0;
   return hits.slice(start, f.limit === undefined ? undefined : start + f.limit).map((rec) => structuredClone(rec));
+}
+
+/** The `name` / `excludeNames` filter; an unnamed job is never excluded. */
+export const named = (rec: JobRecord, f: { name?: string | null; excludeNames?: readonly string[] }): boolean =>
+  (f.name === undefined || rec.name === f.name) && !(rec.name !== null && f.excludeNames?.includes(rec.name));
+
+/**
+ * The reference semantics of `scanRetention`.
+ * WHY: by expiry, `olderThanMs` takes a record a previous-release pod finished (no `retainUntil`, no own `keep`).
+ * WHY: a count never counts a dead letter or a `retained` job (their ids or their `deadLetter.keep` decide).
+ */
+export function matchRetention(records: readonly JobRecord[], scan: RetentionScan): JobRecord[] {
+  const { now, keepLast, olderThanMs } = scan;
+  const countable = (r: JobRecord): boolean => r.deadLetter === null && r.uniqueWhile !== 'retained' && named(r, scan);
+  const finished = records.filter((r) => r.state === scan.state);
+  if (keepLast !== undefined) {
+    return finished
+      .filter(countable)
+      .sort((a, b) => b.finishedAt! - a.finishedAt! || b.seq - a.seq)
+      .slice(keepLast)
+      .filter((r) => r.finishedAt! + (olderThanMs ?? 0) <= now)
+      .reverse()
+      .slice(0, scan.limit);
+  }
+  const expiry = (r: JobRecord): number => r.retainUntil ?? (olderThanMs !== undefined && r.keep === null && countable(r) ? r.finishedAt! + olderThanMs : Infinity);
+  return finished
+    .filter((r) => expiry(r) <= now)
+    .sort((a, b) => expiry(a) - expiry(b) || a.seq - b.seq)
+    .slice(0, scan.limit);
 }

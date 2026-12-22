@@ -49,6 +49,21 @@ describe('createStore', () => {
     expect(createStore(half).subscribe).toBeUndefined();
   });
 
+  it('builder: counts and stats use countJobs when the backend has it, and answer the same as by scanning', async () => {
+    const answers = [];
+    for (const count of [false, true]) {
+      const store = await opened(new MapBackend({ count, clock: () => 1000 }));
+      await store.add(s, [job('dead'), job('gone')]);
+      for (const { id, token } of (await store.claim(s, { workerId: 'w', claimId: 'c', limit: 2, leaseMs: 1000 })).jobs) await store.fail(s, { id, token, error: '{}' });
+      // a re-added id moves its dead letter to history, where it still counts as one
+      await store.add(s, [job('dead'), job('later', { delayMs: 50 })]);
+      answers.push([{ ...(await store.counts(s)) }, await store.stats(s, {})]);
+    }
+    expect(answers[1]).toEqual(answers[0]);
+    expect(answers[1]![0]).toMatchObject({ waiting: 1, delayed: 1, failed: 1 });
+    expect(answers[1]![1]).toMatchObject({ deadLetters: 2 });
+  });
+
   it('builder: a call that throws after writing leaves no write behind and rethrows the store error', async () => {
     const store = await opened(new MapBackend());
     const outcomes = await store.add(s, [job('a'), job('a', { onDuplicate: 'reject' })], { atomic: true });

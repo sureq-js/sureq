@@ -4,8 +4,8 @@
 import type { JobRecord, JobState, ScheduleRecord, Scope, StoredAttempt, StoreMeta, WorkerRecord } from '@sureq/core';
 import { decodeBody, decodeJob, encodeBody, encodeJob } from './codec.js';
 import { compareKeys } from './keys.js';
-import { matchJobs } from './match.js';
-import type { JobScan, SideAddress, SideKind, StoreTx } from './types.js';
+import { matchJobs, matchRetention } from './match.js';
+import type { JobScan, RetentionScan, SideAddress, SideKind, StoreTx } from './types.js';
 
 /** The last finalising write of a job that was deleted; a repeated write still gets its answer. */
 export interface Tombstone {
@@ -48,6 +48,10 @@ export interface RuleTx {
   put(scope: Scope, rec: JobRecord): Promise<void>;
   delete(scope: Scope, id: string): Promise<void>;
   scan(scope: Scope, filter: ScanFilter): Promise<JobRecord[]>;
+  /** How many jobs match, by the backend's `countJobs` or else the length of a scan; history records are not counted. */
+  count(scope: Scope, filter: JobScan): Promise<number>;
+  /** The finished jobs a retention `clean` may delete, by the backend's `scanRetention` or else from a scan of the state; no history records. */
+  retention(scope: Scope, scan: RetentionScan): Promise<JobRecord[]>;
   nextSeq(scope: Scope): Promise<number>;
   lowSeq(scope: Scope): Promise<number>;
   nextToken(scope: Scope): Promise<number>;
@@ -125,6 +129,9 @@ export function facade(tx: StoreTx): RuleTx {
       const { offset: _offset, limit: _limit, ...unpaged } = scan;
       return matchJobs([...(await tx.scanJobs(scope, unpaged)), ...matchJobs(await history(scope), unpaged)], scan);
     },
+    count: async (scope, scan) => (tx.countJobs ? tx.countJobs(scope, scan) : (await tx.scanJobs(scope, scan)).length),
+    retention: async (scope, scan) =>
+      (tx.scanRetention ? await tx.scanRetention(scope, scan) : matchRetention(await tx.scanJobs(scope, { state: scan.state }), scan)).map((rec) => structuredClone(rec)),
     nextSeq: (scope) => tx.nextCounter(scope, 'seq'),
     lowSeq: (scope) => tx.nextCounter(scope, 'low'),
     nextToken: (scope) => tx.nextCounter(scope, 'token'),

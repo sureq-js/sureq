@@ -51,7 +51,8 @@ function run(variant: Variant): () => Promise<ConformanceReport> {
         data,
         ...(ctx.clock && { clock: () => ctx.clock!.now() }),
         capabilities: { durable: true, ...(variant === 'shared' && { shared: true }) },
-        ...(variant === 'notify' && { notify: true }),
+        // notify also runs with the optional countJobs; the other variants count by scanning.
+        ...(variant === 'notify' && { notify: true, count: true }),
         // rerun: every transaction runs fn twice and throws the first run away. Both runs see the same data, so this
         // proves a thrown-away run leaves no trace; create-store.test.ts covers a rerun that sees different data.
         ...(variant === 'rerun' && { rerun: true }),

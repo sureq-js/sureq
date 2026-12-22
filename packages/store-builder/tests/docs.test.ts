@@ -83,7 +83,7 @@ describe('docs', () => {
   it('docs: the page lists every StoreTx operation', () => {
     const page = text(files.page);
     const members = interfaceMembers(join(here, '../src/types.ts'), 'StoreTx');
-    expect(members).toHaveLength(10);
+    expect(members).toHaveLength(12); // ten required ones and the optional countJobs and scanRetention
     for (const name of members) expect(page, name).toContain(`\`${name}\``);
   });
 

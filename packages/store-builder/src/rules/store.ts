@@ -543,12 +543,12 @@ export class BuiltStore implements Store {
   /*
    * SUREQ-CONTRACT: counts
    * WHY: jobs per state; a delayed job that is due already counts as waiting. `blocked` is every waiting job while the queue is paused.
-   * WHY: StoreTx has no count, so this reads every job of the queue on each call (see statsTx in admin.ts).
+   * WHY: core asks for this after every finished job; a backend without `countJobs` reads every job of the queue each time.
    */
   async counts(scope: Scope): Promise<JobCounts> {
     return this.#run('counts', scope, async (tx) => {
       const counts = {} as Record<JobState, number>;
-      for (const s of STATES) counts[s] = (await tx.scan(scope, { state: s })).length;
+      for (const s of STATES) counts[s] = await tx.count(scope, { state: s });
       return { ...counts, blocked: (await tx.getFlag(scope, 'paused')) ? counts.waiting : 0 };
     });
   }
