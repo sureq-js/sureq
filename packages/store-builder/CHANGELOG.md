@@ -1,6 +1,6 @@
 # @sureq/store-builder
 
-## 1.1.0 - unreleased
+## 1.1.0 - 2026-12-22
 
 **Added**
 - `compareKeys(a, b)`: compares keys by code point, for a backend that sorts side records in JavaScript.
@@ -10,7 +10,7 @@
   strings, which put a key with a character above U+FFFF before one from U+E000 to U+FFFF. A backend's `scanRecords`
   must order keys by code point too: `COLLATE "C"` in SQL, `compareKeys` in JavaScript.
 
-## 1.0.0 - unreleased
+## 1.0.0 - 2026-12-14
 
 First release of the store builder.
 

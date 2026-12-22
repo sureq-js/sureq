@@ -1,6 +1,6 @@
 # @sureq/postgres
 
-## 1.0.1 - unreleased
+## 1.0.1 - 2026-12-22
 
 **Fixed**
 - A sweep no longer misses an expired job whose row another write holds for a while. The sweep skips held rows and
