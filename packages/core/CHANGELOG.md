@@ -10,6 +10,9 @@ The store contract is frozen at `contractVersion` 1: within 1.x it only gains wh
 - Retention by count keeps up with a busy queue. A cleanup pass deleted one page (500 jobs) per count, so a worker that
   completed more than about 8 jobs a second on the default settings left finished jobs piling up without limit. A pass
   now deletes up to 10 pages per count, as it did for ages, and goes on at the next sweep when more are left.
+- A batch worker no longer strands a job that was cancelled, added again under the same id and claimed again while its
+  batch was still forming. When it was the batch's only job, the job stayed active with its lease renewed and its handler
+  never ran.
 
 ## 1.2.0 - 2026-12-22
 

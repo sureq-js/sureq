@@ -300,4 +300,20 @@ describe('one job lost or cancelled in a batch', () => {
     expect(await r.h.raw.get(r.s.scope, 'j2')).toMatchObject({ state: 'cancelled', crashCount: 0 });
     r.g.open();
   });
+
+  it('batch: a job cancelled, added again and claimed again while its batch forms still runs', async () => {
+    const s = batchSetup();
+    const seen: unknown[] = [];
+    await s.q.add({ v: 'old' }, { id: 'x' });
+    s.run({ batchSize: 10, batchDelay: '3s' }, async (batch) => void seen.push(...batch.jobs.map((j) => j.data)));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(await s.inner.get(s.scope, 'x')).toMatchObject({ state: 'active' });
+    // from another pod, so this one learns of it only when it claims the new job
+    const pod = s.other();
+    await pod.cancel('x');
+    await pod.add({ v: 'new' }, { id: 'x' });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(seen).toEqual([{ v: 'new' }]);
+    expect(await s.inner.get(s.scope, 'x')).toMatchObject({ state: 'completed' });
+  });
 });

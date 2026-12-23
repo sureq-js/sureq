@@ -227,10 +227,11 @@ export class BatchSlot implements Slot {
     const token = rec.lease!.token;
     const abort = new AbortController();
     const entry: Entry = { rec, token, abort };
-    this.#host.keeper.track(rec, abort, claim);
+    // before track: when this batch still holds an older claim of the same id, track aborts it, and that must not empty the batch
     this.#entries.set(rec.id, entry);
+    this.#host.keeper.track(rec, abort, claim);
     abort.signal.addEventListener('abort', () => this.#aborted(entry), { once: true });
-    if (this.#entries.size === 1) this.#maxWait = platform.setTimer(() => void this.close(), this.#setup.maxWaitMs);
+    this.#maxWait ??= platform.setTimer(() => void this.close(), this.#setup.maxWaitMs);
   }
 
   afterClaim(added: number): void {
@@ -323,7 +324,7 @@ export class BatchSlot implements Slot {
   }
 
   #drop(entry: Entry): void {
-    this.#entries.delete(entry.rec.id);
+    if (this.#entries.get(entry.rec.id) === entry) this.#entries.delete(entry.rec.id);
     this.#host.keeper.untrack(entry.rec.id, entry.token);
   }
 
