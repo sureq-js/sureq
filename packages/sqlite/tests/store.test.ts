@@ -7,6 +7,7 @@ import { createStore, matchJobs, type JobScan } from '@sureq/store-builder';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { sqliteBackend } from '../src/backend.js';
 import { createSqliteStore } from '../src/index.js';
+import { operations } from '../src/operations.js';
 
 const s: Scope = { namespace: 'ns', queue: 'q' };
 const job = (id: string, over: Partial<NewJob> = {}): NewJob => ({ id, data: '1', formatVersion: 1, maxAttempts: 1, ...over });
@@ -193,6 +194,23 @@ describe('scans', () => {
     ] as const) {
       expect(plan(sql)).toContain(index);
       expect(plan(sql)).not.toMatch(/SCAN|TEMP B-TREE/);
+    }
+  });
+
+  it('sqlite: a claim, oldest or newest first, is read from an index without a sort, also during a backlog of due jobs', async () => {
+    const path = tempFile();
+    await opened(path);
+    const db = raw(path);
+    const texts: string[] = [];
+    const tx = operations({ prepare: (text: string) => (texts.push(text), db.prepare(text)) } as unknown as Database.Database, () => 0);
+    for (const dir of ['fifo', 'lifo'] as const) {
+      await tx.scanJobs(s, { state: 'waiting', order: { by: 'queue', dir }, limit: 1 });
+      await tx.scanJobs(s, { state: 'delayed', runAtAtMost: 5, order: { by: 'queue', dir }, limit: 1 });
+    }
+    expect(texts).toHaveLength(4);
+    for (const text of texts) {
+      const plan = db.prepare(`EXPLAIN QUERY PLAN ${text}`).all(text.split('?').slice(1).map(() => 1)) as Array<{ detail: string }>;
+      expect(plan.map((r) => r.detail).join('\n'), text).toMatch(/^SEARCH sureq_jobs USING INDEX sureq_jobs_claim\w* \(namespace=\? AND queue=\? AND state=\?\)$/);
     }
   });
 });

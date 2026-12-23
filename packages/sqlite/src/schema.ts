@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS sureq_jobs (
 );
 -- run_at is last so that a claim during a backlog of due delayed jobs passes the ones not due yet without reading them
 CREATE INDEX IF NOT EXISTS sureq_jobs_claim ON sureq_jobs (namespace, queue, state, priority DESC, seq, run_at);
+CREATE INDEX IF NOT EXISTS sureq_jobs_claim_lifo ON sureq_jobs (namespace, queue, state, priority DESC, seq DESC, run_at);
 CREATE INDEX IF NOT EXISTS sureq_jobs_due ON sureq_jobs (namespace, queue, state, run_at, seq);
 CREATE INDEX IF NOT EXISTS sureq_jobs_lease ON sureq_jobs (namespace, queue, lease_expires_at) WHERE lease_expires_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS sureq_jobs_singleton ON sureq_jobs (namespace, queue, singleton_key) WHERE singleton_held = 1;
