@@ -44,7 +44,7 @@ The store creates its tables when it opens, so there is no migration step. All i
 | Option | Default | What it does |
 |---|---|---|
 | `path` | | The database file, on a local disk. It is created when missing; its directory must exist. `:memory:` is refused: use [MemoryStore](../03-reference/10-memory-store.md). |
-| `busyTimeoutMs` | `5000` | How long a call waits while another process writes to the file, before it fails with a retryable `StoreError`. |
+| `busyTimeoutMs` | `5000` | How long a call that writes waits while another process writes to the file, before it fails with a retryable `StoreError`. |
 
 ## Several processes on one machine
 

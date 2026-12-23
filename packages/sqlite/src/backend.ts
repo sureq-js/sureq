@@ -19,15 +19,26 @@ export interface BackendOptions {
   clock?: () => number;
 }
 
+/** Takes the file's write lock at once: a lock taken at the first write could fail halfway through. */
+const WRITE = 'BEGIN IMMEDIATE';
+/** A plain BEGIN waits for the first query to fix what the transaction sees; this fixes it at once, before the clock is read. */
+const READ = 'BEGIN; SELECT version FROM sureq_schema';
+
 const scopeKey = (s: Scope): string => JSON.stringify([s.namespace, s.queue]);
 const refuse = (message: string): StoreError => new StoreError(message, { operation: 'open', retryable: false, outcomeUnknown: false });
 
-/** One connection to the file. SQLite has one writer at a time, so every transaction takes the file's write lock up front. */
+/**
+ * Two connections to the file. SQLite has one writer at a time, so every transaction that may write takes the file's write
+ * lock up front; reads run on a connection of their own, which in WAL mode never waits for a writer.
+ */
 export function sqliteBackend({ path, busyTimeoutMs, clock }: BackendOptions): StoreBackend {
   let db: Database.Database;
+  let reader: Database.Database;
   let tx: StoreTx;
-  /** The end of this connection's queue of transactions: it can have only one open at a time. */
+  let readerTx: StoreTx;
+  /** The end of each connection's queue of transactions: it can have only one open at a time. */
   let tail: Promise<unknown> = Promise.resolve();
+  let readerTail: Promise<unknown> = Promise.resolve();
   let last = 0;
   const wakers = new Map<string, Set<() => void>>();
   let watch: NodeJS.Timeout | undefined;
@@ -49,17 +60,21 @@ export function sqliteBackend({ path, busyTimeoutMs, clock }: BackendOptions): S
     }
   };
 
-  const transaction = async <T>(operation: string, fn: () => Promise<T>): Promise<T> => {
+  const transaction = async <T>(on: Database.Database, begin: string, operation: string, fn: () => Promise<T>): Promise<T> => {
     let committing = false;
     try {
-      await locking(() => db.exec('BEGIN IMMEDIATE'));
+      await locking(() => {
+        // a try whose BEGIN went through and whose query was busy left its transaction open
+        if (on.inTransaction) on.exec('ROLLBACK');
+        on.exec(begin);
+      });
       const result = await fn();
       committing = true;
-      db.exec('COMMIT');
+      on.exec('COMMIT');
       return result;
     } catch (err) {
       // SQLite has already rolled back after some errors, such as a full disk
-      if (db.inTransaction) db.exec('ROLLBACK');
+      if (on.inTransaction) on.exec('ROLLBACK');
       throw mapError(err, operation, committing);
     }
   };
@@ -98,17 +113,20 @@ export function sqliteBackend({ path, busyTimeoutMs, clock }: BackendOptions): S
         if (mode !== 'wal') throw refuse(`The database file cannot use WAL mode (it stays in "${String(mode)}"); keep it on a local disk`);
         // every commit is on disk before the call that made it resolves
         db.pragma('synchronous = FULL');
-        await transaction('open', async () => {
+        await transaction(db, WRITE, 'open', async () => {
           db.exec(SCHEMA);
           const { version } = db.prepare('SELECT version FROM sureq_schema').get() as { version: number };
           if (version > SCHEMA_VERSION) throw new StoreFormatError({ reason: 'too-new', found: version, supported: SCHEMA_VERSION, recordKind: 'schema' });
         });
         // the host's clock read by SQLite, the same one for every process that shares the file
         const wall = db.prepare("SELECT CAST(unixepoch('subsec') * 1000 AS INTEGER)").pluck();
-        tx = operations(db, () => {
-          const now = clock ? clock() : (wall.get() as number);
-          return (last = last > now && last - now <= MAX_HOLD_MS ? last : now);
-        });
+        const now = (): number => {
+          const at = clock ? clock() : (wall.get() as number);
+          return (last = last > at && last - at <= MAX_HOLD_MS ? last : at);
+        };
+        reader = new Database(file, { readonly: true, timeout: 0 });
+        tx = operations(db, now);
+        readerTx = operations(reader, now);
       } catch (err) {
         opened?.close();
         throw mapError(err, 'open');
@@ -116,13 +134,20 @@ export function sqliteBackend({ path, busyTimeoutMs, clock }: BackendOptions): S
     },
     close: async () => {
       stopWatch();
+      // first, so that the last connection to close is one that can write and tidies up the WAL files
+      reader.close();
       db.close();
     },
     transact: (lock, fn) => {
       // a call that reads only the clock needs no lock
       if (lock.namespace === '') return fn(tx);
-      const run = tail.then(() => transaction('transaction', () => fn(tx)));
+      const run = tail.then(() => transaction(db, WRITE, 'transaction', () => fn(tx)));
       tail = run.catch(() => {});
+      return run;
+    },
+    read: (_lock, fn) => {
+      const run = readerTail.then(() => transaction(reader, READ, 'read', () => fn(readerTx)));
+      readerTail = run.catch(() => {});
       return run;
     },
     subscribe: async (scope, onWake) => {

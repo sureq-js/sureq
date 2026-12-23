@@ -138,6 +138,36 @@ describe('createStore', () => {
     }
   });
 
+  it('builder: with a read function, the read calls use it, write nothing and answer as they do through transact', async () => {
+    let t = 1000;
+    const data = newMapData();
+    const plain = new MapBackend({ data, clock: () => t });
+    const locks: string[] = [];
+    let reads = 0;
+    const refuse = (): never => {
+      throw new Error('a read wrote');
+    };
+    const readable: StoreBackend = {
+      open: () => plain.open(), close: () => plain.close(),
+      transact: (lock, fn) => (locks.push(lock.queue ?? ''), plain.transact(lock, fn)),
+      read: (lock, fn) => (reads++, plain.transact(lock, (tx) => fn({ ...tx, putJob: refuse, deleteJob: refuse, nextCounter: refuse, putRecord: refuse, deleteRecord: refuse }))),
+    };
+    const store = await opened(readable);
+    await store.add(s, [job('a'), job('due', { runAt: 2000 }), job('later', { runAt: 9000 })]);
+    t = 3000;
+    locks.length = 0;
+    const calls = (on: Store): Array<Promise<unknown>> => [
+      on.get(s, 'due'), on.counts(s), on.stats(s, {}), on.isPaused(s), on.getAttempts(s, { id: 'a' }), on.getSchedule(s, { key: 'k' }),
+      on.listSchedules(s, { limit: 5 }), on.listDueSchedules(s, { limit: 5 }),
+      ...(['waiting', 'delayed'] as const).map((state) => on.list(s, { state, offset: 0, limit: 5, order: 'asc' })),
+    ];
+    const answers = await Promise.all(calls(store));
+    expect(answers[0]).toMatchObject({ state: 'waiting', rev: 1 });
+    expect(answers[1]).toMatchObject({ waiting: 2, delayed: 1 });
+    expect([reads, locks]).toEqual([answers.length, []]);
+    expect(await Promise.all(calls(await opened(new MapBackend({ data, clock: () => t }))))).toEqual(answers);
+  });
+
   it('builder: a call that throws after writing leaves no write behind and rethrows the store error', async () => {
     const store = await opened(new MapBackend());
     const outcomes = await store.add(s, [job('a'), job('a', { onDuplicate: 'reject' })], { atomic: true });

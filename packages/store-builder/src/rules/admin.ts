@@ -78,7 +78,7 @@ export async function cleanTx(tx: Tx, scope: Scope, req: CleanRequest, now: numb
 
 /** Counts, the oldest claimable waiting `runAt` and the dead-letter count, all from the transaction `tx`. */
 export async function statsTx(tx: Tx, scope: Scope, now: number): Promise<StatsResult> {
-  // WHY: stats runs under the queue lock on every sweeper, alert and metrics read, so a backend's `countJobs` matters here:
+  // WHY: stats runs, under the queue lock when the backend has no `read`, on every sweeper, alert and metrics read, so a backend's `countJobs` matters here:
   // without it these counts read every job of the queue, dead letters included.
   const counts = {} as Record<JobState, number>;
   for (const s of STATES) counts[s] = await tx.count(scope, { state: s });

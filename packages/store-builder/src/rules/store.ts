@@ -40,6 +40,8 @@ const MAX_LIST_LIMIT = 1000;
 const PROMOTE_LIMIT = 200;
 /** The writes an obliterating queue refuses (renew only when it starts a held job). */
 const MARKED = new Set(['add', 'claim', 'sweep', 'redrive', 'setProgress', 'fireSchedule', 'putSchedule']);
+/** The calls that only read; they run in the backend's `read` when it has one. */
+const READS = new Set(['get', 'list', 'counts', 'stats', 'isPaused', 'getAttempts', 'getSchedule', 'listSchedules', 'listDueSchedules']);
 const isFinished = (s: JobState): boolean => s === 'completed' || s === 'failed' || s === 'cancelled';
 
 /** An atomic add that met a rejected duplicate throws this to roll the whole transaction back. */
@@ -639,7 +641,18 @@ export class BuiltStore implements Store {
   async #run<T>(op: string, scope: Scope, body: (tx: Tx, now: number) => Promise<T>): Promise<T> {
     this.#ready(op);
     check(op, 'scope', scope, SCOPE, ['namespace', 'queue']);
-    return this.#track(this.#backend.transact({ namespace: scope.namespace, queue: scope.queue }, async (stx) => {
+    const lock = { namespace: scope.namespace, queue: scope.queue };
+    if (this.#backend.read && READS.has(op)) {
+      return this.#track(this.#backend.read(lock, async (stx) => {
+        this.#ready(op);
+        const tx = facade(stx);
+        const now = await tx.now();
+        // WHY: a read moves nothing, so the due jobs only read as waiting; most of the time there are none.
+        const due = await tx.scan(scope, { state: 'delayed', runAtAtMost: now, order: { by: 'runAt', dir: 'asc' }, limit: 1 });
+        return body(due.length === 0 ? tx : dueAsWaiting(tx, now), now);
+      }));
+    }
+    return this.#track(this.#backend.transact(lock, async (stx) => {
       // WHY: a call queued before close must not be served after it.
       this.#ready(op);
       const tx = facade(stx);

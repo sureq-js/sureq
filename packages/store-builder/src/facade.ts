@@ -5,7 +5,7 @@ import type { JobRecord, JobState, ScheduleRecord, Scope, StoredAttempt, StoreMe
 import { decodeBody, decodeJob, encodeBody, encodeJob } from './codec.js';
 import { compareKeys } from './keys.js';
 import { matchJobs, matchRetention } from './match.js';
-import type { JobScan, RetentionScan, SideAddress, SideKind, StoreTx } from './types.js';
+import type { JobScan, RetentionScan, SideAddress, SideKind, StoreBackend, StoreTx, TxLock } from './types.js';
 
 /** The last finalising write of a job that was deleted; a repeated write still gets its answer. */
 export interface Tombstone {
@@ -86,8 +86,12 @@ export interface RuleTx {
   scanWorkers(namespace: string): Promise<WorkerRecord[]>;
 }
 
+/** One transaction for a call that only reads: the backend's `read`, or else `transact`. */
+export const readTx = <T>(backend: StoreBackend, lock: TxLock, fn: (tx: StoreTx) => Promise<T>): Promise<T> =>
+  backend.read ? backend.read(lock, fn) : backend.transact(lock, fn);
+
 /**
- * `tx` while more delayed jobs are due than one call moves to waiting: the due ones still stored as delayed read as
+ * `tx` while delayed jobs are due that the call does not move to waiting (it only reads, or they are too many): the due ones still stored as delayed read as
  * waiting, so a rule sees the same states either way.
  */
 export function dueAsWaiting(tx: RuleTx, now: number): RuleTx {

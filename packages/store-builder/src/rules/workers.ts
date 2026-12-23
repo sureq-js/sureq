@@ -4,8 +4,8 @@
 // Same rules as store.ts: each function checks its request first, then returns the body store.ts runs inside
 // its one transaction with the one clock read.
 import type { HeartbeatWorkerRequest, ListWorkersResult, NamespaceScope, RegisterWorkerRequest, RegisterWorkerResult } from '@sureq/core';
-import { facade, type RuleTx as Tx } from '../facade.js';
-import type { StoreBackend } from '../types.js';
+import { facade, readTx, type RuleTx as Tx } from '../facade.js';
+import type { StoreBackend, StoreTx } from '../types.js';
 import { bool, check, idOf, int, isObj, oneOf, str, text } from './check.js';
 
 type Body<T> = (tx: Tx, now: number) => Promise<T>;
@@ -27,12 +27,14 @@ const HEARTBEAT = { workerId: name, activeJobs: int(0), concurrency: int(1), sta
 export function inNamespace<T>(backend: StoreBackend, ready: () => void, op: string, ns: NamespaceScope, body: Body<T>): Promise<T> {
   ready();
   check(op, 'scope', ns, { namespace: text }, ['namespace']);
-  // WHY: a call queued before close must not be served after it.
-  return backend.transact({ namespace: ns.namespace, queue: null }, async (stx) => {
+  const run = async (stx: StoreTx): Promise<T> => {
+    // WHY: a call queued before close must not be served after it.
     ready();
     const tx = facade(stx);
     return body(tx, await tx.now());
-  });
+  };
+  const lock = { namespace: ns.namespace, queue: null };
+  return op === 'listWorkers' ? readTx(backend, lock, run) : backend.transact(lock, run);
 }
 
 /*

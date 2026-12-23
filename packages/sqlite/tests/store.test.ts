@@ -216,6 +216,31 @@ describe('scans', () => {
 });
 
 describe('locking', () => {
+  it('sqlite: reads answer while another process writes, from what is committed and with the due jobs as waiting', async () => {
+    const path = tempFile();
+    let t = 1000;
+    const store = await opened(path, { busyTimeoutMs: 200, clock: () => t });
+    await store.add(s, [job('a'), job('b', { runAt: 2000 }), job('c', { runAt: 9000 })]);
+    const other = raw(path);
+    other.exec("BEGIN IMMEDIATE; UPDATE sureq_jobs SET state = 'cancelled' WHERE id = 'a'");
+    t = 3000;
+    expect(await store.get(s, 'b')).toMatchObject({ id: 'b', state: 'waiting', rev: 1 });
+    expect(await store.counts(s)).toMatchObject({ waiting: 2, delayed: 1, cancelled: 0 });
+    expect((await store.list(s, { state: 'waiting', offset: 0, limit: 10, order: 'asc' })).map((r) => r.id)).toEqual(['a', 'b']);
+    expect(await store.stats(s, {})).toMatchObject({ counts: { waiting: 2, delayed: 1 }, deadLetters: 0 });
+    expect(await store.isPaused(s)).toBe(false);
+    expect((await store.getAttempts(s, { id: 'a' })).attempts).toEqual([]);
+    expect(await store.getSchedule(s, { key: 'k' })).toBeNull();
+    expect((await store.listSchedules(s, { limit: 10 })).schedules).toEqual([]);
+    // a write still waits its turn
+    await expect(store.setPaused(s, true)).rejects.toMatchObject({ retryable: true });
+    other.exec('COMMIT');
+    expect(await store.counts(s)).toMatchObject({ waiting: 1, delayed: 1, cancelled: 1 });
+    // many reads at once share the one reading connection, and see the write before them
+    await store.setPaused(s, true);
+    expect(await Promise.all(Array.from({ length: 20 }, () => store.isPaused(s)))).toEqual(Array(20).fill(true));
+  });
+
   it('sqlite: a call waits for another writer without blocking the event loop, then goes through', async () => {
     const path = tempFile();
     const store = await opened(path);

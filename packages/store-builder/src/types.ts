@@ -237,6 +237,13 @@ export interface StoreBackend {
    * raised by a `StoreTx` call may be retried like a failed commit.
    */
   transact<T>(lock: TxLock, fn: (tx: StoreTx) => Promise<T>): Promise<T>;
+  /**
+   * Run `fn`, which only reads, without waiting for transactions under `lock`. Optional: give it when a writer makes
+   * readers wait, as an exclusive lock does; without it the calls that only read run in `transact`. All reads of one
+   * `fn` see the same committed state, and that state holds every write whose `transact` resolved before this call: SQL a
+   * read-only `REPEATABLE READ` transaction on the primary, without the lock. `fn` may be called more than once.
+   */
+  read?<T>(lock: TxLock, fn: (tx: StoreTx) => Promise<T>): Promise<T>;
   /** Call `onWake` when another process notifies the scope; resolves to an unsubscribe function. */
   subscribe?(scope: Scope, onWake: () => void): Promise<() => Promise<void>>;
   /** Wake the scope's subscribers in every process. */

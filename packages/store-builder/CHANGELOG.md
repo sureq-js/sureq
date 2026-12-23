@@ -8,6 +8,9 @@
   second on a queue of a few thousand. A backend without `countJobs` works as before.
 - `StoreTx.scanRetention(scope, scan)` and the type `RetentionScan`, optional: the finished jobs a retention pass may
   delete. A backend without it works as before, and reads every finished job of the state for each page.
+- `StoreBackend.read(lock, fn)`, optional: runs the calls that only read (`get`, `list`, `counts`, `stats`, `isPaused`,
+  attempts, schedules, workers) without the queue's lock, so they do not wait for writers. A backend without it works
+  as before.
 
 **Fixed**
 - The README's links to the guide pages.

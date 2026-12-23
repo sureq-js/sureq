@@ -11,7 +11,8 @@ Use `createStore` for any database with transactions that can read and then writ
 - The cost: one transaction runs at a time per queue, and every call is a read and then a write. A hand-tuned store with single-statement claims is faster.
 - Give your `StoreTx` the optional [`countJobs`](#counting-jobs). Core asks for counts after every finished job, and without it every answer reads every job in the queue, so a worker slows to tens of jobs a second on a queue of a few thousand.
 - Give it the optional [`scanRetention`](#finding-the-jobs-to-clean) too. Workers run a [retention](../03-reference/01-queue.md#retention) pass once a minute, in pages, and without it every page reads every finished job of its state.
-- Every call also turns up to 200 due delayed jobs of its queue into waiting jobs, in its own transaction. When more are due, the rest already count, list and can be claimed as waiting, and later calls move them. While that lasts, each call does this extra work.
+- If writers make readers wait in your database, as a lock per queue does, give the backend the optional [`read`](#reads-that-do-not-wait), so status pages and health checks do not queue behind workers.
+- Every call (with `read`, every call that writes) also turns up to 200 due delayed jobs of its queue into waiting jobs, in its own transaction. When more are due, the rest already count, list and can be claimed as waiting, and later calls move them. While that lasts, each call does this extra work.
 - Expired tombstones are deleted only by `clean`, at most `limit` per call.
 - For a key-value database with transactions over several keys, such as FoundationDB, Deno KV, etcd or Redis with `WATCH`, see [Using a key-value database](07-key-value-store.md).
 
@@ -259,6 +260,14 @@ The SQL on this page is Postgres. A MySQL backend needs these changes:
 3. **Strong reads.** A read sees every committed write and the transaction's own earlier writes. Read from the primary, never from a replica.
 4. **The database clock in `now`.** Read the database's own clock, never this process's. In Postgres use `clock_timestamp()`, not `now()`: `now()` is the time the transaction began, which can be before it got the lock, so it can go backwards from one call to the next. If your database clock can step back, keep the last value in a row and return the larger one. Keep one such row per lock: one row shared by every queue makes all their transactions conflict on it. If your database has no clock, see [The clock](07-key-value-store.md#the-clock).
 5. **Durable commits**, if you declare `durable`: a commit is on disk before `transact` resolves (Postgres with `synchronous_commit` on).
+
+### Reads that do not wait
+
+Without more, every call runs in `transact`, so a `get` waits for the claim before it. `read(lock, fn)` is an optional function of the backend, beside `transact`. The builder runs the calls that only read in it: `get`, `list`, `counts`, `stats`, `isPaused`, and the reads of attempts, schedules and workers.
+
+- Do not take the lock. `fn` never writes, so a read-only transaction is safest.
+- All reads of one `fn` must see the same committed state, with every write whose `transact` resolved before the call. In Postgres, use `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY` on the primary.
+- These calls then leave due delayed jobs stored as delayed, and show them as waiting. The next writing call moves them.
 
 ## Starting with matchJobs
 

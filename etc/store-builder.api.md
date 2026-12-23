@@ -134,6 +134,7 @@ export interface StoreBackend {
     close(): Promise<void>;
     notify?(scope: Scope): Promise<void>;
     open(): Promise<void>;
+    read?<T>(lock: TxLock, fn: (tx: StoreTx) => Promise<T>): Promise<T>;
     subscribe?(scope: Scope, onWake: () => void): Promise<() => Promise<void>>;
     transact<T>(lock: TxLock, fn: (tx: StoreTx) => Promise<T>): Promise<T>;
 }
