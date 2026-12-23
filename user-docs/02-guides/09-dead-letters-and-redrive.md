@@ -68,7 +68,7 @@ completed 1 smtp down
 
 - A dead letter is a `failed` job with `job.deadLetter` set. Its `reason` says why it failed for good: here `exhausted`, because both attempts were used up.
 - `deadLettered` fires right after `failed`, once per job.
-- `getDeadLetters` lists the oldest first, a page at a time. `countDeadLetters` counts them. Both take a `reason` filter.
+- `getDeadLetters` lists the oldest first, a page at a time. `countDeadLetters` counts them. Both take a `reason` filter. Count each reason to see which problem to fix first.
 - `redriveAll` moves every dead letter back to `waiting`. It resets the attempt count by default, so each job gets its full `maxAttempts` again.
 - A redriven job keeps its id and its history. `redriveCount` goes up by one, and `lastError` keeps the error from before the redrive.
 

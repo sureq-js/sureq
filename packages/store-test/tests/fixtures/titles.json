@@ -253,6 +253,7 @@
   "contract: a request field set to undefined counts as absent",
   "dedup: add refuses an id that ends in # and digits",
   "history: cancel without history closes the open record and adds none",
+  "dlq: stats counts dead letters per reason, superseded ones too, when the store has that total",
   "dlq: a superseded dead letter stays a dead letter until it is removed",
   "meta: a paused claim reports blocked only for jobs within maxFormat",
   "workers: cleanup judges each record by its own heartbeat interval",

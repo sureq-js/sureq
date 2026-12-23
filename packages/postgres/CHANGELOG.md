@@ -7,6 +7,8 @@
   newest N of them, apart from the newest N jobs. Before, only an age deleted them, so with the default `completed` count
   the table grew by one row for every run of a reused id. The first passes after the upgrade delete what has piled up, a
   few thousand records per pass. Dead letters stay, as before.
+- `stats` also counts dead letters per reason, so `queue.countDeadLetters({ reason })` no longer reads them all. It needs
+  `@sureq/core` 1.2.1 to be used.
 
 ## 1.0.1 - 2026-12-22
 

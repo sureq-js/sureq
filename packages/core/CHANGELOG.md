@@ -17,7 +17,8 @@ The store contract is frozen at `contractVersion` 1: within 1.x it only gains wh
   again. It keeps the newest N of them, apart from the newest N jobs. Before, only an age deleted them, so with the
   default `completed` count a queue that reuses ids kept every old record. Dead letters stay, as before.
 - `countDeadLetters()` without a `reason` takes the total from the store's `stats` instead of reading every dead letter.
-  With 60 000 of them on Postgres it took seconds. With a `reason` it still reads the matching ones.
+  With 60 000 of them on Postgres it took seconds. With a `reason` it takes the store's new total per reason, the
+  optional `deadLettersByReason` of `stats`; from a store without it, it still reads the matching dead letters.
 
 ## 1.2.0 - 2026-12-22
 

@@ -100,10 +100,12 @@ export async function getDeadLetters(h: AdminHost, opts: unknown = {}): Promise<
   return { jobs: recs.map((rec) => h.toJob(rec, now)), nextCursor: recs.length === o.limit ? String(offset + o.limit) : null };
 }
 
-/** How many dead letters there are: the store's own total, or, of one reason, read 1000 at a time. */
+/** How many dead letters there are, in all or of one reason: the store's own total, or read 1000 at a time from a store with no total per reason. */
 export async function countDeadLetters(h: AdminHost, opts: unknown = {}): Promise<number> {
   const o = validate('countDeadLetters', opts, countSchema);
-  if (o.reason === undefined) return (await h.client.call('stats', h.scope, {})).deadLetters;
+  const { deadLetters: total, deadLettersByReason } = await h.client.call('stats', h.scope, {});
+  if (o.reason === undefined) return total;
+  if (deadLettersByReason) return deadLettersByReason[o.reason] ?? 0;
   let n = 0;
   for (let offset = 0; ; offset += MAX_PAGE) {
     const page = await deadLetterPage(h, o, offset, MAX_PAGE);

@@ -1487,6 +1487,12 @@ export interface StatsResult {
   */
   deadLetters: number;
   /**
+  * `deadLetters` split by reason; a reason with none may be left out. Optional: core counts one reason by reading its
+  * dead letters from a store without it.
+  * @public
+  */
+  deadLettersByReason?: Partial<Record<DeadLetterReason, number>>;
+  /**
   * The store's time.
   * @public
   */

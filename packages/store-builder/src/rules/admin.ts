@@ -1,10 +1,11 @@
 // Queue-wide reads and admin helpers, each run inside one store transaction.
-import { QueueNotIdleError, QueueObliteratingError, type CleanRequest, type CleanResult, type JobRecord, type JobState, type ObliterateRequest, type ObliterateResult, type Scope, type StatsResult } from '@sureq/core';
+import { QueueNotIdleError, QueueObliteratingError, type CleanRequest, type CleanResult, type DeadLetterReason, type JobRecord, type JobState, type ObliterateRequest, type ObliterateResult, type Scope, type StatsResult } from '@sureq/core';
 import type { RuleTx as Tx } from '../facade.js';
 import { named } from '../match.js';
 import { bool, check, int, oneOf, optText } from './check.js';
 import { checkCleanModes, retentionMatches } from './retention.js';
 
+const REASONS: readonly DeadLetterReason[] = ['exhausted', 'unrecoverable', 'retryRejected', 'crashLimit', 'legacy'];
 const STATES: readonly JobState[] = ['waiting', 'delayed', 'active', 'completed', 'failed', 'cancelled'];
 /** How long a deleted job's last finalising write stays answerable. */
 const FINALS_TTL_MS = 600_000;
@@ -86,9 +87,15 @@ export async function statsTx(tx: Tx, scope: Scope, now: number): Promise<StatsR
   // WHY: a paused queue's waiting jobs are blocked, so none of them is aging toward a claim.
   const oldest = paused ? null : (await tx.scan(scope, { state: 'waiting', order: { by: 'runAt', dir: 'asc' }, limit: 1 }))[0]?.runAt ?? null;
   // WHY: a superseded dead letter (history key `id#seq`) is a dead letter still, so it is counted.
-  const deadLetters = await tx.count(scope, { state: 'failed', deadLetter: {} })
-    + (await tx.scanHistory(scope)).filter((r) => r.state === 'failed' && r.deadLetter !== null).length;
-  return { counts: { ...counts, blocked: paused ? counts.waiting : 0 }, oldestWaitingRunAt: oldest, deadLetters, now };
+  const old = (await tx.scanHistory(scope)).filter((r) => r.state === 'failed' && r.deadLetter !== null);
+  const current = await tx.count(scope, { state: 'failed', deadLetter: {} });
+  const deadLettersByReason: NonNullable<StatsResult['deadLettersByReason']> = {};
+  for (const reason of REASONS) {
+    // WHY: most queues hold no dead letter most of the time, so they pay for one count, not six.
+    deadLettersByReason[reason] = (current === 0 ? 0 : await tx.count(scope, { state: 'failed', deadLetter: { reason } }))
+      + old.filter((r) => r.deadLetter!.reason === reason).length;
+  }
+  return { counts: { ...counts, blocked: paused ? counts.waiting : 0 }, oldestWaitingRunAt: oldest, deadLetters: current + old.length, deadLettersByReason, now };
 }
 
 /*

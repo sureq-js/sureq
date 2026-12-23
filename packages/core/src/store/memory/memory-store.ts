@@ -913,14 +913,20 @@ export class MemoryStore implements Store {
     const counts = data.records.byState;
     let oldest: number | null = null;
     let deadLetters = 0;
+    const deadLettersByReason: NonNullable<StatsResult['deadLettersByReason']> = {};
+    const dead = (rec: JobRecord): void => {
+      if (rec.state !== 'failed' || rec.deadLetter === null) return;
+      deadLetters++;
+      deadLettersByReason[rec.deadLetter.reason] = (deadLettersByReason[rec.deadLetter.reason] ?? 0) + 1;
+    };
     // ponytail: O(jobs in the queue) scan per stats call; keep a runAt-ordered waiting index and a dead-letter counter if stats on large memory queues shows up in profiles
     for (const rec of data.records.values()) {
       if (rec.state === 'waiting' && !data.paused && (oldest === null || rec.runAt < oldest)) oldest = rec.runAt;
-      else if (rec.state === 'failed' && rec.deadLetter !== null) deadLetters++;
+      else dead(rec);
     }
     // a superseded dead letter is a dead letter still
-    for (const rec of data.history.values()) if (rec.state === 'failed' && rec.deadLetter !== null) deadLetters++;
-    return { counts: { ...counts, blocked: data.paused ? counts.waiting : 0 }, oldestWaitingRunAt: oldest, deadLetters, now };
+    for (const rec of data.history.values()) dead(rec);
+    return { counts: { ...counts, blocked: data.paused ? counts.waiting : 0 }, oldestWaitingRunAt: oldest, deadLetters, deadLettersByReason, now };
   }
 
   #claim(scope: Scope, req: ClaimRequest): ClaimResult {

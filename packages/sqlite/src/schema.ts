@@ -28,7 +28,7 @@ CREATE INDEX IF NOT EXISTS sureq_jobs_claim_lifo ON sureq_jobs (namespace, queue
 CREATE INDEX IF NOT EXISTS sureq_jobs_due ON sureq_jobs (namespace, queue, state, run_at, seq);
 CREATE INDEX IF NOT EXISTS sureq_jobs_lease ON sureq_jobs (namespace, queue, lease_expires_at) WHERE lease_expires_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS sureq_jobs_singleton ON sureq_jobs (namespace, queue, singleton_key) WHERE singleton_held = 1;
-CREATE INDEX IF NOT EXISTS sureq_jobs_dead ON sureq_jobs (namespace, queue, dead_letter_at) WHERE dead_letter_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS sureq_jobs_dead ON sureq_jobs (namespace, queue, dead_letter_at, dead_letter_reason, state) WHERE dead_letter_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS sureq_jobs_expiry ON sureq_jobs (namespace, queue, state, retain_until, seq) WHERE retain_until IS NOT NULL;
 CREATE INDEX IF NOT EXISTS sureq_jobs_counted ON sureq_jobs (namespace, queue, state, finished_at, seq) WHERE counted = 1;
 

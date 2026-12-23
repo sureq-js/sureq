@@ -83,8 +83,10 @@ export function statsTx(tx: Tx, scope: Scope, now: number): StatsResult {
   // WHY: a paused queue's waiting jobs are blocked, so none of them is aging toward a claim.
   const oldest = paused ? null : tx.scan(scope, { state: 'waiting', order: { by: 'runAt', dir: 'asc' }, limit: 1 })[0]?.runAt ?? null;
   // WHY: a superseded dead letter (history key `id#seq`) is a dead letter still, so it is counted.
-  const deadLetters = tx.scan(scope, { state: 'failed', deadLetter: {}, history: true }).length;
-  return { counts: { ...counts, blocked: paused ? counts.waiting : 0 }, oldestWaitingRunAt: oldest, deadLetters, now };
+  const dead = tx.scan(scope, { state: 'failed', deadLetter: {}, history: true });
+  const deadLettersByReason: NonNullable<StatsResult['deadLettersByReason']> = {};
+  for (const { deadLetter } of dead) deadLettersByReason[deadLetter!.reason] = (deadLettersByReason[deadLetter!.reason] ?? 0) + 1;
+  return { counts: { ...counts, blocked: paused ? counts.waiting : 0 }, oldestWaitingRunAt: oldest, deadLetters: dead.length, deadLettersByReason, now };
 }
 
 /*

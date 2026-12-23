@@ -92,7 +92,7 @@ Most methods take a `Scope`, `{ namespace: string; queue: string }`: one queue i
 | `get(scope, id)` | `JobRecord \| null` | One job. |
 | `list(scope, req)` | `JobRecord[]` | One page of jobs in one state. With `{ ids }` and the `listIds` capability: the current records of those ids that exist, in any state and in no promised order. |
 | `counts(scope)` | `JobCounts` | Jobs per state, plus `blocked`. |
-| `stats(scope, {})` | `StatsResult` | Counts, the oldest waiting job's due time and the dead-letter count, in one read. |
+| `stats(scope, {})` | `StatsResult` | Counts, the oldest waiting job's due time and the dead-letter count, in one read. The optional `deadLettersByReason` splits that count by reason; without it, `countDeadLetters({ reason })` reads every matching dead letter. |
 | `setProgress(scope, req)` | `SetProgressResult` | Writes an active job's progress. Fenced by token. |
 | `getAttempts(scope, req)` | `GetAttemptsResult` | One page of a job's attempt records, oldest first. |
 

@@ -408,7 +408,7 @@ describe('pg', () => {
     await setRow(sc, f.id, dead());
     const { result, sql } = await recordSql(() => store.stats(sc, {}));
     expect(sql).toHaveLength(1);
-    expect(result).toEqual({ counts: await store.counts(sc), oldestWaitingRunAt: w.runAt, deadLetters: 2, now: time });
+    expect(result).toEqual({ counts: await store.counts(sc), oldestWaitingRunAt: w.runAt, deadLetters: 2, deadLettersByReason: { exhausted: 2 }, now: time });
     expect(result.counts).toMatchObject({ waiting: 3, delayed: 2, failed: 1, blocked: 0 });
     await store.remove(sc, { id: w.id });
     expect((await store.stats(sc, {})).oldestWaitingRunAt).not.toBe(w.runAt);

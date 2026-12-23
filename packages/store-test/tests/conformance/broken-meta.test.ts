@@ -61,6 +61,7 @@ const COLLATERAL: Record<string, { reason: string; titles: readonly string[] | '
       'dlq: sweep over crash limit sets deadLetter reason crashLimit',
       'dlq: redrive moves failed to waiting and clears deadLetter',
       'dlq: redrive with resetAttempts false keeps attempt and crashCount',
+      'dlq: stats counts dead letters per reason, superseded ones too, when the store has that total',
       'batch: an expired held lease is swept as a refunded release without crashCount',
       'batch: an expired lease after started is swept as an ordinary crash',
       'batch: a swept held lease closes its attempt as released',
@@ -110,6 +111,7 @@ const COLLATERAL: Record<string, { reason: string; titles: readonly string[] | '
   tokenReuse: {
     reason: 'each of these needs a larger token on a re-claim; the concurrent cancel tests see the token rewrite land after the claim returned, attempt records are keyed by token, and a reused token makes a new job\'s write match the old job\'s tombstone as a repeat',
     titles: [
+      'dlq: stats counts dead letters per reason, superseded ones too, when the store has that total',
       'admin: clean removes attempt history with the job',
       'admin: obliterate counts the superseded records of a reused id',
       'admin: obliterate deletes schedules and settings but not worker records',

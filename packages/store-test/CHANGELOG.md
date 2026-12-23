@@ -6,6 +6,9 @@ All notable changes to `@sureq/store-test`, the conformance suite for SureQ stor
 
 ## 1.2.1 - Unreleased
 
+**Added**
+- A test of the optional `deadLettersByReason` in `stats`. A store that leaves it out passes.
+
 **Fixed**
 - `SUITE_VERSION`, and `suite` in the report, is the version of this package. It was `'1'` in every release, also when
   tests had been added, so a report did not say which tests the store passed.
