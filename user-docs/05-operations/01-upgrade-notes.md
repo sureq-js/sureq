@@ -1,7 +1,18 @@
 # Upgrade notes
 
-This page covers rolling deploys, the upgrade from 1.0 to 1.1, and the changes since 0.x for teams that ran a build from source.
+This page covers rolling deploys, the upgrades from 1.0 to 1.1 and from 1.1 to 1.2, and the changes since 0.x for teams that ran a build from source.
 The checklist for every release, with its schema versions and manual steps, is [UPGRADING.md](https://github.com/sureq-js/sureq/blob/main/UPGRADING.md).
+
+## 1.1 to 1.2
+
+| Question | Answer |
+|---|---|
+| Schema versions added | None. |
+| Migration before rollout | No. |
+| Oldest release for a rolling upgrade | 1.1.x. |
+| Manual steps | None, unless you need old runs of reused ids. |
+
+From `@sureq/core` 1.2.1 and `@sureq/postgres` 1.0.2, [retention](../03-reference/01-queue.md#retention) by count also deletes old records of reused ids past the newest N. The first cleanup passes delete what has piled up. To keep more of them, raise the count, or set an age or `true` instead, before you roll the pods.
 
 ## 1.0 to 1.1
 
