@@ -56,6 +56,29 @@ describe('retention', () => {
     await q.close();
   });
 
+  it('retention: a count also keeps only the newest superseded records of reused ids, apart from the live jobs', async () => {
+    const store = new MemoryStore({ clock: () => 1000 });
+    await store.open();
+    const s: Scope = { namespace: 'ns', queue: 'q' };
+    const seqs: number[] = [];
+    for (const id of ['r', 'r', 'r', 'r', 'r', 'other']) {
+      await store.add(s, [{ id, data: '1', formatVersion: 1, maxAttempts: 1 }]);
+      const [rec] = (await store.claim(s, { workerId: 'w', claimId: `c${seqs.length}`, limit: 1, leaseMs: 30_000, history: { max: 10 } })).jobs;
+      await store.complete(s, { id, token: rec!.token, result: 'r' });
+      seqs.push(rec!.seq);
+    }
+    // r and other are live; r#1 to r#4 are superseded
+    const kept = async (): Promise<number[]> => (await Promise.all(seqs.map(async (seq) => ((await store.getAttempts(s, { id: `r#${seq}` })).attempts.length > 0 ? seq : 0)))).filter((seq) => seq > 0);
+    expect(await kept()).toEqual(seqs.slice(0, 4));
+    expect(await store.clean(s, { state: 'completed', keepLast: 2, olderThanMs: 60_000, limit: 10 })).toEqual({ removed: 0, remaining: false });
+    expect(await store.clean(s, { state: 'completed', keepLast: 2, name: 'x', limit: 10 })).toEqual({ removed: 0, remaining: false });
+    expect(await store.clean(s, { state: 'completed', keepLast: 2, limit: 1 })).toEqual({ removed: 1, remaining: true });
+    expect(await kept()).toEqual(seqs.slice(1, 4));
+    expect(await store.clean(s, { state: 'completed', keepLast: 2, limit: 10 })).toEqual({ removed: 1, remaining: false });
+    expect(await kept()).toEqual(seqs.slice(2, 4));
+    expect(await store.counts(s)).toMatchObject({ completed: 2 });
+  });
+
   it('retention: a keep-none record is readable through the grace and its closed attempt goes with it', async () => {
     const h = harness();
     const { job } = await h.queue.add(1, { keep: { completed: 0 } });

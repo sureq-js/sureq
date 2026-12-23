@@ -13,6 +13,9 @@ The store contract is frozen at `contractVersion` 1: within 1.x it only gains wh
 - A batch worker no longer strands a job that was cancelled, added again under the same id and claimed again while its
   batch was still forming. When it was the batch's only job, the job stayed active with its lease renewed and its handler
   never ran.
+- The memory store's retention by count now also deletes superseded records, the finished records of ids that were used
+  again. It keeps the newest N of them, apart from the newest N jobs. Before, only an age deleted them, so with the
+  default `completed` count a queue that reuses ids kept every old record. Dead letters stay, as before.
 
 ## 1.2.0 - 2026-12-22
 

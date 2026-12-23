@@ -273,7 +273,7 @@ A `Keep` is one of:
 |---|---|
 | `true` | keep forever |
 | `false` or `0` | keep none (readable for `resultGrace`) |
-| a number `n` | keep the newest `n` (jobs finished within `resultGrace` are not counted out) |
+| a number `n` | keep the newest `n`, and apart from them the newest `n` [superseded records](../04-stores/01-store-contract.md) of reused ids (jobs finished within `resultGrace` are not counted out) |
 | `{ count?, age? }` | remove a job when either limit is hit |
 
 The policy is chosen when the job finishes: the job's own `keep`, then `byName[name]`, then the queue's, then the default. Setting `retention.failed`, or `failed` in `byName`, to keep none while dead letters are on is an `InvalidOptionError`.

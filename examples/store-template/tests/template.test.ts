@@ -33,6 +33,20 @@ async function fresh(): Promise<{ file: string; open: () => Store }> {
 }
 
 describe('template', () => {
+  it('template: a count also keeps only the newest superseded records of a reused id, apart from the live jobs', async () => {
+    const store = (await fresh()).open();
+    await store.open();
+    const s: Scope = { namespace: 'ns', queue: 'q' };
+    for (let i = 0; i < 5; i++) {
+      await store.add(s, [{ id: 'r', data: '1', formatVersion: 1, maxAttempts: 1 }]);
+      const [rec] = (await store.claim(s, { workerId: 'w', claimId: `c${i}`, limit: 1, leaseMs: 30_000 })).jobs;
+      await store.complete(s, { id: 'r', token: rec!.token, result: 'r' });
+    }
+    expect(await store.clean(s, { state: 'completed', keepLast: 2, limit: 10 })).toEqual({ removed: 2, remaining: false });
+    expect(await store.counts(s)).toMatchObject({ completed: 1 });
+    await store.close();
+  });
+
   it('template: reopen restores all acknowledged writes from the snapshot', async () => {
     const { open } = await fresh();
     const store = open();

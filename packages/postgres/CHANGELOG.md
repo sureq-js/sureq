@@ -1,5 +1,13 @@
 # @sureq/postgres
 
+## 1.0.2 - Unreleased
+
+**Fixed**
+- Retention by count now also deletes superseded records, the finished records of ids that were used again. It keeps the
+  newest N of them, apart from the newest N jobs. Before, only an age deleted them, so with the default `completed` count
+  the table grew by one row for every run of a reused id. The first passes after the upgrade delete what has piled up, a
+  few thousand records per pass. Dead letters stay, as before.
+
 ## 1.0.1 - 2026-12-22
 
 **Fixed**

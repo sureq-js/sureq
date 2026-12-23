@@ -48,6 +48,7 @@ const expiryOf = (rec: JobRecord, req: CleanRequest): number | undefined =>
  * The jobs a retention `clean` matches, in the order it deletes them.
  * WHY: `retainExpired` goes oldest expiry first; `keepLast: n` skips the newest n by (finishedAt, seq) and never counts a
  * dead letter or a `retained` job (their ids or their `deadLetter.keep` decide), then takes only jobs at least `olderThanMs` old.
+ * WHY: a count ranks the superseded records (`id#seq`) on their own, so reused ids never push out a live job.
  */
 export function retentionMatches(tx: Tx, scope: Scope, req: CleanRequest, now: number): JobRecord[] {
   if (req.retainExpired) {
@@ -58,6 +59,8 @@ export function retentionMatches(tx: Tx, scope: Scope, req: CleanRequest, now: n
     return hits.sort((a, b) => expiryOf(a, req)! - expiryOf(b, req)! || a.seq - b.seq);
   }
   // REPLACE-ME: skip the newest n in one query: SQL ROW_NUMBER() OVER (ORDER BY finished_at DESC, seq DESC) > n, Redis ZREVRANGE from n on a finishedAt sorted set, Mongo sort({ finishedAt: -1, seq: -1 }).skip(n).
-  const ranked = tx.scan(scope, { state: req.state, order: { by: 'finishedAt', dir: 'desc' } }).filter((r) => named(r, req) && r.deadLetter === null && r.uniqueWhile !== 'retained');
-  return ranked.slice(req.keepLast).filter((r) => now - r.finishedAt! >= (req.olderThanMs ?? 0)).reverse();
+  const newestFirst = (a: JobRecord, b: JobRecord): number => b.finishedAt! - a.finishedAt! || b.seq - a.seq;
+  const past = (rows: JobRecord[]): JobRecord[] =>
+    rows.filter((r) => r.state === req.state && named(r, req) && r.deadLetter === null && r.uniqueWhile !== 'retained').sort(newestFirst).slice(req.keepLast);
+  return [...past(tx.scan(scope, { state: req.state })), ...past(tx.scanHistory(scope))].filter((r) => now - r.finishedAt! >= (req.olderThanMs ?? 0)).sort(newestFirst).reverse();
 }

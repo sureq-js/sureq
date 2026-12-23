@@ -62,8 +62,9 @@ export async function cleanTx(tx: Tx, scope: Scope, req: CleanRequest, now: numb
   const matches = req.retainExpired || req.keepLast !== undefined ? await retentionMatches(tx, scope, req, history, now)
     : [...(await tx.scan(scope, { state: req.state })), ...deadOnes].filter(aged).sort((a, b) => a.seq - b.seq);
   const pick = matches.slice(0, req.limit);
+  const superseded = new Set(history.map((h) => h.id));
   for (const rec of pick) {
-    if (history.some((h) => h.id === rec.id)) {
+    if (superseded.has(rec.id)) {
       await tx.deleteHistory(scope, rec.id);
       continue;
     }

@@ -464,3 +464,26 @@ describe('pg', () => {
     }
   });
 });
+
+describe('clean by count', () => {
+  it('clean: a count also keeps only the newest superseded records of reused ids, apart from the live jobs', async () => {
+    const sc = scope();
+    const seqs: number[] = [];
+    for (const id of ['r', 'r', 'r', 'r', 'r', 'other']) {
+      await store.add(sc, [job({ id })]);
+      const [rec] = (await store.claim(sc, { workerId: 'w', claimId: `c${seqs.length}`, limit: 1, leaseMs: 30_000, history: { max: 10 } })).jobs;
+      await store.complete(sc, { id, token: rec!.token, result: 'r' });
+      seqs.push(rec!.seq);
+    }
+    // r and other are live; r#1 to r#4 are superseded
+    const kept = async (): Promise<number[]> => (await Promise.all(seqs.map(async (seq) => ((await store.getAttempts(sc, { id: `r#${seq}` })).attempts.length > 0 ? seq : 0)))).filter((seq) => seq > 0);
+    expect(await kept()).toEqual(seqs.slice(0, 4));
+    expect(await store.clean(sc, { state: 'completed', keepLast: 2, olderThanMs: 60_000, limit: 10 })).toEqual({ removed: 0, remaining: false });
+    expect(await store.clean(sc, { state: 'completed', keepLast: 2, name: 'x', limit: 10 })).toEqual({ removed: 0, remaining: false });
+    expect(await store.clean(sc, { state: 'completed', keepLast: 2, limit: 1 })).toEqual({ removed: 1, remaining: true });
+    expect(await kept()).toEqual(seqs.slice(1, 4));
+    expect(await store.clean(sc, { state: 'completed', keepLast: 2, limit: 10 })).toEqual({ removed: 1, remaining: false });
+    expect(await kept()).toEqual(seqs.slice(2, 4));
+    expect(await store.counts(sc)).toMatchObject({ completed: 2 });
+  });
+});

@@ -14,7 +14,7 @@ import { checkClean } from './validate.js';
 //
 // Superseded records (`id#<seq>`) are treated as the memory store treats its history records: deleting a live job also
 // deletes the superseded records of its id that are not dead letters; `retainExpired` expires those records by their
-// own `retain_until`; only the age mode of `failed` deletes superseded dead letters. A deleted live job leaves a finals
+// own `retain_until`; `keepLast` keeps the newest N of them apart from the live jobs; only the age mode of `failed` deletes superseded dead letters. A deleted live job leaves a finals
 // tombstone of its last finishing write, as `remove` does; a superseded record left one when it was superseded.
 
 const FINISHED = new Set(['completed', 'failed', 'cancelled']);
@@ -77,15 +77,16 @@ function candidates(
   }
 
   if (req.keepLast !== undefined) {
-    // past the newest keepLast by finished_at then seq (never a dead letter or a retained job), oldest first
+    // past the newest keepLast by finished_at then seq (never a dead letter or a retained job), oldest first; superseded
+    // records are ranked on their own, so reused ids never push out a live job
     const keep = arg(req.keepLast, 'bigint');
     const kept = (a: string): string =>
-      `${scoped(a)} AND NOT ${a}.superseded AND ${a}.state = ${stateArg} AND ${named(a)} AND ${a}.dead_letter_at IS NULL
+      `${scoped(a)} AND ${a}.state = ${stateArg} AND ${named(a)} AND ${a}.dead_letter_at IS NULL
           AND ${a}.unique_while <> 'retained'`;
-    const sql = `SELECT k.seq, false AS superseded, k.fin AS ex FROM (
-        SELECT x.seq, ${epochMs('x.finished_at')} AS fin FROM ${jobs} x
-        WHERE ${kept('x')}
-        ORDER BY x.finished_at DESC, x.seq DESC OFFSET ${keep}) k
+    const past = (superseded: boolean): string => `(SELECT x.seq, ${superseded} AS superseded, ${epochMs('x.finished_at')} AS fin FROM ${jobs} x
+        WHERE ${superseded ? '' : 'NOT '}x.superseded AND ${kept('x')}
+        ORDER BY x.finished_at DESC, x.seq DESC OFFSET ${keep})`;
+    const sql = `SELECT k.seq, k.superseded, k.fin AS ex FROM (${past(false)} UNION ALL ${past(true)}) k
       WHERE ${NOW_MS} - k.fin >= ${older()}
       ORDER BY k.fin, k.seq LIMIT ${lim}`;
     // under its lock the row must still have the finished_at the pick ranked it by: one finished again since is skipped

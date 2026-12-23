@@ -64,6 +64,29 @@ describe('createStore', () => {
     expect(answers[1]![1]).toMatchObject({ deadLetters: 2 });
   });
 
+  it('builder: a count also keeps only the newest superseded records of reused ids, apart from the live jobs', async () => {
+    for (const count of [false, true]) {
+      const store = await opened(new MapBackend({ count, clock: () => 1000 }));
+      const seqs: number[] = [];
+      for (const id of ['r', 'r', 'r', 'r', 'r', 'other']) {
+        await store.add(s, [job(id)]);
+        const [rec] = (await store.claim(s, { workerId: 'w', claimId: `c${seqs.length}`, limit: 1, leaseMs: 30_000, history: { max: 10 } })).jobs;
+        await store.complete(s, { id, token: rec!.token, result: 'r' });
+        seqs.push(rec!.seq);
+      }
+      // r and other are live; r#1 to r#4 are superseded
+      const kept = async (): Promise<number[]> => (await Promise.all(seqs.map(async (seq) => ((await store.getAttempts(s, { id: `r#${seq}` })).attempts.length > 0 ? seq : 0)))).filter((seq) => seq > 0);
+      expect(await kept()).toEqual(seqs.slice(0, 4));
+      expect(await store.clean(s, { state: 'completed', keepLast: 2, olderThanMs: 60_000, limit: 10 })).toEqual({ removed: 0, remaining: false });
+      expect(await store.clean(s, { state: 'completed', keepLast: 2, name: 'x', limit: 10 })).toEqual({ removed: 0, remaining: false });
+      expect(await store.clean(s, { state: 'completed', keepLast: 2, limit: 1 })).toEqual({ removed: 1, remaining: true });
+      expect(await kept()).toEqual(seqs.slice(1, 4));
+      expect(await store.clean(s, { state: 'completed', keepLast: 2, limit: 10 })).toEqual({ removed: 1, remaining: false });
+      expect(await kept()).toEqual(seqs.slice(2, 4));
+      expect(await store.counts(s)).toMatchObject({ completed: 2 });
+    }
+  });
+
   it('builder: a call that throws after writing leaves no write behind and rethrows the store error', async () => {
     const store = await opened(new MapBackend());
     const outcomes = await store.add(s, [job('a'), job('a', { onDuplicate: 'reject' })], { atomic: true });

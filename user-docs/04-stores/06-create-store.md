@@ -333,7 +333,7 @@ A count over an index still walks the matching entries. For a queue that keeps t
 | set | The countable jobs, without the newest `keepLast` by `finishedAt` then `seq`. Of those, the ones with `finishedAt + olderThanMs <= now` (`olderThanMs` defaults to 0). | `finishedAt`, then `seq` |
 | not set | Every job whose `retainUntil` is at or before `now`, whatever its name. With `olderThanMs`, also the countable jobs that have no `retainUntil` and no `keep`, once `finishedAt + olderThanMs <= now`. | `retainUntil`, or `finishedAt + olderThanMs`, then `seq` |
 
-`retainUntil`, `keep` and `uniqueWhile` are not among the `jobColumns`, so add columns for them. In SQL it takes two indexes: one on the finish time of countable jobs, one on `retainUntil`. [`operations.ts`](https://github.com/sureq-js/sureq/blob/main/packages/sqlite/src/operations.ts) of `@sureq/sqlite` is a working example. The conformance suite's `retention` tests check it.
+`retainUntil`, `keep` and `uniqueWhile` are not among the `jobColumns`, so add columns for them. In SQL it takes two indexes: one on the finish time of countable jobs, one on `retainUntil`. [`operations.ts`](https://github.com/sureq-js/sureq/blob/main/packages/sqlite/src/operations.ts) of `@sureq/sqlite` is a working example. The conformance suite's `retention` tests check it. The builder cleans the superseded records of reused ids itself, so leave them out.
 
 ## Wake-ups
 

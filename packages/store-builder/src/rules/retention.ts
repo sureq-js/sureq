@@ -42,8 +42,10 @@ export async function retentionMatches(tx: Tx, scope: Scope, req: CleanRequest, 
     ...(olderThanMs !== undefined && { olderThanMs }), ...(name !== undefined && { name }), ...(excludeNames !== undefined && { excludeNames }),
   };
   const live = await tx.retention(scope, scan);
-  // WHY: a superseded record (`id#seq`) expires by the same rule as a live one but is never counted; a superseded dead
-  // letter is a dead letter still and never expires here.
-  const old = keepLast === undefined ? history.filter((r) => r.deadLetter === null) : [];
-  return old.length > 0 ? matchRetention([...live, ...old], scan) : live;
+  // WHY: a superseded record (`id#seq`) goes by the same rule as a live one, but a count ranks them on their own, so reused
+  // ids never push out a live job; a superseded dead letter is a dead letter still and never goes here.
+  const old = matchRetention(history.filter((r) => r.deadLetter === null), scan);
+  if (old.length === 0) return live;
+  const at = (r: JobRecord): number => (keepLast === undefined ? r.retainUntil : null) ?? r.finishedAt! + (olderThanMs ?? 0);
+  return [...live, ...old].sort((a, b) => at(a) - at(b) || a.seq - b.seq).slice(0, scan.limit);
 }

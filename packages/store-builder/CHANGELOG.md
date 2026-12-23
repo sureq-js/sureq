@@ -11,6 +11,8 @@
 
 **Fixed**
 - The README's links to the guide pages.
+- Retention by count now also deletes superseded records, the finished records of ids that were used again. It keeps the
+  newest N of them, apart from the newest N jobs; before, only an age deleted them. A backend needs no change.
 
 ## 1.1.0 - 2026-12-22
 

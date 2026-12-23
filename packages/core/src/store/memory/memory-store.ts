@@ -467,17 +467,16 @@ export class MemoryStore implements Store {
   /**
    * Delete up to `limit` jobs of one state by the request's mode (age, `retainExpired` or `keepLast`), each with its
    * attempt rows and the superseded records of its id (`id#seq`) that are not dead letters; `retainExpired` also matches
-   * those superseded records by their own expiry, and the age mode of `failed` matches superseded dead letters.
+   * those superseded records by their own expiry, `keepLast` keeps the newest N of them apart from the live jobs, and the age mode of `failed` matches superseded dead letters.
    * @public
    */
   async clean(scope: Scope, req: CleanRequest): Promise<CleanResult> {
     return this.#run('clean', () => {
       checkClean(req);
       const { now, data } = this.#begin('clean', scope);
-      // a superseded dead letter is deleted only by a plain clean of failed jobs; retainExpired expires the other superseded records
-      const history = [...data.history.values()].filter((h) => (h.deadLetter === null ? req.retainExpired === true : cleansDeadLetters(req)));
-      const candidates = history.length > 0 ? [...data.records.values(), ...history] : data.records.values();
-      const { pick, remaining } = selectClean(candidates, req, now);
+      // a superseded dead letter is deleted only by a plain clean of failed jobs; retention (by expiry or count) deletes the others
+      const history = [...data.history.values()].filter((h) => (h.deadLetter === null ? req.retainExpired === true || req.keepLast !== undefined : cleansDeadLetters(req)));
+      const { pick, remaining } = selectClean(data.records.values(), history, req, now);
       // the superseded records of each id that go with it (never a dead letter), read once per call
       const superseded = new Map<string, string[]>();
       for (const [key, h] of data.history) {

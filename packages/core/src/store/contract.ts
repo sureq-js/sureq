@@ -194,7 +194,9 @@ export interface Store {
    * Delete up to `limit` jobs in one state that match the request, each with its attempt records. A deleted job also takes
    * the superseded records of its id (`id#seq`, left by id reuse) that are not dead letters. `retainExpired` also matches
    * those superseded records by their own `retainUntil` (or, with `olderThanMs`, `finishedAt`), as it does live ones, and
-   * counts them in `removed`; the age mode of `failed` matches superseded dead letters the same way.
+   * counts them in `removed`; the age mode of `failed` matches superseded dead letters the same way. With `keepLast`, the
+   * SureQ stores also keep only the newest N of those superseded records, ranked apart from the live jobs; a store may leave
+   * that out, and then they go by age or with the live job.
    * @public
    */
   clean(scope: Scope, req: CleanRequest): Promise<CleanResult>;
