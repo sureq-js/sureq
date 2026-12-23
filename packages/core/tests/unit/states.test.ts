@@ -1,19 +1,24 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
-import { TERMINAL_STATES, canTransition, effectiveState, isTerminal, type JobState } from '../../src/job/states.js';
+import { TERMINAL_STATES, effectiveState, isTerminal, type JobState } from '../../src/job/states.js';
+import { canMove } from '../../src/store/memory/transitions.js';
 
 const STATES: JobState[] = ['waiting', 'delayed', 'active', 'completed', 'failed', 'cancelled'];
-const ALLOWED = new Set(['delayed>waiting', 'waiting>active', 'active>completed', 'active>delayed', 'active>failed']);
+const ALLOWED = new Set([
+  'delayed>waiting', 'delayed>cancelled', 'waiting>active', 'waiting>delayed', 'waiting>cancelled',
+  'active>completed', 'active>failed', 'active>delayed', 'active>waiting', 'active>cancelled', 'failed>waiting', 'failed>delayed',
+]);
 
 describe('states (table)', () => {
   it('states: illegal transitions are rejected and change nothing', () => {
     for (const from of STATES) {
-      for (const to of STATES) expect(canTransition(from, to), `${from} -> ${to}`).toBe(ALLOWED.has(`${from}>${to}`));
+      for (const to of STATES) expect(canMove(from, to), `${from} -> ${to}`).toBe(ALLOWED.has(`${from}>${to}`));
     }
   });
 
   it('states: terminal states never change except via explicit retry', () => {
     expect([...TERMINAL_STATES]).toEqual(['completed', 'failed', 'cancelled']);
-    for (const s of TERMINAL_STATES) for (const t of STATES) expect(canTransition(s, t)).toBe(false);
+    // only a redrive moves a finished job, and only a failed one
+    for (const s of TERMINAL_STATES) for (const t of STATES) expect(canMove(s, t), `${s} -> ${t}`).toBe(s === 'failed' && (t === 'waiting' || t === 'delayed'));
     for (const s of STATES) expect(isTerminal(s), s).toBe(TERMINAL_STATES.includes(s));
   });
 
