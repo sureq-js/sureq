@@ -4,8 +4,8 @@ name: ci
 # (the PR was green and up to date with main before the merge), and not on release tags (already tested).
 #
 # A pull request that changes only documentation (user-docs/, docs-site/, skills/, brand/ or *.md files)
-# runs the `docs` job alone: the unit tests, which check the docs against the code. Any other change runs
-# every job. The `ci` job reports the result as one check, which is the one the main branch requires.
+# runs only the `docs` job, the unit tests that check the docs against the code, and the `site` job. Any other
+# change runs every job but `docs`. The `ci` job reports the result as one check, which is the one the main branch requires.
 on:
   pull_request:
   workflow_dispatch:
@@ -65,6 +65,20 @@ jobs:
             npm i --no-save "typescript@$ts"
             npm exec -w @sureq/core -- vitest run tests/skill/samples.test.ts
           done
+
+  # the documentation site, which docs.yml builds and publishes only after a merge; it reads user-docs/, so every
+  # pull request builds it
+  site:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: docs-site/package-lock.json
+      - run: npm ci --prefix docs-site
+      - run: npm run build --prefix docs-site
 
   test:
     needs: changes
@@ -220,7 +234,7 @@ jobs:
   # the one check the main branch requires: every job passed, or was skipped for a documentation-only change
   ci:
     if: always()
-    needs: [changes, docs, test, conformance, stress, types, postgres, sqlite]
+    needs: [changes, docs, site, test, conformance, stress, types, postgres, sqlite]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed or was skipped

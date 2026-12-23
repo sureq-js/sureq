@@ -2,8 +2,8 @@
 # Runs every step of every job in .github/workflows/ci.yml, in the same order, on this machine.
 # Stops at the first failure. Used by .husky/pre-push, so a push that would fail on GitHub fails here first.
 #
-# Covered: test, conformance, stress, types (TypeScript 5.0 and 7.0), postgres and sqlite jobs. It always runs all of them;
-# on GitHub a pull request that changes only documentation runs the docs job instead (a subset of these).
+# Covered: site, test, conformance, stress, types (TypeScript 5.0 and 7.0), postgres and sqlite jobs. It always runs all of them;
+# on GitHub a pull request that changes only documentation runs only the docs job (a subset of these) and the site job.
 # Not covered here: the Node 24 leg of the matrix (this runs on the local Node), and Linux.
 # Those still run on GitHub, and a Node or OS difference can still fail there.
 #
@@ -15,6 +15,10 @@ cd "$(dirname "$0")/.."
 step() { echo ""; echo "==> $*"; "$@"; }
 
 echo "ci-local: mirroring .github/workflows/ci.yml"
+
+# site job
+step npm ci --prefix docs-site
+step npm run build --prefix docs-site
 
 # test job
 step npm run build

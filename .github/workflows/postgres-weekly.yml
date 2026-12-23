@@ -1,6 +1,6 @@
 name: postgres-weekly
 
-# The Postgres store on a supported server version between the oldest and the newest, which the `postgres` job of
+# The Postgres store on the supported server versions between the oldest and the newest, which the `postgres` job of
 # ci.yml covers on every pull request. Runs once a week on main, and by hand.
 on:
   schedule:
@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pg: [16]
+        pg: [16, 17]
     services:
       postgres:
         image: postgres:${{ matrix.pg }}

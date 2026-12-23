@@ -103,7 +103,7 @@ describe('repository hygiene', () => {
     }
   });
 
-  it('repo: CI runs only the docs job for a documentation-only pull request, and every job otherwise', () => {
+  it('repo: CI runs only the docs and site jobs for a documentation-only pull request, and the code jobs otherwise', () => {
     const yml = read('.github/workflows/ci.yml');
     // the change-detection step's own script, dedented, run the way the runner runs it
     const step = /^ {6}- id: diff\n[\s\S]*?^ {8}run: \|\n((?: {10}.*\n)+)/m.exec(yml)?.[1];
@@ -169,7 +169,9 @@ describe('repository hygiene', () => {
       expect(yml, job).toMatch(new RegExp(`^  ${job}:\\n    needs: changes\\n    if: needs\\.changes\\.outputs\\.code == 'true'$`, 'm'));
     }
     expect(yml).toMatch(/^  docs:\n    needs: changes\n    if: needs\.changes\.outputs\.code == 'false'$/m);
-    expect(yml).toMatch(/^  ci:\n    if: always\(\)\n    needs: \[changes, docs, test, conformance, stress, types, postgres, sqlite\]$/m);
+    expect(yml).toMatch(/^  ci:\n    if: always\(\)\n    needs: \[changes, docs, site, test, conformance, stress, types, postgres, sqlite\]$/m);
+    // the site builds on every pull request, so a break shows before the merge that publishes it
+    expect(yml).toMatch(/^  site:\n    runs-on: /m);
     // every other job is in ci's needs, so a job added later is part of the one required check
     const jobs = [...(yml.split(/^jobs:\n/m)[1] ?? '').matchAll(/^ {2}([a-z][\w-]*):$/gm)].map((m) => m[1]!).filter((j) => j !== 'ci');
     const needs = /^  ci:\n(?: {4}.*\n)*? {4}needs: \[(.*)\]$/m.exec(yml)?.[1]?.split(/,\s*/) ?? [];
