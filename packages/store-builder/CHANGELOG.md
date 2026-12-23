@@ -11,6 +11,9 @@
 
 **Fixed**
 - The README's links to the guide pages.
+- One call moves at most 200 due delayed jobs to waiting, not all of them. A large backlog in one transaction held the
+  queue's lock for longer than a lease lasts, so jobs that were running ran again elsewhere. The due jobs not moved yet
+  still count, list and are claimed as waiting, in the same order.
 - Retention by count now also deletes superseded records, the finished records of ids that were used again. It keeps the
   newest N of them, apart from the newest N jobs; before, only an age deleted them. A backend needs no change.
 

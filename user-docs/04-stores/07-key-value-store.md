@@ -217,7 +217,7 @@ The builder allows a run to be thrown away and run again. From the `StoreBackend
   - `clean` deletes up to `limit` jobs and up to `limit` tombstones.
   - Every call that changes anything also writes its lock key.
 - Keep `addBulk` batches and `clean` limits small enough to fit, and set `limits.maxClaimLimit`.
-- Every call first moves all of the queue's due delayed jobs to waiting, in its own transaction, however many there are. If more delayed jobs are due than your database's cap allows, every call on that queue fails. Keep the number of delayed jobs that can come due at once under the cap, or choose a database without one.
+- Every call first moves up to 200 of the queue's due delayed jobs to waiting, in its own transaction, and writes each of them. If your database's cap is lower than that, every call on the queue fails once that many are due. Keep the number of delayed jobs that can come due at once under the cap, or choose a database with a higher one.
 
 ## The clock
 

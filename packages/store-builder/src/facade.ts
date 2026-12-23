@@ -86,6 +86,47 @@ export interface RuleTx {
   scanWorkers(namespace: string): Promise<WorkerRecord[]>;
 }
 
+/**
+ * `tx` while more delayed jobs are due than one call moves to waiting: the due ones still stored as delayed read as
+ * waiting, so a rule sees the same states either way.
+ */
+export function dueAsWaiting(tx: RuleTx, now: number): RuleTx {
+  const seen = (rec: JobRecord): JobRecord => (rec.state === 'delayed' && rec.runAt <= now ? { ...rec, state: 'waiting' } : rec);
+  const due = (scan: JobScan): JobScan => ({ ...scan, state: 'delayed', runAtAtMost: now });
+  const count: RuleTx['count'] = async (scope, scan) => {
+    if (scan.state === 'waiting') return (await tx.count(scope, scan)) + (await tx.count(scope, due(scan)));
+    if (scan.state === 'delayed') return (await tx.count(scope, scan)) - (await tx.count(scope, due(scan)));
+    return tx.count(scope, scan);
+  };
+  return {
+    ...tx,
+    count,
+    get: async (scope, id) => {
+      const rec = await tx.get(scope, id);
+      return rec && seen(rec);
+    },
+    scan: async (scope, filter) => {
+      const { order, offset = 0, limit, ...which } = filter;
+      const sorted = order && { order };
+      const upTo = (extra: number) => limit !== undefined && { limit: offset + limit + extra };
+      if (filter.state === 'waiting') {
+        const page = { ...which, ...sorted, ...upTo(0) };
+        return matchJobs([...(await tx.scan(scope, page)), ...(await tx.scan(scope, due(page))).map(seen)], filter);
+      }
+      if (filter.state !== 'delayed') return (await tx.scan(scope, filter)).map(seen);
+      const early = await tx.count(scope, due(which));
+      // the due ones come first by runAt, so they can be skipped unread
+      if (order?.by === 'runAt' && order.dir === 'asc') return tx.scan(scope, { ...filter, offset: offset + early });
+      // shortcut: any other order reads all the due ones or all the others; give JobScan a lower bound on runAt if both can be many
+      if ((await count(scope, { ...which, state: 'delayed' })) <= early) {
+        return matchJobs(await tx.scan(scope, { ...which, order: { by: 'runAt', dir: 'asc' }, offset: early }), filter);
+      }
+      const rows = (await tx.scan(scope, { ...which, ...sorted, ...upTo(early) })).filter((rec) => rec.runAt > now);
+      return rows.slice(offset, limit === undefined ? undefined : offset + limit);
+    },
+  };
+}
+
 const at = (kind: SideKind, scope: Scope, key: string): SideAddress => ({ kind, namespace: scope.namespace, queue: scope.queue, key });
 const atNs = (kind: SideKind, namespace: string, key: string): SideAddress => ({ kind, namespace, queue: null, key });
 /**

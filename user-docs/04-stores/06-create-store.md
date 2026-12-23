@@ -11,7 +11,7 @@ Use `createStore` for any database with transactions that can read and then writ
 - The cost: one transaction runs at a time per queue, and every call is a read and then a write. A hand-tuned store with single-statement claims is faster.
 - Give your `StoreTx` the optional [`countJobs`](#counting-jobs). Core asks for counts after every finished job, and without it every answer reads every job in the queue, so a worker slows to tens of jobs a second on a queue of a few thousand.
 - Give it the optional [`scanRetention`](#finding-the-jobs-to-clean) too. Workers run a [retention](../03-reference/01-queue.md#retention) pass once a minute, in pages, and without it every page reads every finished job of its state.
-- Every call also turns all due delayed jobs of its queue into waiting jobs, in its own transaction, so the first call after many delays came due does that work.
+- Every call also turns up to 200 due delayed jobs of its queue into waiting jobs, in its own transaction. When more are due, the rest already count, list and can be claimed as waiting, and later calls move them. While that lasts, each call does this extra work.
 - Expired tombstones are deleted only by `clean`, at most `limit` per call.
 - For a key-value database with transactions over several keys, such as FoundationDB, Deno KV, etcd or Redis with `WATCH`, see [Using a key-value database](07-key-value-store.md).
 

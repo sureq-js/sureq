@@ -22,7 +22,8 @@ function where(scope: Scope, scan: JobScan): { sql: string; params: unknown[] } 
   // one JSON parameter, so the statement text does not depend on how many names there are
   if (scan.names) add(`(name IN (SELECT value FROM json_each(?))${scan.names.includes(null) ? ' OR name IS NULL' : ''})`, JSON.stringify(scan.names));
   if (scan.holdsKey !== undefined) add('singleton_held = 1 AND singleton_key = ?', scan.holdsKey);
-  if (scan.runAtAtMost !== undefined) add('run_at <= ?', scan.runAtAtMost);
+  // in claim order the + keeps SQLite on the claim index; the due index would sort every due job for one page
+  if (scan.runAtAtMost !== undefined) add(`${scan.order?.by === 'queue' ? '+' : ''}run_at <= ?`, scan.runAtAtMost);
   if (scan.leaseExpiresAtAtMost !== undefined) add('lease_expires_at <= ?', scan.leaseExpiresAtAtMost);
   if (scan.claim) add('lease_owner = ? AND claim_id = ?', scan.claim.owner, scan.claim.claimId);
   if (scan.formatAtMost !== undefined) add('format_version <= ?', scan.formatAtMost);

@@ -21,7 +21,7 @@ import {
   type RemoveResult, type RenewRequest, type RenewResult, type ScheduleRecord, type Scope, type SetProgressRequest, type SetProgressResult,
   type StatsResult, type Store, type StoreCapabilities, type StoreMeta, type SweepRequest, type SweepResult, type SweptJob, type UpdateRequest, type UpdateResult,
 } from '@sureq/core';
-import { facade, type RuleTx as Tx } from '../facade.js';
+import { dueAsWaiting, facade, type RuleTx as Tx } from '../facade.js';
 import type { StoreBackend } from '../types.js';
 import { assertWritable, checkClean, checkObliterate, cleanTx, deleteJob, leaveTombstone, obliterateTx, stats } from './admin.js';
 import { fenceCheck, type FinalKind, type Verdict } from './fence.js';
@@ -36,6 +36,8 @@ import { bad, bool, check, checkJob, FENCED, int, isObj, oneOf, optPayload, optT
 
 const STATES: readonly JobState[] = ['waiting', 'delayed', 'active', 'completed', 'failed', 'cancelled'];
 const MAX_LIST_LIMIT = 1000;
+/** The most due delayed jobs one call moves to waiting. */
+const PROMOTE_LIMIT = 200;
 /** The writes an obliterating queue refuses (renew only when it starts a held job). */
 const MARKED = new Set(['add', 'claim', 'sweep', 'redrive', 'setProgress', 'fireSchedule', 'putSchedule']);
 const isFinished = (s: JobState): boolean => s === 'completed' || s === 'failed' || s === 'cancelled';
@@ -644,12 +646,14 @@ export class BuiltStore implements Store {
       const now = await tx.now();
       // WHY: an obliterating queue refuses writes inside their own transaction (admin.ts).
       if (MARKED.has(op)) await assertWritable(tx, scope);
-      // WHY: every call promotes all of the queue's due delayed jobs in its own transaction, however many there are.
-      for (const rec of await tx.scan(scope, { state: 'delayed', runAtAtMost: now })) {
+      // WHY: a bounded batch per call, earliest first: moving a large backlog in one transaction holds the queue's lock, and
+      // on some databases the whole process, for longer than a lease lasts.
+      const due = await tx.scan(scope, { state: 'delayed', runAtAtMost: now, order: { by: 'runAt', dir: 'asc' }, limit: PROMOTE_LIMIT });
+      for (const rec of due) {
         rec.state = 'waiting';
         await tx.put(scope, rec);
       }
-      return body(tx, now);
+      return body(due.length < PROMOTE_LIMIT ? tx : dueAsWaiting(tx, now), now);
     }));
   }
 
