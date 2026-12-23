@@ -11,7 +11,7 @@ machines cannot, not even over a network volume: use
 npm install @sureq/core @sureq/sqlite better-sqlite3
 ```
 
-Node 22 or newer, ESM and CommonJS. `better-sqlite3` 13 is a peer dependency.
+Node 22 or newer, ESM and CommonJS. `@sureq/core` 1.2.1 or later and `better-sqlite3` 13 are peer dependencies.
 
 ```ts
 import { Queue } from '@sureq/core'

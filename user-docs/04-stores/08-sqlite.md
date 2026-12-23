@@ -10,6 +10,7 @@ npm install @sureq/core @sureq/sqlite better-sqlite3
 ```
 
 - Node.js 22 or newer, ESM or CommonJS.
+- It needs `@sureq/core` 1.2.1 or later. Older releases clean finished jobs too slowly for a busy queue.
 - `better-sqlite3` 13 is a peer dependency. It is a native module; npm downloads a prebuilt binary for common systems.
 
 ## Run a queue
@@ -66,7 +67,7 @@ Containers can share the file only when they run on the same host and mount the 
 - **The driver is synchronous.** Each call blocks the event loop while SQLite works, usually well under a millisecond. Large payloads and long lists take longer.
 - **No cluster events.** `queue.cluster` needs a store with live events or a change feed. `job.finished()` works from another process, but it learns of the result by reading the job, so it can settle about a second late.
 - **No transactional add.** The `transaction` option of `add` throws `CapabilityError`.
-- **`queue.clean()` and `queue.drain()` read every job of the state they clean, once per page.** On a queue with tens of thousands of such jobs each page blocks the event loop for a while, so run them at a quiet time. [Retention](../03-reference/01-queue.md#retention), which runs by itself, reads only the jobs it deletes. Use `@sureq/core` 1.2.1 or later: before it, a count such as the default 1000 deletes at most 500 jobs a minute per worker.
+- **`queue.clean()` and `queue.drain()` read every job of the state they clean, once per page.** On a queue with tens of thousands of such jobs each page blocks the event loop for a while, so run them at a quiet time. [Retention](../03-reference/01-queue.md#retention), which runs by itself, reads only the jobs it deletes.
 - **Your app's own tables can live in the same file**, but a long write transaction of yours then blocks the queue. A file of its own is safer.
 
 ## Errors
