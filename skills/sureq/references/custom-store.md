@@ -1,7 +1,8 @@
 # Custom store
 
 How to write a SureQ store for your own database, and how to prove it is correct.
-Most users do not need this page: use a published store, or `MemoryStore` in tests.
+Most users do not need this page: use a published store (`@sureq/postgres` or `@sureq/sqlite`), or `MemoryStore` in tests.
+For another database, start with `createStore` from `@sureq/store-builder`: it builds the full store from a few functions over your database. See [Writing a store with createStore](https://github.com/sureq-js/sureq/blob/main/user-docs/04-stores/06-create-store.md). The rest of this page is for writing every method yourself.
 
 ## What a store is
 
