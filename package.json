@@ -34,7 +34,11 @@
     "api:update": "npm run build && api-extractor run --local -c packages/core/api-extractor.json && api-extractor run --local -c packages/core/api-extractor.producer.json && api-extractor run --local -c packages/store-test/api-extractor.json && api-extractor run --local -c packages/postgres/api-extractor.json && api-extractor run --local -c packages/store-builder/api-extractor.json && api-extractor run --local -c packages/sqlite/api-extractor.json && node scripts/check-api-any.mjs"
   },
   "overrides": {
-    "minimatch": "^11.0.8"
+    "minimatch": "^11.0.8",
+    "glob": "^14.0.6",
+    "@microsoft/api-extractor": {
+      "semver": "^7.8.6"
+    }
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.5",
