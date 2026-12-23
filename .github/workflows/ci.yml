@@ -98,7 +98,6 @@ jobs:
       - run: npm run typecheck
       # coverage runs the tests of the packages with thresholds; the rest run their tests directly
       - run: npm run coverage
-      - run: npm test -w store-template
       - run: npm run test:dist
       - run: npm run check:pkg
       - run: npm run check:licenses

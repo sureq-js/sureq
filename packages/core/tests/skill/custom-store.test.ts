@@ -50,9 +50,9 @@ describe('skill: custom store', () => {
     expect(page()).toContain('runStoreConformance');
   });
 
-  it('skill: the template path is a real folder', () => {
-    const folder = join(repoRoot, 'examples/store-template/src');
-    expect(existsSync(folder) && statSync(folder).isDirectory()).toBe(true);
-    expect(page()).toMatch(/\]\(https:\/\/github\.com\/sureq-js\/sureq\/tree\/main\/examples\/store-template(\/src)?\/?\)/);
+  it('skill: the example stores are real folders', () => {
+    const folders = [...page().matchAll(/\]\(https:\/\/github\.com\/sureq-js\/sureq\/tree\/main\/([^)]+)\)/g)].map((m) => m[1]!);
+    expect(folders).toEqual(expect.arrayContaining(['packages/store-builder/src/rules', 'packages/postgres/src']));
+    for (const folder of folders) expect(existsSync(join(repoRoot, folder)) && statSync(join(repoRoot, folder)).isDirectory(), folder).toBe(true);
   });
 });

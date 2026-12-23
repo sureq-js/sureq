@@ -28,5 +28,5 @@ Using a coding agent? Install the [SureQ agent skill](skills/sureq) with `npx sk
 Upgrading from an earlier release: read [UPGRADING.md](UPGRADING.md) for the order of a rolling upgrade and each release's steps.
 
 Writing your own store: start with [`createStore`](user-docs/04-stores/06-create-store.md) from `@sureq/store-builder`. To write
-every method yourself, follow the [adapter-author guide](user-docs/04-stores/02-writing-your-own.md) and copy the
-[commented template](examples/store-template/README.md), which passes the full conformance suite.
+every method yourself, follow the [adapter-author guide](user-docs/04-stores/02-writing-your-own.md), which links two
+stores that pass the full conformance suite.

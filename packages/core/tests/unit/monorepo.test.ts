@@ -18,7 +18,7 @@ describe('monorepo', () => {
   it('pkg: root is private and declares the workspaces', () => {
     const root = readJson('package.json');
     expect(root['private']).toBe(true);
-    expect(root['workspaces']).toEqual(['packages/*', 'examples/*']);
+    expect(root['workspaces']).toEqual(['packages/*']);
     expect(root['main']).toBeUndefined();
     expect(root['exports']).toBeUndefined();
     for (const s of ['build', 'typecheck', 'test', 'test:types', 'lint', 'coverage', 'test:dist', 'check:pkg']) {
@@ -43,7 +43,7 @@ describe('monorepo', () => {
   });
 
   it('pkg: test:gates runs the stress suite at 100k+ jobs across many pods, then chaos and shutdown', () => {
-    expect(readJson('package.json')['scripts']['test:gates']).toBe('npm run test:gates -w @sureq/core -w @sureq/store-test -w store-template --if-present');
+    expect(readJson('package.json')['scripts']['test:gates']).toBe('npm run test:gates -w @sureq/core -w @sureq/store-test --if-present');
     const core = readJson('packages/core/package.json')['scripts'];
     const size = (key: string) => Number(new RegExp(`\\b${key}=(\\d+)`).exec(core['test:stress'])?.[1]);
     expect(size('SUREQ_STRESS_JOBS')).toBeGreaterThanOrEqual(100_000);
@@ -81,20 +81,11 @@ describe('monorepo', () => {
   });
   it('pkg: packages are versioned on their own; each core peer range accepts the current core version', () => {
     const core = readJson('packages/core/package.json');
-    for (const dir of ['packages/store-test', 'examples/store-template']) {
+    for (const dir of ['packages/store-test']) {
       const p = readJson(`${dir}/package.json`);
       const range = p['peerDependencies']['@sureq/core'] as string;
       expect(caretAccepts(range, core['version']), `${dir} peer ${range} vs core ${core['version']}`).toBe(true);
       expect(p['dependencies'] ?? {}, dir).toEqual({});
-    }
-    expect(readJson('examples/store-template/package.json')['private']).toBe(true);
-  });
-  it('pkg: the store template asks for the same core as the conformance kit it is tested with', () => {
-    const kit = readJson('packages/store-test/package.json')['peerDependencies']['@sureq/core'];
-    const template = readJson('examples/store-template/package.json');
-    expect(template['peerDependencies']['@sureq/core']).toBe(kit);
-    for (const [name, range] of Object.entries((template['devDependencies'] ?? {}) as Record<string, string>)) {
-      if (name.startsWith('@sureq/')) expect(range === '*' || range === kit, `${name} ${range}`).toBe(true);
     }
   });
 });

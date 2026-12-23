@@ -10,7 +10,6 @@ const repo = resolve(here, '../../..');
 const files = {
   guide: join(repo, 'user-docs/04-stores/02-writing-your-own.md'),
   readme: join(repo, 'packages/store-test/README.md'),
-  template: join(repo, 'examples/store-template/README.md'),
   root: join(repo, 'README.md'),
 };
 const groupsDir = join(here, '../src/groups');
@@ -42,10 +41,12 @@ describe('guide', () => {
     const titles = [...guideText.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
     expect(titles).toEqual([
       'Before you start', 'The six primitives', 'How each operation maps to a database', 'Build order', 'Atomicity checklist',
-      'Common mistakes', 'Capabilities', 'The template', 'Running the suite', 'Publishing', 'When the contract changes', 'Getting help',
+      'Common mistakes', 'Capabilities', 'Working examples', 'Running the suite', 'Publishing', 'When the contract changes', 'Getting help',
     ]);
-    // the template cannot show isolation mistakes, so the suite must also run against the real database
-    expect(section('The template')).toMatch(/(?=[\s\S]*\bisolation\b)(?=[\s\S]*\btemplate\b)/i);
+    // every file the examples section names exists
+    const named = [...section('Working examples').matchAll(/^\| \[`[^`]+`\]\(https:\/\/github\.com\/sureq-js\/sureq\/blob\/main\/([^)]+)\)/gm)].map((m) => m[1]!);
+    expect(named.length).toBeGreaterThanOrEqual(10);
+    for (const path of named) expect(existsSync(join(repo, path)), path).toBe(true);
     expect(section('Running the suite')).toMatch(/(?=[\s\S]*\bisolation\b)(?=[\s\S]*\breal database\b)/i);
   });
 
@@ -86,12 +87,10 @@ describe('guide', () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'guide-samples-')));
     onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
     const samples: string[] = [];
-    for (const file of [files.guide, files.template]) {
-      for (const m of text(file).matchAll(/^```ts\n([\s\S]*?)^```/gm)) {
-        const path = join(dir, `sample${samples.length}.ts`);
-        writeFileSync(path, m[1]!);
-        samples.push(path);
-      }
+    for (const m of guideText.matchAll(/^```ts\n([\s\S]*?)^```/gm)) {
+      const path = join(dir, `sample${samples.length}.ts`);
+      writeFileSync(path, m[1]!);
+      samples.push(path);
     }
     expect(samples.length).toBeGreaterThanOrEqual(3);
     const compilerOptions = {

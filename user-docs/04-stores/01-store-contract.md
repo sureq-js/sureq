@@ -208,7 +208,7 @@ Always build `capabilities` with `defineCapabilities`. `new Queue` and `new Prod
 
 ## Request and result types
 
-Each store method has its own request and result types, all exported from `@sureq/core` and `@sureq/core/producer`. You need them only to write a store. They are listed here by group; the fields are in the type definitions, and the comments in [the store template](02-writing-your-own.md#the-template) explain each one.
+Each store method has its own request and result types, all exported from `@sureq/core` and `@sureq/core/producer`. You need them only to write a store. They are listed here by group; the fields are in the type definitions, and the comments in the [working examples](02-writing-your-own.md#working-examples) explain each one.
 
 | Group | Types |
 |---|---|

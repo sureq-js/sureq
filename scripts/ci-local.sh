@@ -25,7 +25,6 @@ step npm run build
 step npm run lint
 step npm run typecheck
 step npm run coverage
-step npm test -w store-template
 step npm run test:dist
 step npm run check:pkg
 step npm run check:licenses
