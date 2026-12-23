@@ -220,6 +220,22 @@ describe('dead-letter queue', () => {
     await q.close();
   });
 
+  it('dlq: countDeadLetters without a reason takes the store\'s own total and reads no job', async () => {
+    const inner = new MemoryStore();
+    const q = new Queue('count', { store: inner, logger: silent });
+    const scope = q.internals.scope;
+    for (const id of ['x', 'y', 'x']) {
+      await q.add(1, { id, maxAttempts: 1 });
+      const [claimed] = (await inner.claim(scope, { workerId: 'w', limit: 1, leaseMs: 60_000, claimId: 'c' })).jobs;
+      await inner.fail(scope, { id, token: claimed!.token, error: '"e"', deadLetter: {} });
+    }
+    const list = vi.spyOn(inner, 'list');
+    // the superseded x is a dead letter still
+    expect(await q.countDeadLetters()).toBe(3);
+    expect(list).not.toHaveBeenCalled();
+    await q.close();
+  });
+
   it('dlq: redrive of a superseded dead letter throws DuplicateJobError', async () => {
     const inner = new MemoryStore();
     const q = new Queue('dup', { store: inner, logger: silent });

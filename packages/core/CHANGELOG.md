@@ -16,6 +16,8 @@ The store contract is frozen at `contractVersion` 1: within 1.x it only gains wh
 - The memory store's retention by count now also deletes superseded records, the finished records of ids that were used
   again. It keeps the newest N of them, apart from the newest N jobs. Before, only an age deleted them, so with the
   default `completed` count a queue that reuses ids kept every old record. Dead letters stay, as before.
+- `countDeadLetters()` without a `reason` takes the total from the store's `stats` instead of reading every dead letter.
+  With 60 000 of them on Postgres it took seconds. With a `reason` it still reads the matching ones.
 
 ## 1.2.0 - 2026-12-22
 
