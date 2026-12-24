@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import pg from 'pg';
 import { inject } from 'vitest';
+import { retryConflict } from '../../src/sql/query.js';
 
 /** URL of the Postgres this run uses: SUREQ_PG_URL, else the embedded server started by the global setup. */
 export async function pgUrl(): Promise<string> {
@@ -28,7 +29,8 @@ const TEST_SCHEMA = /^sq_[a-z0-9_]+_[0-9a-f]{8}$/;
 export async function dropSchema(url: string, schema: string): Promise<void> {
   if (!TEST_SCHEMA.test(schema)) throw new Error(`Refusing to drop schema ${JSON.stringify(schema)}: not a freshSchema name`);
   await withClient(url, async (client) => {
-    await client.query(`DROP SCHEMA IF EXISTS ${client.escapeIdentifier(schema)} CASCADE`);
+    // a statement whose client a test closed can still be ending on the server, and deadlock with the drop
+    await retryConflict(() => client.query(`DROP SCHEMA IF EXISTS ${client.escapeIdentifier(schema)} CASCADE`));
   });
 }
 

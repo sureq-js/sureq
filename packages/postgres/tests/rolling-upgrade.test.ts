@@ -226,7 +226,7 @@ describe('rolling upgrade on postgres', () => {
     const errors: unknown[] = [];
     old.on('error', (e) => void errors.push(e.error));
     const ran: string[] = [];
-    old.process((job) => void ran.push(job.id), live);
+    const worker = old.process((job) => void ran.push(job.id), live);
     await old.ready();
     // the raise lands after the old pod checked the format, so only its watch can see it
     await pod(K1, ns).ready();
@@ -237,6 +237,9 @@ describe('rolling upgrade on postgres', () => {
     const h = await old.health();
     expect(h.format).toMatchObject({ storeFormat: 2, degraded: true });
     expect(h.warnings.map((w) => w.code)).toContain('STORE_FORMAT_AHEAD');
+    // a claim sent just before the raise was seen may still return format-1 work; pause waits for it to end
+    await worker.pause();
+    worker.resume();
     // format-1 work it could read is still left alone: a degraded pod claims nothing
     await stores[1]!.add({ namespace: ns, queue: 'fmt' }, [{ id: 'later', data: '{}', formatVersion: 1, maxAttempts: 1 }]);
     await sleep(1000);

@@ -109,10 +109,9 @@ describe('notify', () => {
     const burst = await rawListen(b, () => counts.push(waitingCount(b)));
     try {
       await Promise.all(Array.from({ length: 1000 }, () => store.add(b, [job()])));
-      await sleep(300);
-      expect(burst.times.length).toBeGreaterThan(0);
+      // the trailing notify can be late on a slow machine; one that was lost never comes
+      expect(await eventually(async () => Math.max(...(await Promise.all(counts))) === 1000)).toBe(true);
       expect(burst.times.length).toBeLessThan(200);
-      expect(Math.max(...(await Promise.all(counts)))).toBe(1000);
     } finally {
       await burst.end();
     }
