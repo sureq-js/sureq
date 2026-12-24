@@ -11,7 +11,7 @@ npm install @sureq/core @sureq/sqlite better-sqlite3
 
 - Node.js 22 or newer, ESM or CommonJS.
 - It needs `@sureq/core` 1.2.1 or later. Older releases clean finished jobs too slowly for a busy queue.
-- `better-sqlite3` 13 is a peer dependency. It is a native module; npm downloads a prebuilt binary for common systems.
+- `better-sqlite3` 13 is a peer dependency. It is a native module that contains prebuilt binaries for common systems. On Windows, `npm ci` with npm 10 or 11 can still ask for Visual Studio. To install without it, run `npm ci --ignore-scripts`, then `npm rebuild <package>` for each other package that needs its install script, such as `bcrypt`.
 
 ## Run a queue
 

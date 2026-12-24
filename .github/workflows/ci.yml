@@ -226,7 +226,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      # npm 10 and 11 run node-gyp for better-sqlite3 on a lockfile install, which fails on Windows without a compiler
+      # they know; the package brings its own binary, so no install script is needed
+      - run: npm ci --ignore-scripts
       - run: npm test -w @sureq/sqlite
       - run: npm run test:conformance -w @sureq/sqlite
 
