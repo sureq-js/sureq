@@ -486,4 +486,13 @@ describe('clean by count', () => {
     expect(await kept()).toEqual(seqs.slice(2, 4));
     expect(await store.counts(sc)).toMatchObject({ completed: 2 });
   });
+
+  it('pg: clean of expired jobs takes name and excludeNames without an age', async () => {
+    // what a queue with a `byName` policy and no age sends
+    const sc = scope();
+    for (const name of ['report', 'mail']) await setRow(sc, (await one(sc, { name })).id, `${finish('completed')}, retain_until = ${at(time - 1)}`);
+    // `retainUntil` decides whatever the name
+    expect(await store.clean(sc, { state: 'completed', retainExpired: true, name: 'report', limit: 1 })).toEqual({ removed: 1, remaining: true });
+    expect(await store.clean(sc, { state: 'completed', retainExpired: true, excludeNames: ['report'], limit: 10 })).toEqual({ removed: 1, remaining: false });
+  });
 });

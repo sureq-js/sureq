@@ -362,4 +362,14 @@ describe('fenced writes', () => {
     expect((await store.renew(sc, { id: j.id, token: j.token, leaseMs: 10 })).ok).toBe(true);
     expect((await store.complete(sc, { id: j.id, token: j.token, result: null })).ok).toBe(true);
   });
+
+  it('pg: release with history false gives the job back and writes no attempt row', async () => {
+    const sc = scope();
+    for (const over of [{}, { delayMs: 1000 }, { reason: 'shutdown' }] as const) {
+      const j = await claimed(sc, {}, { history: false });
+      expect(await store.release(sc, { id: j.id, token: j.token, ...keep, history: false, ...over })).toMatchObject({ ok: true, state: 'delayMs' in over ? 'delayed' : 'waiting' });
+      expect(await attempts(j.seq)).toEqual([]);
+      await store.remove(sc, { id: j.id });
+    }
+  });
 });

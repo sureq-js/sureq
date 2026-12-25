@@ -34,12 +34,12 @@ function candidates(
   // bound only where a mode reads it: a parameter no statement uses has no type
   let olderArg: string | undefined;
   const older = (): string => (olderArg ??= arg(req.olderThanMs ?? 0, 'bigint'));
-  const nameArg = req.name === undefined ? undefined : arg(req.name, 'text');
-  const excluded = req.excludeNames === undefined ? undefined : arg(req.excludeNames, 'text[]');
+  let nameArg: string | undefined;
+  let excluded: string | undefined;
   const named = (a: string): string =>
     [
-      nameArg === undefined ? 'true' : `${a}.name IS NOT DISTINCT FROM ${nameArg}`,
-      excluded === undefined ? 'true' : `(${a}.name IS NULL OR ${a}.name <> ALL(${excluded}))`,
+      req.name === undefined ? 'true' : `${a}.name IS NOT DISTINCT FROM ${(nameArg ??= arg(req.name, 'text'))}`,
+      req.excludeNames === undefined ? 'true' : `(${a}.name IS NULL OR ${a}.name <> ALL(${(excluded ??= arg(req.excludeNames, 'text[]'))}))`,
     ].join(' AND ');
   const scoped = (a: string): string => `${a}.namespace = $1 AND ${a}.queue = $2`;
   const finishedAt = (a: string): string => epochMs(`COALESCE(${a}.finished_at, ${a}.created_at)`);
