@@ -1,7 +1,8 @@
 # Custom store
 
 How to write a SureQ store for your own database, and how to prove it is correct.
-Most users do not need this page: use a published store, or `MemoryStore` in tests.
+Most users do not need this page: use a published store (`@sureq/postgres` or `@sureq/sqlite`), or `MemoryStore` in tests.
+For another database, start with `createStore` from `@sureq/store-builder`: it builds the full store from a few functions over your database. See [Writing a store with createStore](https://github.com/sureq-js/sureq/blob/main/user-docs/04-stores/06-create-store.md). The rest of this page is for writing every method yourself.
 
 ## What a store is
 
@@ -102,8 +103,8 @@ The conformance kit's `reserved` group checks all of it for every store. See [Re
 
 ## Build one
 
-1. Copy the template folder, [examples/store-template](https://github.com/sureq-js/sureq/tree/main/examples/store-template/src), and read its [README](https://github.com/sureq-js/sureq/blob/main/examples/store-template/README.md).
-2. Replace its toy backend with your database, and keep the store logic until the suite passes.
+1. Build the store with `createStore` from `@sureq/store-builder` first: a few functions and a transaction. Go on only when you need database-native claims.
+2. Read what each method must do in [the store builder's rules](https://github.com/sureq-js/sureq/tree/main/packages/store-builder/src/rules), and how a database does it in [the Postgres store](https://github.com/sureq-js/sureq/tree/main/packages/postgres/src).
 3. Implement the methods in the order of the [build order](https://github.com/sureq-js/sureq/blob/main/user-docs/04-stores/02-writing-your-own.md#build-order). Each step ends with a group of the suite that must pass.
 4. Run the conformance kit with `runStoreConformance` from `@sureq/store-test`.
 5. Declare your real capabilities with `defineCapabilities`, and pass the gated groups for each one you declare, such as `capabilities:notify` or `capabilities:durable`.

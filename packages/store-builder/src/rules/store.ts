@@ -21,7 +21,7 @@ import {
   type RemoveResult, type RenewRequest, type RenewResult, type ScheduleRecord, type Scope, type SetProgressRequest, type SetProgressResult,
   type StatsResult, type Store, type StoreCapabilities, type StoreMeta, type SweepRequest, type SweepResult, type SweptJob, type UpdateRequest, type UpdateResult,
 } from '@sureq/core';
-import { facade, type RuleTx as Tx } from '../facade.js';
+import { dueAsWaiting, facade, type RuleTx as Tx } from '../facade.js';
 import type { StoreBackend } from '../types.js';
 import { assertWritable, checkClean, checkObliterate, cleanTx, deleteJob, leaveTombstone, obliterateTx, stats } from './admin.js';
 import { fenceCheck, type FinalKind, type Verdict } from './fence.js';
@@ -36,8 +36,12 @@ import { bad, bool, check, checkJob, FENCED, int, isObj, oneOf, optPayload, optT
 
 const STATES: readonly JobState[] = ['waiting', 'delayed', 'active', 'completed', 'failed', 'cancelled'];
 const MAX_LIST_LIMIT = 1000;
+/** The most due delayed jobs one call moves to waiting. */
+const PROMOTE_LIMIT = 200;
 /** The writes an obliterating queue refuses (renew only when it starts a held job). */
 const MARKED = new Set(['add', 'claim', 'sweep', 'redrive', 'setProgress', 'fireSchedule', 'putSchedule']);
+/** The calls that only read; they run in the backend's `read` when it has one. */
+const READS = new Set(['get', 'list', 'counts', 'stats', 'isPaused', 'getAttempts', 'getSchedule', 'listSchedules', 'listDueSchedules']);
 const isFinished = (s: JobState): boolean => s === 'completed' || s === 'failed' || s === 'cancelled';
 
 /** An atomic add that met a rejected duplicate throws this to roll the whole transaction back. */
@@ -543,12 +547,12 @@ export class BuiltStore implements Store {
   /*
    * SUREQ-CONTRACT: counts
    * WHY: jobs per state; a delayed job that is due already counts as waiting. `blocked` is every waiting job while the queue is paused.
-   * WHY: StoreTx has no count, so this reads every job of the queue on each call (see statsTx in admin.ts).
+   * WHY: core asks for this after every finished job; a backend without `countJobs` reads every job of the queue each time.
    */
   async counts(scope: Scope): Promise<JobCounts> {
     return this.#run('counts', scope, async (tx) => {
       const counts = {} as Record<JobState, number>;
-      for (const s of STATES) counts[s] = (await tx.scan(scope, { state: s })).length;
+      for (const s of STATES) counts[s] = await tx.count(scope, { state: s });
       return { ...counts, blocked: (await tx.getFlag(scope, 'paused')) ? counts.waiting : 0 };
     });
   }
@@ -637,19 +641,32 @@ export class BuiltStore implements Store {
   async #run<T>(op: string, scope: Scope, body: (tx: Tx, now: number) => Promise<T>): Promise<T> {
     this.#ready(op);
     check(op, 'scope', scope, SCOPE, ['namespace', 'queue']);
-    return this.#track(this.#backend.transact({ namespace: scope.namespace, queue: scope.queue }, async (stx) => {
+    const lock = { namespace: scope.namespace, queue: scope.queue };
+    if (this.#backend.read && READS.has(op)) {
+      return this.#track(this.#backend.read(lock, async (stx) => {
+        this.#ready(op);
+        const tx = facade(stx);
+        const now = await tx.now();
+        // WHY: a read moves nothing, so the due jobs only read as waiting; most of the time there are none.
+        const due = await tx.scan(scope, { state: 'delayed', runAtAtMost: now, order: { by: 'runAt', dir: 'asc' }, limit: 1 });
+        return body(due.length === 0 ? tx : dueAsWaiting(tx, now), now);
+      }));
+    }
+    return this.#track(this.#backend.transact(lock, async (stx) => {
       // WHY: a call queued before close must not be served after it.
       this.#ready(op);
       const tx = facade(stx);
       const now = await tx.now();
       // WHY: an obliterating queue refuses writes inside their own transaction (admin.ts).
       if (MARKED.has(op)) await assertWritable(tx, scope);
-      // WHY: every call promotes all of the queue's due delayed jobs in its own transaction, however many there are.
-      for (const rec of await tx.scan(scope, { state: 'delayed', runAtAtMost: now })) {
+      // WHY: a bounded batch per call, earliest first: moving a large backlog in one transaction holds the queue's lock, and
+      // on some databases the whole process, for longer than a lease lasts.
+      const due = await tx.scan(scope, { state: 'delayed', runAtAtMost: now, order: { by: 'runAt', dir: 'asc' }, limit: PROMOTE_LIMIT });
+      for (const rec of due) {
         rec.state = 'waiting';
         await tx.put(scope, rec);
       }
-      return body(tx, now);
+      return body(due.length < PROMOTE_LIMIT ? tx : dueAsWaiting(tx, now), now);
     }));
   }
 

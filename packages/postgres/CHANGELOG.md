@@ -1,5 +1,20 @@
 # @sureq/postgres
 
+## 1.0.2 - 2026-12-24
+
+**Fixed**
+- Retention works again for a queue with `retention.byName` and no age for that state in its own policy. Every cleanup
+  pass failed with `STORE_ERROR` (42P18), so the queue kept all its finished jobs. The first passes after the upgrade
+  delete what has piled up.
+- A worker gives its jobs back on shutdown or pause when the queue has `history: false`. The release failed with
+  `STORE_ERROR` (42P18), so the job stayed active until its lease ran out and then counted as a crash.
+- Retention by count now also deletes superseded records, the finished records of ids that were used again. It keeps the
+  newest N of them, apart from the newest N jobs. Before, only an age deleted them, so with the default `completed` count
+  the table grew by one row for every run of a reused id. The first passes after the upgrade delete what has piled up, a
+  few thousand records per pass. Dead letters stay, as before.
+- `stats` also counts dead letters per reason, so `queue.countDeadLetters({ reason })` no longer reads them all. It needs
+  `@sureq/core` 1.2.1 to be used.
+
 ## 1.0.1 - 2026-12-22
 
 **Fixed**

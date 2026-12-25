@@ -236,7 +236,8 @@ export async function release(ctx: FencedContext, scope: Scope, req: ReleaseRequ
     const closer: Closer = {
       kind: 'release',
       history: req.history,
-      end: { outcome: `'released'`, endedBy: `'shutdown'`, error: 'NULL::bytea', reason: arg(req.reason ?? null, 'text') },
+      // bound only when an attempt row takes it: a parameter no statement uses has no type
+      end: { outcome: `'released'`, endedBy: `'shutdown'`, error: 'NULL::bytea', reason: req.history === false ? 'NULL::text' : arg(req.reason ?? null, 'text') },
       set,
       finalState: `'${state}'`,
       gone: () => 'false',

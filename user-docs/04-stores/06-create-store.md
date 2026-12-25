@@ -9,8 +9,10 @@ Use `createStore` for any database with transactions that can read and then writ
 - You write 13 functions instead of 37 methods. The store you get has every method of the contract, and passes the full conformance suite when your `transact` keeps [the rules below](#the-rules-your-transact-must-keep).
 - The rules live in one package that SureQ tests. Fencing and the duplicate rules are not in your code, so you cannot get them wrong.
 - The cost: one transaction runs at a time per queue, and every call is a read and then a write. A hand-tuned store with single-statement claims is faster.
-- `stats` and `counts` read every job in the queue, finished jobs and dead letters included, on every call. `StoreTx` has no count, so indexes do not change this. Core calls `stats` under the queue lock on every sweeper tick of every pod (every 5 s by default) and on alert ticks. Keep [retention](../03-reference/01-queue.md#retention) of finished jobs short. For a queue that keeps many jobs, write the [full contract](02-writing-your-own.md) and keep per-state counts.
-- Every call also turns all due delayed jobs of its queue into waiting jobs, in its own transaction, so the first call after many delays came due does that work.
+- Give your `StoreTx` the optional [`countJobs`](#counting-jobs). Core asks for counts after every finished job, and without it every answer reads every job in the queue, so a worker slows to tens of jobs a second on a queue of a few thousand.
+- Give it the optional [`scanRetention`](#finding-the-jobs-to-clean) too. Workers run a [retention](../03-reference/01-queue.md#retention) pass once a minute, in pages, and without it every page reads every finished job of its state.
+- If writers make readers wait in your database, as a lock per queue does, give the backend the optional [`read`](#reads-that-do-not-wait), so status pages and health checks do not queue behind workers.
+- Every call (with `read`, every call that writes) also turns up to 200 due delayed jobs of its queue into waiting jobs, in its own transaction. When more are due, the rest already count, list and can be claimed as waiting, and later calls move them. While that lasts, each call does this extra work.
 - Expired tombstones are deleted only by `clean`, at most `limit` per call.
 - For a key-value database with transactions over several keys, such as FoundationDB, Deno KV, etcd or Redis with `WATCH`, see [Using a key-value database](07-key-value-store.md).
 
@@ -154,6 +156,8 @@ The `StoreTx` operations:
 | `putJob` | Create or replace a job, keyed by its id. | `INSERT ... ON CONFLICT (namespace, queue, id) DO UPDATE` |
 | `deleteJob` | Delete a job. A missing job is not an error. | `DELETE FROM jobs WHERE ... AND id = $3` |
 | `scanJobs` | The jobs of a queue that match a `JobScan`: filtered, ordered, then paged by `offset` and `limit`. | `SELECT body FROM jobs WHERE ... ORDER BY ... LIMIT ... OFFSET ...` |
+| `countJobs` | Optional. How many jobs match a `JobScan`, without reading them. See [Counting jobs](#counting-jobs). | `SELECT count(*) FROM jobs WHERE ...` |
+| `scanRetention` | Optional. The finished jobs a cleanup pass may delete, oldest first. See [Finding the jobs to clean](#finding-the-jobs-to-clean). | `SELECT body FROM jobs WHERE ... ORDER BY finished_at, seq LIMIT ...` |
 | `nextCounter` | Advance a queue's `seq`, `low` or `token` counter and return the new value. `seq` and `token` go up by 1, `low` down by 1. Each starts at 0 and never goes back, even after deletes. | `INSERT INTO counters ... ON CONFLICT DO UPDATE SET value = value + 1 RETURNING value` |
 | `getRecord` | One side record by kind, namespace, queue and key, or undefined. | `SELECT sort, body FROM side_records WHERE ...` |
 | `putRecord` | Create or replace a side record. | `INSERT ... ON CONFLICT (kind, namespace, queue, key) DO UPDATE` |
@@ -257,11 +261,19 @@ The SQL on this page is Postgres. A MySQL backend needs these changes:
 4. **The database clock in `now`.** Read the database's own clock, never this process's. In Postgres use `clock_timestamp()`, not `now()`: `now()` is the time the transaction began, which can be before it got the lock, so it can go backwards from one call to the next. If your database clock can step back, keep the last value in a row and return the larger one. Keep one such row per lock: one row shared by every queue makes all their transactions conflict on it. If your database has no clock, see [The clock](07-key-value-store.md#the-clock).
 5. **Durable commits**, if you declare `durable`: a commit is on disk before `transact` resolves (Postgres with `synchronous_commit` on).
 
+### Reads that do not wait
+
+Without more, every call runs in `transact`, so a `get` waits for the claim before it. `read(lock, fn)` is an optional function of the backend, beside `transact`. The builder runs the calls that only read in it: `get`, `list`, `counts`, `stats`, `isPaused`, and the reads of attempts, schedules and workers.
+
+- Do not take the lock. `fn` never writes, so a read-only transaction is safest.
+- All reads of one `fn` must see the same committed state, with every write whose `transact` resolved before the call. In Postgres, use `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY` on the primary.
+- These calls then leave due delayed jobs stored as delayed, and show them as waiting. The next writing call moves them.
+
 ## Starting with matchJobs
 
 `matchJobs(records, scan)` is the reference answer to a `JobScan`. Load a queue's jobs and pass them to `matchJobs`, and your store keeps every rule. Each scan then reads the whole queue, so do not stop there. The suite's largest test claims 500 jobs per iteration, 100,000 at the default 200 iterations, and a whole-queue scan cannot finish it in time. While you work, run the suite with `iterations: 20`. With only `state` and `runAtAtMost` in SQL, it passes at `iterations: 20`. With every field of the table below in SQL, it passes the full suite at the default 200.
 
-Moving filters into SQL makes claims, gets and lists read only the jobs they need. It does not make `stats` and `counts` cheaper: they read every job of every state, as [When to use it](#when-to-use-it) says.
+Moving filters into SQL makes claims, gets and lists read only the jobs they need. `stats` and `counts` need [`countJobs`](#counting-jobs) as well.
 
 Move the filters into `scanJobs` one at a time, and run the suite after each step. A filter can move into SQL when SQL applies it exactly as `matchJobs` does. Keep `matchJobs` for the rest: filtering a smaller set gives the same answer.
 
@@ -299,6 +311,38 @@ Move `order`, `offset` and `limit` last, all together, once every filter is in S
 | `offset`, `limit` | `OFFSET $1 LIMIT $2`, after the order |
 
 Postgres puts nulls last in ascending order by default, so write `NULLS FIRST` yourself.
+
+### Counting jobs
+
+`countJobs(scope, scan)` is optional and returns how many jobs match, the length `scanJobs` would have. The builder calls it with `state`, and for dead letters with `state` and `deadLetter: {}`; it never passes `order`, `offset` or `limit`.
+
+```ts
+import type { Scope } from '@sureq/core'
+import type { JobScan } from '@sureq/store-builder'
+
+declare const db: { query<R = never>(sql: string, params?: unknown[]): Promise<{ rows: R[] }> }
+
+export async function countJobs(scope: Scope, scan: JobScan): Promise<number> {
+  const { rows } = await db.query<{ n: string }>(
+    `SELECT count(*) AS n FROM jobs WHERE namespace = $1 AND queue = $2 AND ($3::text IS NULL OR state = $3) AND (NOT $4::boolean OR dead_letter_at IS NOT NULL)`,
+    [scope.namespace, scope.queue, scan.state ?? null, scan.deadLetter !== undefined],
+  )
+  return Number(rows[0]!.n)
+}
+```
+
+A count over an index still walks the matching entries. For a queue that keeps tens of thousands of finished jobs, keep a total per queue and state in a table of its own, updated by triggers in the same transaction, as `@sureq/sqlite` does.
+
+### Finding the jobs to clean
+
+`scanRetention(scope, scan)` is optional and returns the finished jobs of `scan.state` that retention may delete, at most `scan.limit`. A job is *countable* when it has no `deadLetter`, its `uniqueWhile` is not `'retained'`, and it matches `scan.name` and `scan.excludeNames`. An unnamed job is never excluded.
+
+| `scan.keepLast` | Which jobs | Order |
+|---|---|---|
+| set | The countable jobs, without the newest `keepLast` by `finishedAt` then `seq`. Of those, the ones with `finishedAt + olderThanMs <= now` (`olderThanMs` defaults to 0). | `finishedAt`, then `seq` |
+| not set | Every job whose `retainUntil` is at or before `now`, whatever its name. With `olderThanMs`, also the countable jobs that have no `retainUntil` and no `keep`, once `finishedAt + olderThanMs <= now`. | `retainUntil`, or `finishedAt + olderThanMs`, then `seq` |
+
+`retainUntil`, `keep` and `uniqueWhile` are not among the `jobColumns`, so add columns for them. In SQL it takes two indexes: one on the finish time of countable jobs, one on `retainUntil`. [`operations.ts`](https://github.com/sureq-js/sureq/blob/main/packages/sqlite/src/operations.ts) of `@sureq/sqlite` is a working example. The conformance suite's `retention` tests check it. The builder cleans the superseded records of reused ids itself, so leave them out.
 
 ## Wake-ups
 

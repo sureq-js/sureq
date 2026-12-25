@@ -7,8 +7,7 @@ import { MemoryStore } from '../src/store/memory/memory-store.js';
 import { Queue } from '../src/queue/queue.js';
 import { FORMAT_SUPPORT } from '../src/format/support.js';
 import { finishExt } from '../src/retention/policy.js';
-import type { JobRecord, Store } from '../src/store/contract.js';
-import { createTemplateStore, ToyBackend } from '../../../examples/store-template/src/index.js';
+import type { JobRecord } from '../src/store/contract.js';
 import { LOCK_MODEL, measureClaims } from './claim-throughput.js';
 import { measureIdleClaims } from './poll-latency.js';
 import { countCalls } from './lib/serial-store.js';
@@ -17,8 +16,6 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 export const quantile = (xs: number[], p: number) => (xs.length === 0 ? NaN : [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(xs.length * p))]!);
 const median = (xs: number[]) => quantile(xs, 0.5);
 const RUNS = 3;
-
-export const newStore = (kind: 'memory' | 'template'): Store => (kind === 'memory' ? new MemoryStore() : createTemplateStore({ backend: new ToyBackend() }));
 
 /** Adds `n` jobs in chunks of 1000; resolves to their ids. */
 export async function seed(q: Queue, n: number): Promise<string[]> {
@@ -31,8 +28,8 @@ export async function seed(q: Queue, n: number): Promise<string[]> {
 }
 
 /** Store claim and complete called directly, each call timed; `waiting` jobs stay waiting under the claims. */
-async function storeLatency(kind: 'memory' | 'template', waiting: number, calls: number): Promise<Record<string, number>> {
-  const store = newStore(kind);
+async function storeLatency(waiting: number, calls: number): Promise<Record<string, number>> {
+  const store = new MemoryStore();
   const q = new Queue('latency', { store, logger: false });
   const { scope, history, retention, order, host } = q.internals;
   await seed(q, waiting + calls * 11); // claims of 1 and 10, then the jobs completed, all on top of `waiting`
@@ -65,7 +62,7 @@ async function storeLatency(kind: 'memory' | 'template', waiting: number, calls:
   out['complete.p50Ms'] = quantile(ms, 0.5);
   out['complete.p99Ms'] = quantile(ms, 0.99);
   await q.close();
-  return Object.fromEntries(Object.entries(out).map(([k, v]) => [`${kind}.${k}`, v]));
+  return Object.fromEntries(Object.entries(out).map(([k, v]) => [`memory.${k}`, v]));
 }
 
 /** `queue.cancel` on waiting jobs: latency and store calls per cancel, with default retention. */
@@ -135,7 +132,7 @@ async function baselineOnce(scale: number): Promise<Record<string, number>> {
   rows['throughput.pods1.jobsPerSec'] = await throughput(1, n(20_000), null);
   rows['throughput.pods20.jobsPerSec'] = await throughput(20, n(20_000), null);
   rows['throughput.pods20.modelled.jobsPerSec'] = await throughput(20, n(20_000), LOCK_MODEL);
-  for (const kind of ['memory', 'template'] as const) Object.assign(rows, await storeLatency(kind, n(10_000), n(2000)));
+  Object.assign(rows, await storeLatency(n(10_000), n(2000)));
   const e2e = await endToEnd(n(5000)); // 5000, not 1000: 1000 samples of a few µs did not repeat within 20 %
   rows['endToEnd.p50Ms'] = e2e.p50Ms;
   rows['endToEnd.p99Ms'] = e2e.p99Ms;

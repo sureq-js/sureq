@@ -2,6 +2,7 @@ export type {
   BackendCapabilities,
   JobOrder,
   JobScan,
+  RetentionScan,
   SideAddress,
   SideKind,
   SideRecord,

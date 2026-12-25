@@ -18,7 +18,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['packages/*/src/**/*.ts', 'examples/*/src/**/*.ts'],
+    files: ['packages/*/src/**/*.ts'],
     rules: {
       // No `any` anywhere in src, which covers every exported declaration.
       '@typescript-eslint/no-explicit-any': 'error',

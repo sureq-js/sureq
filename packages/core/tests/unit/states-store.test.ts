@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryStore } from '../../src/store/memory/memory-store.js';
-import { canTransition, effectiveState } from '../../src/job/states.js';
+import { effectiveState } from '../../src/job/states.js';
+import { canMove } from '../../src/store/memory/transitions.js';
 import type { JobRecord } from '../../src/store/contract.js';
 import { SCOPE as scope, ZERO, added, claimReq, newJob as job } from '../helpers/store.js';
 
@@ -109,7 +110,7 @@ describe('states (store)', () => {
     const reachable = (from: string, to: string): boolean => {
       const seen = new Set([from]);
       for (let frontier = [from]; frontier.length; ) {
-        frontier = frontier.flatMap((s) => STATES.filter((t) => canTransition(s as never, t) && !seen.has(t)));
+        frontier = frontier.flatMap((s) => STATES.filter((t) => canMove(s as never, t) && !seen.has(t)));
         frontier.forEach((t) => seen.add(t));
       }
       return seen.has(to);

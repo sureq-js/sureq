@@ -18,9 +18,9 @@ const walk = (dir: string): string[] =>
         return statSync(p).isDirectory() ? walk(p) : p.endsWith('.ts') ? [p] : [];
       });
 
-/** The workspace packages and examples, as absolute paths. */
+/** The workspace packages, as absolute paths. */
 export const workspaceDirs = (): string[] =>
-  ['packages', 'examples'].flatMap((top) => readdirSync(join(repoRoot, top)).map((name) => join(repoRoot, top, name)));
+  readdirSync(join(repoRoot, 'packages')).map((name) => join(repoRoot, 'packages', name));
 
 /** Every TypeScript file that declares tests: each workspace's tests and the conformance groups. */
 export const repoTestFiles = (): string[] => workspaceDirs().flatMap((dir) => [...walk(join(dir, 'tests')), ...walk(join(dir, 'src/groups'))]);

@@ -269,6 +269,30 @@ export const dlqGroup: ConformanceGroup = {
       ]) await rejectsRequest(env.store.redrive(s, req as never), JSON.stringify(req));
     }, { fakeClock: true });
 
+    t.test('dlq: stats counts dead letters per reason, superseded ones too, when the store has that total', async (env) => {
+      const s = env.scope();
+      // optional: core counts by reading the jobs of a store that leaves it out
+      if ((await env.store.stats(s, {})).deadLettersByReason === undefined) return;
+      const byReason = async (): Promise<Record<string, number>> => {
+        const { deadLetters: total, deadLettersByReason } = await env.store.stats(s, {});
+        const some = Object.entries(deadLettersByReason!).filter(([, n]) => n !== 0);
+        assert.equal(some.reduce((sum, [, n]) => sum + n, 0), total, 'the reasons add up to deadLetters');
+        return Object.fromEntries(some);
+      };
+      assert.deepEqual(await byReason(), {});
+      const { job: old } = await deadLetter(env, s);
+      const { job: last } = await deadLetter(env, s, { reason: 'unrecoverable' });
+      await deadLetter(env, s, { reason: 'retryRejected' });
+      await deadLetter(env, s, false);
+      await claimed(env, s);
+      await crash(env, s, 1);
+      assert.deepEqual(await byReason(), { exhausted: 1, unrecoverable: 1, retryRejected: 1, crashLimit: 1 }, 'a failed job that is no dead letter is not counted');
+      await deadLetter(env, s, {}, { id: old.id });
+      assert.deepEqual(await byReason(), { exhausted: 2, unrecoverable: 1, retryRejected: 1, crashLimit: 1 }, 'the superseded one counts still');
+      await redrive(env, s, { ids: [last.id], limit: 1 });
+      assert.deepEqual(await byReason(), { exhausted: 2, retryRejected: 1, crashLimit: 1 }, 'a redriven one does not');
+    }, { fakeClock: true });
+
     t.test('dlq: a superseded dead letter stays a dead letter until it is removed', async (env) => {
       const s = env.scope();
       // keepMs 0: its retainUntil has passed, yet retention never deletes it once it is superseded

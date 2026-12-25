@@ -10,7 +10,7 @@ import { measureSnapshot, measureStatsCost } from '../../bench/observability-cos
 
 const BASELINE_KEYS = [
   'throughput.pods1.jobsPerSec', 'throughput.pods20.jobsPerSec', 'throughput.pods20.modelled.jobsPerSec',
-  ...['memory', 'template'].flatMap((s) => ['claim.limit1', 'claim.limit10', 'complete'].flatMap((k) => [`${s}.${k}.p50Ms`, `${s}.${k}.p99Ms`])),
+  ...['claim.limit1', 'claim.limit10', 'complete'].flatMap((k) => [`memory.${k}.p50Ms`, `memory.${k}.p99Ms`]),
   'endToEnd.p50Ms', 'endToEnd.p99Ms', 'cancel.p50Ms', 'cancel.p99Ms', 'cancel.storeCalls', 'idle.claimsPerMin', 'idle.pod.callsPerMin',
 ];
 
@@ -102,7 +102,7 @@ describe('bench harness', () => {
     expect(p.lagP99Ms).toBeGreaterThanOrEqual(0);
     expect(p.drainPerSec).toBeGreaterThan(0);
     expect(p.drainPerSecBaseline).toBeGreaterThan(0);
-    const s = await measureStatsCost({ store: 'memory', waiting: 100, calls: 20 });
+    const s = await measureStatsCost({ waiting: 100, calls: 20 });
     expect(s.p50Ms).toBeGreaterThan(0);
     expect(s.p99Ms).toBeGreaterThanOrEqual(s.p50Ms);
     const snap = await measureSnapshot({ names: 3, jobs: 50 });

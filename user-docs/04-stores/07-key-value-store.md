@@ -217,7 +217,7 @@ The builder allows a run to be thrown away and run again. From the `StoreBackend
   - `clean` deletes up to `limit` jobs and up to `limit` tombstones.
   - Every call that changes anything also writes its lock key.
 - Keep `addBulk` batches and `clean` limits small enough to fit, and set `limits.maxClaimLimit`.
-- Every call first moves all of the queue's due delayed jobs to waiting, in its own transaction, however many there are. If more delayed jobs are due than your database's cap allows, every call on that queue fails. Keep the number of delayed jobs that can come due at once under the cap, or choose a database without one.
+- Every call first moves up to 200 of the queue's due delayed jobs to waiting, in its own transaction, and writes each of them. If your database's cap is lower than that, every call on the queue fails once that many are due. Keep the number of delayed jobs that can come due at once under the cap, or choose a database with a higher one.
 
 ## The clock
 
@@ -243,7 +243,7 @@ To narrow it, add index keys built from the `jobColumns(rec)` fields, for exampl
 - Write numbers so that they sort as text: add an offset and pad them to a fixed width. Invert the priority, because higher priorities come first.
 - A scan with a `state` lists `idx/<namespace>/<queue>/<state>/`, then gets each job by id. Keep `matchJobs` on that narrowed set: filtering a smaller set gives the same answer.
 - On Redis, an `idx/` prefix read is still a `SCAN` of the whole keyspace. Keep a sorted set per queue and state instead, updated in the same `MULTI`.
-- `stats` and `counts` still read every job of the queue, as [When to use it](06-create-store.md#when-to-use-it) says. Index keys do not change that.
+- `stats` and `counts` read every job of the queue unless your `StoreTx` has [`countJobs`](06-create-store.md#counting-jobs). With index keys it can count the keys of a state instead of loading the jobs.
 
 ## Running the conformance suite
 

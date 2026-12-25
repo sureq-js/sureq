@@ -90,6 +90,17 @@ export interface JobScan {
 export function matchJobs(records: readonly JobRecord[], scan: JobScan): JobRecord[];
 
 // @public
+export interface RetentionScan {
+    excludeNames?: readonly string[];
+    keepLast?: number;
+    limit: number;
+    name?: string | null;
+    now: number;
+    olderThanMs?: number;
+    state: 'completed' | 'failed' | 'cancelled';
+}
+
+// @public
 export interface SideAddress {
     key: string;
     kind: SideKind;
@@ -123,12 +134,14 @@ export interface StoreBackend {
     close(): Promise<void>;
     notify?(scope: Scope): Promise<void>;
     open(): Promise<void>;
+    read?<T>(lock: TxLock, fn: (tx: StoreTx) => Promise<T>): Promise<T>;
     subscribe?(scope: Scope, onWake: () => void): Promise<() => Promise<void>>;
     transact<T>(lock: TxLock, fn: (tx: StoreTx) => Promise<T>): Promise<T>;
 }
 
 // @public
 export interface StoreTx {
+    countJobs?(scope: Scope, scan: JobScan): Promise<number>;
     deleteJob(scope: Scope, id: string): Promise<void>;
     deleteRecord(addr: SideAddress): Promise<void>;
     getJob(scope: Scope, id: string): Promise<JobRecord | undefined>;
@@ -141,6 +154,7 @@ export interface StoreTx {
     scanRecords(scan: SideScan): Promise<Array<SideRecord & {
         key: string;
     }>>;
+    scanRetention?(scope: Scope, scan: RetentionScan): Promise<JobRecord[]>;
 }
 
 // @public

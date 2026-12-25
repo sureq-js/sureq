@@ -149,7 +149,7 @@ export async function counts(ctx: ReadContext, scope: Scope): Promise<JobCounts>
 
 /**
  * Counts, the `runAt` of the oldest claimable waiting job (a due delayed job included; null while the queue is paused),
- * the dead letters (superseded ones included) and store time, all from one statement.
+ * the dead letters per reason (superseded ones included) and store time, all from one statement.
  */
 export async function stats(ctx: ReadContext, scope: Scope, req: Record<string, never>): Promise<StatsResult> {
   checkStats(scope, req);
@@ -160,7 +160,9 @@ export async function stats(ctx: ReadContext, scope: Scope, req: Record<string, 
         (SELECT min(run_at) FROM ${jobs} WHERE namespace = $1 AND queue = $2 AND state = 'delayed' AND run_at <= ${T}))`;
   const sql = `WITH ${clockCte(params, ctx.clock)}, k AS MATERIALIZED (SELECT ${countsSelect(ctx.schema)} FROM c)
     SELECT k.*, ${epochMs('c.t')} AS now, CASE WHEN k.paused THEN NULL ELSE ${epochMs(oldest)} END AS oldest,
-      (SELECT count(*) FROM ${jobs} WHERE namespace = $1 AND queue = $2 AND state = 'failed' AND dead_letter_at IS NOT NULL) AS dead
+      (SELECT COALESCE(jsonb_object_agg(reason, n), '{}') FROM (
+        SELECT dead_letter_reason AS reason, count(*) AS n FROM ${jobs}
+        WHERE namespace = $1 AND queue = $2 AND state = 'failed' AND dead_letter_at IS NOT NULL GROUP BY dead_letter_reason) d) AS dead
     FROM k, c`;
   let row: Record<string, unknown> | undefined;
   try {
@@ -169,10 +171,12 @@ export async function stats(ctx: ReadContext, scope: Scope, req: Record<string, 
     throw mapPgError(error, 'stats', false);
   }
   const at = row?.['oldest'];
+  const deadLettersByReason = (row?.['dead'] ?? {}) as NonNullable<StatsResult['deadLettersByReason']>;
   return {
     counts: toCounts(row),
     oldestWaitingRunAt: at === null || at === undefined ? null : Number(at),
-    deadLetters: Number(row?.['dead'] ?? 0),
+    deadLetters: Object.values(deadLettersByReason).reduce((sum, n) => sum + n, 0),
+    deadLettersByReason,
     now: Number(row?.['now']),
   };
 }

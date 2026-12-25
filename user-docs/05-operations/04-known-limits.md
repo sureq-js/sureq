@@ -12,6 +12,7 @@ These are the limits of this release that you should plan around. Most are by de
 
 - **Node.js 22 or newer only.** Bun and Deno are not supported or tested yet; support is planned for a later release. `UnsupportedRuntimeError` is thrown only on a runtime with no Node-style `process.versions.node`.
 - **`MemoryStore` is not shared or durable.** It keeps jobs in the process, so they are lost when it exits, and other processes cannot see them. To share jobs across pods, use [the Postgres store](../04-stores/04-postgres.md) or another adapter that implements the store contract. See [Writing your own store](../04-stores/02-writing-your-own.md).
+- **`@sureq/sqlite` is for one machine.** Pods on different machines cannot share its file, also not over a network volume. It has no cluster events and no transactional add. See [SQLite](../04-stores/08-sqlite.md#limits).
 - **`MemoryStore` time never goes backwards.** When the system clock steps back, store time stands still until the clock catches up. For the length of the step, delays, leases and schedules run late. Other stores follow their own clock.
 - **A job added inside a long transaction can be missed by the change-feed polling.** A transactional add (`transaction` option) gets its change order when it is inserted, not when you commit. A pod that polls the change feed (no live events) and reads past that point before the commit can miss the job after its lookback window. Claiming and NOTIFY delivery are not affected. Keep transactions short. See [Adding jobs inside your own transaction](../02-guides/19-transactional-enqueue.md).
 - **A transactional add needs a store that supports it.** The Postgres store declares `externalTransaction`. `MemoryStore` and any store without the flag throw `CapabilityError`.
@@ -40,4 +41,4 @@ See [Queue options: retention](../03-reference/01-queue.md#retention) for the po
 - A job the sweeper fails, that is not a dead letter, gets the queue's `failed` policy only. `byName` and the job's own `keep` do not apply.
 - With `cancelled: 0` and `resultGrace: 0`, cancelling a running job deletes it at once. A worker on another pod then sees its lease lost (`leaseLost`), not a cancel.
 - Adding an age to a state that had a count-only or keep-forever policy also ages the jobs already finished under it, from their `finishedAt`.
-- Counts are approximate, by up to `pageSize`.
+- Counts are approximate: between cleanup passes, and for jobs inside `resultGrace`, a queue holds more than its count.

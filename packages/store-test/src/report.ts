@@ -2,8 +2,8 @@ import { writeFile } from 'node:fs/promises';
 import { STORE_CONTRACT_VERSION, type StoreCapabilities } from '@sureq/core';
 import type { ConformanceReport } from './types.js';
 
-/** The conformance suite's own version, written to the report; it grows when tests are added. */
-export const SUITE_VERSION: string = '1';
+/** The conformance suite's version, written to the report: the version of this package, whose releases add tests. */
+export const SUITE_VERSION: string = '1.2.1';
 
 export function buildReport(input: {
   name: string;

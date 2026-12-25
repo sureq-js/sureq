@@ -2,7 +2,7 @@
 name: sureq
 description: Use when building or changing a SureQ job queue in Node.js or TypeScript - adding a queue, a job or a worker, background work, retries, delays, priorities, schedules, dead letters, graceful shutdown, or a custom SureQ store.
 metadata:
-  version: 1.2.0
+  version: 1.2.1
 ---
 
 # SureQ
@@ -30,6 +30,7 @@ Read the rules here first, then open a reference file for the details.
 
 - Create one queue per kind of job, because each queue gets its own retries, retention, alerts and workers.
 - Use a durable, shared store in production, because the built-in `MemoryStore` loses every job when the process exits.
+- Pick `@sureq/postgres` when pods run on several machines, and `@sureq/sqlite` when every process runs on one machine, because a SQLite file cannot be shared over a network. See [Postgres](https://github.com/sureq-js/sureq/blob/main/user-docs/04-stores/04-postgres.md) and [SQLite](https://github.com/sureq-js/sureq/blob/main/user-docs/04-stores/08-sqlite.md).
 - Set a `namespace` per app and environment, because it keeps their jobs apart in one store.
 - Set `maxAttempts` on purpose, because the default of 3 attempts rarely fits every kind of job.
 - Write handlers that are safe to run twice, because SureQ runs each job at least once and a job can run again after a crash.

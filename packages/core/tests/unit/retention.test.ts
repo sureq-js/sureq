@@ -56,6 +56,29 @@ describe('retention', () => {
     await q.close();
   });
 
+  it('retention: a count also keeps only the newest superseded records of reused ids, apart from the live jobs', async () => {
+    const store = new MemoryStore({ clock: () => 1000 });
+    await store.open();
+    const s: Scope = { namespace: 'ns', queue: 'q' };
+    const seqs: number[] = [];
+    for (const id of ['r', 'r', 'r', 'r', 'r', 'other']) {
+      await store.add(s, [{ id, data: '1', formatVersion: 1, maxAttempts: 1 }]);
+      const [rec] = (await store.claim(s, { workerId: 'w', claimId: `c${seqs.length}`, limit: 1, leaseMs: 30_000, history: { max: 10 } })).jobs;
+      await store.complete(s, { id, token: rec!.token, result: 'r' });
+      seqs.push(rec!.seq);
+    }
+    // r and other are live; r#1 to r#4 are superseded
+    const kept = async (): Promise<number[]> => (await Promise.all(seqs.map(async (seq) => ((await store.getAttempts(s, { id: `r#${seq}` })).attempts.length > 0 ? seq : 0)))).filter((seq) => seq > 0);
+    expect(await kept()).toEqual(seqs.slice(0, 4));
+    expect(await store.clean(s, { state: 'completed', keepLast: 2, olderThanMs: 60_000, limit: 10 })).toEqual({ removed: 0, remaining: false });
+    expect(await store.clean(s, { state: 'completed', keepLast: 2, name: 'x', limit: 10 })).toEqual({ removed: 0, remaining: false });
+    expect(await store.clean(s, { state: 'completed', keepLast: 2, limit: 1 })).toEqual({ removed: 1, remaining: true });
+    expect(await kept()).toEqual(seqs.slice(1, 4));
+    expect(await store.clean(s, { state: 'completed', keepLast: 2, limit: 10 })).toEqual({ removed: 1, remaining: false });
+    expect(await kept()).toEqual(seqs.slice(2, 4));
+    expect(await store.counts(s)).toMatchObject({ completed: 2 });
+  });
+
   it('retention: a keep-none record is readable through the grace and its closed attempt goes with it', async () => {
     const h = harness();
     const { job } = await h.queue.add(1, { keep: { completed: 0 } });
@@ -110,6 +133,27 @@ describe('retention', () => {
     await closing;
     expect(ageCalls()).toBe(2 * MAX_PAGES_PER_POLICY + 3);
     await q.close();
+  });
+
+  it('retention: a count deletes every page past it in one pass, and a capped pass goes on at the next tick', async () => {
+    const h = harness({ queue: { retention: { completed: 5, pageSize: 10, resultGrace: 0 } } });
+    const finish = async (n: number, round: string): Promise<void> => {
+      await h.raw.add(h.queue.internals.scope, Array.from({ length: n }, (_, i) => ({ id: `${round}${i}`, data: '1', formatVersion: 1, maxAttempts: 1 })));
+      const { jobs } = await h.raw.claim(h.queue.internals.scope, { workerId: 'w', limit: n, leaseMs: 60_000, claimId: round });
+      for (const j of jobs) await h.raw.complete(h.queue.internals.scope, { id: j.id, token: j.token, result: null });
+    };
+    const host = { client: h.queue.internals.client, scope: h.queue.internals.scope, retention: h.queue.internals.retention };
+    await h.queue.ready();
+    await finish(75, 'a');
+    expect(await runRetentionPass(host)).toEqual({ removed: 70, more: false });
+    expect((await counts(h.queue)).completed).toBe(5);
+    await finish(MAX_PAGES_PER_POLICY * 10 + 20, 'b');
+    const cleaner = new RetentionCleaner(host, (e) => expect.unreachable(String(e)));
+    await cleaner.maybeRun(1_000);
+    expect((await counts(h.queue)).completed).toBe(25);
+    await cleaner.maybeRun(1_001);
+    expect((await counts(h.queue)).completed).toBe(5);
+    await h.queue.close();
   });
 
   it('retention: keep none with resultGrace 0 fires completed event with removed true', async () => {

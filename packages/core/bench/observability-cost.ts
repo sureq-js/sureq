@@ -8,15 +8,15 @@ import { PodMetrics } from '../src/metrics/metrics.js';
 import { DEFAULT_BUCKETS, NameLabels } from '../src/metrics/catalogue.js';
 import type { JobRecord, Store } from '../src/store/contract.js';
 import type { Job } from '../src/job/job.js';
-import { newStore, quantile, seed } from './baseline.js';
+import { quantile, seed } from './baseline.js';
 import { countCalls } from './lib/serial-store.js';
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const QUANTILES = [0.5, 0.95, 0.99];
 
 /** `store.stats(scope, {})` timed `calls` times with `waiting` waiting jobs. */
-export async function measureStatsCost(o: { store: 'memory' | 'template'; waiting: number; calls: number }): Promise<{ p50Ms: number; p99Ms: number }> {
-  const store = newStore(o.store);
+export async function measureStatsCost(o: { waiting: number; calls: number }): Promise<{ p50Ms: number; p99Ms: number }> {
+  const store = new MemoryStore();
   const q = new Queue('stats', { store, logger: false, maxBulkSize: 1000 });
   await q.ready(); // opens the store, also when nothing is seeded
   await seed(q, o.waiting);
@@ -170,13 +170,10 @@ export function bucketFindings(quantiles: number[], buckets: readonly number[] =
 async function main(): Promise<void> {
   const f = (x: number) => x.toFixed(3);
   if (process.argv.includes('--stats')) {
-    console.log('store | waiting jobs | stats() p50 ms | p99 ms | 400 x p99 ms (keep 15 s if at most 15000)');
-    for (const store of ['memory', 'template'] as const) {
-      for (const waiting of [0, 10_000, 100_000, 1_000_000]) {
-        if (store === 'template' && waiting > 100_000) continue;
-        const r = await measureStatsCost({ store, waiting, calls: 200 });
-        console.log([store, waiting, f(r.p50Ms), f(r.p99Ms), (400 * r.p99Ms).toFixed(0)].join(' | '));
-      }
+    console.log('waiting jobs | stats() p50 ms | p99 ms | 400 x p99 ms (keep 15 s if at most 15000)');
+    for (const waiting of [0, 10_000, 100_000, 1_000_000]) {
+      const r = await measureStatsCost({ waiting, calls: 200 });
+      console.log([waiting, f(r.p50Ms), f(r.p99Ms), (400 * r.p99Ms).toFixed(0)].join(' | '));
     }
   } else if (process.argv.includes('--metrics')) {
     const minutes = Number(process.argv[process.argv.indexOf('--metrics') + 1]) || 10;

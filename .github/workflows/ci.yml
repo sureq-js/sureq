@@ -4,8 +4,8 @@ name: ci
 # (the PR was green and up to date with main before the merge), and not on release tags (already tested).
 #
 # A pull request that changes only documentation (user-docs/, docs-site/, skills/, brand/ or *.md files)
-# runs the `docs` job alone: the unit tests, which check the docs against the code. Any other change runs
-# every job. The `ci` job reports the result as one check, which is the one the main branch requires.
+# runs only the `docs` job, the unit tests that check the docs against the code, and the `site` job. Any other
+# change runs every job but `docs`. The `ci` job reports the result as one check, which is the one the main branch requires.
 on:
   pull_request:
   workflow_dispatch:
@@ -66,6 +66,20 @@ jobs:
             npm exec -w @sureq/core -- vitest run tests/skill/samples.test.ts
           done
 
+  # the documentation site, which docs.yml builds and publishes only after a merge; it reads user-docs/, so every
+  # pull request builds it
+  site:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: docs-site/package-lock.json
+      - run: npm ci --prefix docs-site
+      - run: npm run build --prefix docs-site
+
   test:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -84,7 +98,6 @@ jobs:
       - run: npm run typecheck
       # coverage runs the tests of the packages with thresholds; the rest run their tests directly
       - run: npm run coverage
-      - run: npm test -w store-template
       - run: npm run test:dist
       - run: npm run check:pkg
       - run: npm run check:licenses
@@ -198,10 +211,31 @@ jobs:
       - run: npm test -w @sureq/postgres
       - run: npm run test:conformance -w @sureq/postgres
 
+  # the SQLite store on each system it supports: file locks and killed processes behave differently on each
+  sqlite:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # npm 10 and 11 run node-gyp for better-sqlite3 on a lockfile install, which fails on Windows without a compiler
+      # they know; the package brings its own binary, so no install script is needed
+      - run: npm ci --ignore-scripts
+      - run: npm test -w @sureq/sqlite
+      - run: npm run test:conformance -w @sureq/sqlite
+
   # the one check the main branch requires: every job passed, or was skipped for a documentation-only change
   ci:
     if: always()
-    needs: [changes, docs, test, conformance, stress, types, postgres]
+    needs: [changes, docs, site, test, conformance, stress, types, postgres, sqlite]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed or was skipped

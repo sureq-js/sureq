@@ -1,5 +1,6 @@
 import type { JobRecord, Scope } from '@sureq/core';
-import { compareKeys, matchJobs, type BackendCapabilities, type JobScan, type SideAddress, type SideRecord, type SideScan, type StoreBackend, type StoreTx, type TxLock } from '../../src/index.js';
+import { compareKeys, matchJobs, type BackendCapabilities, type JobScan, type RetentionScan, type SideAddress, type SideRecord, type SideScan, type StoreBackend, type StoreTx, type TxLock } from '../../src/index.js';
+import { matchRetention } from '../../src/match.js';
 
 /** Everything a MapBackend stores. Two backends given one MapData behave like two pods on one database. */
 export interface MapData {
@@ -30,6 +31,8 @@ export interface MapBackendOptions {
    * writes and counter advances are all discarded, then for real. A throw from the first run is rethrown at once.
    */
   rerun?: boolean;
+  /** Add the optional `countJobs` and `scanRetention`. */
+  count?: boolean;
 }
 
 export const newMapData = (): MapData => ({ jobs: new Map(), counters: new Map(), records: new Map(), locks: new Map(), subscribers: new Map() });
@@ -48,6 +51,7 @@ export class MapBackend implements StoreBackend {
   readonly #clock: () => number;
   readonly #live: boolean;
   readonly #rerun: boolean;
+  readonly #count: boolean;
   #last = -Infinity;
 
   constructor(opts: MapBackendOptions = {}) {
@@ -56,6 +60,7 @@ export class MapBackend implements StoreBackend {
     this.#clock = opts.clock ?? (() => systemNow());
     this.#live = opts.live ?? false;
     this.#rerun = opts.rerun ?? false;
+    this.#count = opts.count ?? false;
     if (opts.notify) {
       this.subscribe = async (scope, onWake) => {
         const key = scopeKey(scope);
@@ -132,6 +137,10 @@ export class MapBackend implements StoreBackend {
         const table = read(jobs, this.data.jobs, scopeKey(scope));
         return hits.map((h) => table.get(h.id)!);
       },
+      ...(this.#count && {
+        countJobs: async (scope: Scope, scan: JobScan) => matchJobs([...read(jobs, this.data.jobs, scopeKey(scope)).values()], scan).length,
+        scanRetention: async (scope: Scope, scan: RetentionScan) => matchRetention([...read(jobs, this.data.jobs, scopeKey(scope)).values()], scan),
+      }),
       nextCounter: async (scope, name) => {
         const key = `${scopeKey(scope)}|${name}`;
         const next = (counters.get(key) ?? this.data.counters.get(key) ?? 0) + (name === 'low' ? -1 : 1);

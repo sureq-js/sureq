@@ -2231,6 +2231,7 @@ export class StalledJobError extends SureQError {
 export interface StatsResult {
     counts: JobCounts;
     deadLetters: number;
+    deadLettersByReason?: Partial<Record<DeadLetterReason, number>>;
     now: StoreTime;
     oldestWaitingRunAt: StoreTime | null;
 }

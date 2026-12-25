@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { MemoryStore } from '@sureq/core';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { SUITE_VERSION } from '../src/index.js';
 import { GROUPS } from '../src/groups/index.js';
 import { BROKEN } from './broken/index.js';
 import { runAgainst, type RunResult } from './helpers/run-against.js';
@@ -98,13 +99,13 @@ describe('suite', { timeout: 600_000 }, () => {
     const env = { ...process.env, SMOKE_REPORT_DIR: out, SMOKE_SKIP: GROUPS.map((g) => g.name).join(','), NODE_TEST_CONTEXT: undefined, VITEST: undefined, VITEST_WORKER_ID: undefined, VITEST_POOL_ID: undefined };
     const run = (cmd: string, args: string[]) => execFileSync(cmd, args, { cwd: root, env, stdio: 'pipe' });
     run(process.execPath, ['--import', 'tsx', '--test', 'tests/smoke/node/smoke.test.ts']);
-    expect(read('node').suite).toBe('1');
+    expect(read('node').suite).toBe(SUITE_VERSION);
     run(process.execPath, [join(dirname(createRequire(import.meta.url).resolve('vitest/package.json')), 'vitest.mjs'), 'run', '--config', 'tests/smoke/vitest/vitest.config.ts']);
-    expect(read('vitest').suite).toBe('1');
+    expect(read('vitest').suite).toBe(SUITE_VERSION);
     // jest is a devDependency, so this runs everywhere (locally and in CI); a missing jest fails here instead of skipping
     const jest = createRequire(import.meta.url).resolve('jest/bin/jest');
     run(process.execPath, [jest, '--rootDir', 'tests/smoke/jest']);
-    expect(read('jest').suite).toBe('1');
+    expect(read('jest').suite).toBe(SUITE_VERSION);
   });
 });
 

@@ -35,8 +35,8 @@ from text with byte arrays kept.
 ## Documentation
 
 The full guide, with a Postgres backend, the tables and the rules `transact` must keep, is
-[Writing a store with createStore](https://github.com/sureq-js/sureq/blob/main/user-docs/04-stores/04-create-store.md).
-For a key-value database, see [Using a key-value database](https://github.com/sureq-js/sureq/blob/main/user-docs/04-stores/05-key-value-store.md).
+[Writing a store with createStore](https://github.com/sureq-js/sureq/blob/main/user-docs/04-stores/06-create-store.md).
+For a key-value database, see [Using a key-value database](https://github.com/sureq-js/sureq/blob/main/user-docs/04-stores/07-key-value-store.md).
 The store contract is in [Stores](https://github.com/sureq-js/sureq/blob/main/user-docs/04-stores/01-store-contract.md),
 and the guide to writing a store by hand is
 [Writing your own store](https://github.com/sureq-js/sureq/blob/main/user-docs/04-stores/02-writing-your-own.md).

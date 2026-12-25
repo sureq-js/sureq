@@ -19,6 +19,31 @@ Within `@sureq/postgres` 1.x (the store package's own major version, not core's)
 
 **Skipping releases.** You can upgrade from any 1.x straight to any later 1.y when no section in between lists a manual step; otherwise the sections say where to stop. A rolling upgrade, with old and new pods side by side, is supported only between adjacent minor versions of `@sureq/core` (1.0 and 1.1, not 1.0 and 1.2). To skip a minor version, stop all old pods before you start the new ones.
 
+## 1.2
+
+Core 1.2 (`@sureq/core` 1.2.x), with `@sureq/postgres` 1.0.1 and 1.0.2, `@sureq/store-test` 1.2, `@sureq/store-builder` 1.1 and 1.2, and the first `@sureq/sqlite`, 1.0.0.
+
+| Question | Answer |
+|---|---|
+| Schema versions added | None. Postgres stays at `0001`. |
+| Migration required before rollout | No. `npx sureq-postgres migrate` finds nothing to apply on a schema from 1.0.0. |
+| Minimum previous version for a rolling upgrade | `@sureq/core` 1.1.x. |
+| Manual steps | None, unless you need old runs of reused ids: see [Old runs of reused ids are deleted](#old-runs-of-reused-ids-are-deleted). Authors of a custom store: see [Custom stores and the 1.2 kit](#custom-stores-and-the-12-kit). |
+
+### Old runs of reused ids are deleted
+
+When a job is added again under the id of a finished job, the old record is kept as a superseded record. From `@sureq/core` 1.2.1 (memory store) and `@sureq/postgres` 1.0.2, retention by count, such as the default newest 1000 completed jobs, also deletes superseded records past the newest N. Before, only an age deleted them, so they piled up.
+
+The first cleanup passes after the upgrade delete what has piled up, a few thousand records per pass. To keep more of them, raise the count, or set an age or `true` instead of a count, before you roll the pods. Dead letters stay, as before.
+
+### `@sureq/sqlite`
+
+`@sureq/sqlite` 1.0.0 is new, so there is nothing to upgrade from. It needs `@sureq/core` 1.2.1 or later. See [SQLite](user-docs/04-stores/08-sqlite.md).
+
+### Custom stores and the 1.2 kit
+
+The store contract stays at `contractVersion` 1, and a store that works on core 1.1 works on 1.2. `@sureq/store-test` 1.2 adds one test: `listSchedules` orders keys by code point, also above U+FFFF. A store that sorts keys with JavaScript's `<` fails it. A `createStore` backend that sorts side records in JavaScript can use `compareKeys` from `@sureq/store-builder` 1.1; in Postgres, use `COLLATE "C"`.
+
 ## 1.1
 
 Core 1.1 (`@sureq/core` 1.1.0), with `@sureq/store-test` 1.1.0 and the first `@sureq/postgres`, 1.0.0.

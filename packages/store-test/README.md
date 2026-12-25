@@ -56,5 +56,4 @@ runner's test timeout for the long tests (for Vitest, `testTimeout: 600_000`).
 
 The step-by-step guide is [Writing your own store](https://github.com/sureq-js/sureq/blob/main/user-docs/04-stores/02-writing-your-own.md): the six
 primitives, the build order, an atomicity checklist for every method, the common mistakes and the test that catches
-each, and publishing. The finished example is [`examples/store-template`](https://github.com/sureq-js/sureq/blob/main/examples/store-template/README.md),
-a commented store that passes the whole suite.
+each, publishing, and two stores to learn from that pass the whole suite.

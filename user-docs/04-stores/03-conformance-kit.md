@@ -142,7 +142,7 @@ With `report` set, the suite writes a `ConformanceReport` as JSON after the last
 
 ```json
 {
-  "suite": "1",
+  "suite": "1.2.1",
   "contractVersion": 1,
   "store": "memory-store",
   "capabilities": { "transactions": true, "skipLocked": true, "notify": true, "durable": false, "shared": false },
@@ -159,7 +159,7 @@ With `report` set, the suite writes a `ConformanceReport` as JSON after the last
 
 | Field | Type | Meaning |
 |---|---|---|
-| `suite` | `string` | The suite version, `SUITE_VERSION`. |
+| `suite` | `string` | The version of `@sureq/store-test` that ran, `SUITE_VERSION`. Reports from before 1.2.1 say `'1'`. |
 | `contractVersion` | `number` | The contract version of the `@sureq/core` the suite ran against (its `STORE_CONTRACT_VERSION`), not the store's. |
 | `store` | `string` | The `name` option. |
 | `capabilities` | `StoreCapabilities \| null` | The store's declared capabilities. |
@@ -177,7 +177,7 @@ With `report` set, the suite writes a `ConformanceReport` as JSON after the last
 | Export | Meaning |
 |---|---|
 | `runStoreConformance(options)` | Registers the suite with the test runner. Returns nothing. |
-| `SUITE_VERSION` | The suite version, `'1'`. |
+| `SUITE_VERSION` | The version of the installed `@sureq/store-test`, such as `'1.2.1'`. |
 | `ConformanceOptions`, `ConformanceReport`, `HarnessContext`, `StoreHandle`, `RunnerHooks`, `TestClock`, `ExternalTransactions`, `TestTransaction` | The types above. |
 
 See [Writing your own store](02-writing-your-own.md) for the build order that maps each group to the methods it checks.

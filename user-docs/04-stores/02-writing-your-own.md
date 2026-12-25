@@ -1,6 +1,6 @@
 # Writing your own store
 
-This page walks you through writing a store adapter: a `Store` over your own database, so that pods in several processes share one set of jobs. You do not need to know SureQ's code. You need the [store contract](01-store-contract.md), the [store template](#the-template) and the [conformance kit](03-conformance-kit.md).
+This page walks you through writing a store adapter: a `Store` over your own database, so that pods in several processes share one set of jobs. You do not need to know SureQ's code. You need the [store contract](01-store-contract.md), the [working examples](#working-examples) and the [conformance kit](03-conformance-kit.md).
 
 > **The contract is frozen at `contractVersion` 1.** Within this major version it only gains what your store can leave out, so an adapter that passes the suite keeps working with later cores. Your adapter states the `contractVersion` it implements, and core refuses a store whose version it does not support.
 
@@ -120,7 +120,7 @@ Each one has a symptom and the test that catches it.
 | A separate counter that drifts from the data | `getCounts` disagrees with `getJobs`. | `contract: counts equal list totals per state after a mixed workload` |
 | Stale reads in `claim` or in a fenced write | Races count a crash twice, or lose a write. | the race tests, such as `sweep: concurrent sweepers count each crash exactly once` |
 
-The phantom read cannot show up in the template, because its transactions never overlap. Use a unique index or a conditional write, and run the suite against your real database with `iterations: 1000`.
+The phantom read cannot show up while transactions never overlap, as on a single connection. Use a unique index or a conditional write, and run the suite against your real database with `iterations: 1000`.
 
 ## Capabilities
 
@@ -162,37 +162,34 @@ One more optional flag lets callers add jobs inside their own transaction:
 
 `open(opts)` receives `{ publish, podId }` from core. Keep them for the records you publish: publish only when `publish` is `true`. Absent means `false`; core always passes it.
 
-## The template
+## Working examples
 
-The SureQ repository has a complete, commented adapter that passes the whole suite: [`examples/store-template`](https://github.com/sureq-js/sureq/tree/main/examples/store-template). It is not published. Copy it, replace the storage parts, and keep the logic. Its own [README](https://github.com/sureq-js/sureq/blob/main/examples/store-template/README.md) shows how.
+Two stores in the SureQ repository pass the whole suite. Read them side by side: the first shows what each method must do, the second how a real database does it.
 
-> The template's backend is for learning only: one process, one writer, everything held in memory and journaled to a file. Do not run it in production.
+**The rules, in plain TypeScript.** [`packages/store-builder/src/rules`](https://github.com/sureq-js/sureq/tree/main/packages/store-builder/src/rules) is the logic behind `createStore`: every method of the contract as reads and writes inside one transaction, with the reason for each step.
 
 | File | What it is |
 |---|---|
-| `src/store.ts` | The store methods. Each has a `SUREQ-CONTRACT: <method>` block with `WHY:` lines. Places where a real database differs carry a `REPLACE-ME:` line naming the SQL, Redis and MongoDB way. |
-| `src/fence.ts` | `fenceCheck`, the one helper behind `renew`, `complete`, `fail` and `release`. |
-| `src/admin.ts` | `stats`, `clean`, `obliterate`, and the check that refuses writes to a queue being obliterated. |
-| `src/schedules.ts` | The schedule records, with a `rev` compare-and-set. |
-| `src/attempts.ts` | Attempt records: the claim opens one per attempt and the call that ends it closes it, in the same transaction. |
-| `src/dlq.ts` | Dead letters: the marker written when a job fails for good, the `list` filters, and `redrive`. |
-| `src/replace.ts` | How `add` with `onDuplicate: 'replace'` rewrites the existing record. |
-| `src/check.ts` | The request checks every method runs first. Unknown fields are refused. |
-| `src/namespace.ts` | The per-namespace format record. |
-| `src/workers.ts` | The worker registry. |
-| `src/retention.ts` | The finishing write that deletes a job or stamps when it may be deleted, and the rules `clean` deletes by. |
-| `src/backend.ts` | The toy backend: `transact` (one writer at a time), `serverNow`, and the small `Tx` API the store is written against. This is the file you replace. |
-| `tests/conformance.test.ts` | Runs the whole suite against the template and checks the report. |
+| [`store.ts`](https://github.com/sureq-js/sureq/blob/main/packages/store-builder/src/rules/store.ts) | The store methods. Each rule block starts with `SUREQ-CONTRACT: <method>` and has `WHY:` lines. |
+| [`fence.ts`](https://github.com/sureq-js/sureq/blob/main/packages/store-builder/src/rules/fence.ts) | `fenceCheck`, the one helper behind `renew`, `complete`, `fail` and `release`. |
+| [`check.ts`](https://github.com/sureq-js/sureq/blob/main/packages/store-builder/src/rules/check.ts) | The request checks every method runs first. Unknown fields are refused. |
+| [`replace.ts`](https://github.com/sureq-js/sureq/blob/main/packages/store-builder/src/rules/replace.ts) | How `add` with `onDuplicate: 'replace'` rewrites the existing record. |
+| [`attempts.ts`](https://github.com/sureq-js/sureq/blob/main/packages/store-builder/src/rules/attempts.ts) | Attempt records: the claim opens one per attempt and the call that ends it closes it, in the same transaction. |
+| [`dlq.ts`](https://github.com/sureq-js/sureq/blob/main/packages/store-builder/src/rules/dlq.ts) | Dead letters: the marker written when a job fails for good, the `list` filters, and `redrive`. |
+| [`retention.ts`](https://github.com/sureq-js/sureq/blob/main/packages/store-builder/src/rules/retention.ts) | The finishing write that deletes a job or stamps when it may be deleted, and the rules `clean` deletes by. |
+| [`admin.ts`](https://github.com/sureq-js/sureq/blob/main/packages/store-builder/src/rules/admin.ts) | `stats`, `clean`, `obliterate`, and the check that refuses writes to a queue being obliterated. |
+| [`schedules.ts`](https://github.com/sureq-js/sureq/blob/main/packages/store-builder/src/rules/schedules.ts) | The schedule records, with a `rev` compare-and-set. |
+| [`workers.ts`](https://github.com/sureq-js/sureq/blob/main/packages/store-builder/src/rules/workers.ts) | The worker registry. |
+| [`namespace.ts`](https://github.com/sureq-js/sureq/blob/main/packages/store-builder/src/rules/namespace.ts) | The per-namespace format record. |
 
-To use it:
+**A database-native store.** [`packages/postgres/src`](https://github.com/sureq-js/sureq/tree/main/packages/postgres/src) is written by hand against the full contract. `store.ts` has the methods, `ops/` the SQL behind them, such as `ops/claim.ts` and `ops/finish.ts`, and `migrations/` the tables and indexes.
 
-1. Copy the folder into your adapter package and rename it `sureq-store-<backend>`.
-2. Replace `src/backend.ts` with code over your database: `transact`, `serverNow` and the `Tx` members. Search for `REPLACE-ME:` to find every place the toy differs from a real database.
-3. Keep `src/store.ts` as it is until the suite passes. Then move the checks into your database's own atomic operations: a single `UPDATE ... RETURNING` is much better than a read and a write.
-4. Declare your real capabilities in the `defineCapabilities` call.
-5. Run the suite and paste its report into your README.
+A good way to start:
 
-The template's backend runs one transaction at a time, so isolation problems (phantom reads at READ COMMITTED, lost updates, write skew, deadlocks, serialization failures, replica lag) and missing indexes never appear there. Passing the suite on the template proves the logic, not your isolation choices.
+1. Build your store with [`createStore`](06-create-store.md) first, and get the suite to pass. You may find it is fast enough.
+2. If it is not, write the full contract in the [build order](#build-order). Take the logic of each method from the rules, and turn its reads and writes into your database's own atomic operation: a single `UPDATE ... RETURNING` is much better than a read and a write.
+3. Declare your real capabilities in the `defineCapabilities` call.
+4. Run the suite and paste its report into your README.
 
 ## Running the suite
 

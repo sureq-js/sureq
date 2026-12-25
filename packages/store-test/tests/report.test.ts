@@ -44,6 +44,8 @@ describe('report', () => {
       ['suite', 'contractVersion', 'store', 'capabilities', 'passed', 'failed', 'skipped', 'skippedGroups', 'conformant', 'mode', 'modes', 'concurrency'].sort(),
     );
     expect(report.suite).toBe(SUITE_VERSION);
+    // the package's own version, so a report says which tests the store passed
+    expect(SUITE_VERSION).toBe((JSON.parse(readFileSync(join(import.meta.dirname, '../package.json'), 'utf8')) as { version: string }).version);
     expect(report.contractVersion).toBe(STORE_CONTRACT_VERSION);
     expect(report.store).toBe('probe-store');
     expect(report.capabilities).toEqual(new MemoryStore().capabilities);

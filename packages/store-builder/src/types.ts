@@ -100,6 +100,32 @@ export interface JobScan {
   limit?: number;
 }
 
+/** What `scanRetention` selects: the finished jobs a cleanup pass may delete, at most `limit` of them. */
+export interface RetentionScan {
+  /** Only jobs in this finished state. */
+  state: 'completed' | 'failed' | 'cancelled';
+  /** Store time. */
+  now: number;
+  /**
+   * Set: by count. Of the jobs with no dead letter that are not `uniqueWhile: 'retained'` and match the names, skip the
+   * newest `keepLast` by `finishedAt` then `seq`; of the rest, the ones with `finishedAt + olderThanMs <= now`, ordered by
+   * `finishedAt` then `seq`, oldest first.
+   *
+   * Not set: by expiry, ordered by expiry then `seq`, the ones whose expiry is at or before `now`. A job with a
+   * `retainUntil` expires then, whatever its name. With `olderThanMs`, a job with no `retainUntil`, `keep` or dead letter
+   * that is not `retained` and matches the names expires at `finishedAt + olderThanMs`. Any other job never does.
+   */
+  keepLast?: number;
+  /** An age in milliseconds; see `keepLast`. */
+  olderThanMs?: number;
+  /** Only jobs of this name (`null` is the unnamed job). */
+  name?: string | null;
+  /** No jobs of these names; an unnamed job is never excluded. */
+  excludeNames?: readonly string[];
+  /** Return at most this many. */
+  limit: number;
+}
+
 /**
  * The operations a store may perform inside one transaction. Everything read sees the transaction's own earlier
  * writes; nothing written is visible to others until the transaction commits.
@@ -128,6 +154,19 @@ export interface StoreTx {
    * state, Mongo `find().sort().limit()` on a compound index.
    */
   scanJobs(scope: Scope, scan: JobScan): Promise<JobRecord[]>;
+  /**
+   * How many jobs of a scope match `scan`: the length of `scanJobs` for the same scan, without reading the jobs. The
+   * builder never passes `order`, `offset` or `limit`. Optional, but give it for any real database: core asks for
+   * counts after every finished job, and without this each answer reads every job of the queue. SQL `SELECT count(*)`,
+   * or per-state totals kept in the writes that change them.
+   */
+  countJobs?(scope: Scope, scan: JobScan): Promise<number>;
+  /**
+   * The finished jobs of a scope that `scan` selects, in its order. Optional, but give it for a queue that finishes or
+   * keeps many jobs: every worker runs cleanup passes, and without this each page of a pass reads every finished job of
+   * its state. SQL answers from an index on the finish time and one on `retainUntil`.
+   */
+  scanRetention?(scope: Scope, scan: RetentionScan): Promise<JobRecord[]>;
   /**
    * Advance one of the scope's counters and return its new value. `seq` and `token` return the previous value + 1;
    * `low` returns the previous value − 1. Each starts at 0 and never goes back, even after deletes: SQL a counters row
@@ -198,6 +237,13 @@ export interface StoreBackend {
    * raised by a `StoreTx` call may be retried like a failed commit.
    */
   transact<T>(lock: TxLock, fn: (tx: StoreTx) => Promise<T>): Promise<T>;
+  /**
+   * Run `fn`, which only reads, without waiting for transactions under `lock`. Optional: give it when a writer makes
+   * readers wait, as an exclusive lock does; without it the calls that only read run in `transact`. All reads of one
+   * `fn` see the same committed state, and that state holds every write whose `transact` resolved before this call: SQL a
+   * read-only `REPEATABLE READ` transaction on the primary, without the lock. `fn` may be called more than once.
+   */
+  read?<T>(lock: TxLock, fn: (tx: StoreTx) => Promise<T>): Promise<T>;
   /** Call `onWake` when another process notifies the scope; resolves to an unsubscribe function. */
   subscribe?(scope: Scope, onWake: () => void): Promise<() => Promise<void>>;
   /** Wake the scope's subscribers in every process. */

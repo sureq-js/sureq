@@ -1,0 +1,71 @@
+{
+  "name": "@sureq/sqlite",
+  "version": "1.0.0",
+  "description": "SQLite store for SureQ: durable jobs in one file, no server",
+  "keywords": [
+    "sureq",
+    "job-queue",
+    "queue-store",
+    "sqlite",
+    "better-sqlite3",
+    "typescript"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sureq-js/sureq.git",
+    "directory": "packages/sqlite"
+  },
+  "homepage": "https://github.com/sureq-js/sureq/tree/main/packages/sqlite#readme",
+  "bugs": {
+    "url": "https://github.com/sureq-js/sureq/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "sideEffects": false,
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --exclude tests/conformance.test.ts",
+    "test:conformance": "vitest run tests/conformance.test.ts",
+    "test:dist": "npm run build -w @sureq/core -w @sureq/store-builder -w @sureq/sqlite && vitest run -c vitest.dist.config.ts",
+    "check:pkg": "npm run build -w @sureq/core -w @sureq/store-builder -w @sureq/sqlite && node ../../scripts/check-pkg.mjs"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
+  "peerDependencies": {
+    "@sureq/core": "^1.2.1",
+    "better-sqlite3": "^13.0.0"
+  },
+  "devDependencies": {
+    "@sureq/core": "*",
+    "@sureq/store-builder": "*",
+    "@sureq/store-test": "*",
+    "@types/better-sqlite3": "*",
+    "better-sqlite3": "^13.2.0"
+  }
+}

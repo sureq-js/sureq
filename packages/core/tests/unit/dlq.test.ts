@@ -220,6 +220,46 @@ describe('dead-letter queue', () => {
     await q.close();
   });
 
+  it('dlq: countDeadLetters without a reason takes the store\'s own total and reads no job', async () => {
+    const inner = new MemoryStore();
+    const q = new Queue('count', { store: inner, logger: silent });
+    const scope = q.internals.scope;
+    for (const id of ['x', 'y', 'x']) {
+      await q.add(1, { id, maxAttempts: 1 });
+      const [claimed] = (await inner.claim(scope, { workerId: 'w', limit: 1, leaseMs: 60_000, claimId: 'c' })).jobs;
+      await inner.fail(scope, { id, token: claimed!.token, error: '"e"', deadLetter: {} });
+    }
+    const list = vi.spyOn(inner, 'list');
+    // the superseded x is a dead letter still
+    expect(await q.countDeadLetters()).toBe(3);
+    expect(list).not.toHaveBeenCalled();
+    await q.close();
+  });
+
+  it('dlq: countDeadLetters of a reason takes the store\'s total per reason, and reads the jobs of a store without one', async () => {
+    const inner = new MemoryStore();
+    const q = new Queue('count', { store: inner, logger: silent });
+    const scope = q.internals.scope;
+    for (const [id, reason] of [['x', 'exhausted'], ['y', 'unrecoverable'], ['x', 'exhausted']] as const) {
+      await q.add(1, { id, maxAttempts: 1 });
+      const [claimed] = (await inner.claim(scope, { workerId: 'w', limit: 1, leaseMs: 60_000, claimId: 'c' })).jobs;
+      await inner.fail(scope, { id, token: claimed!.token, error: '"e"', deadLetter: { reason } });
+    }
+    const counts = async () => [await q.countDeadLetters({ reason: 'exhausted' }), await q.countDeadLetters({ reason: 'unrecoverable' }), await q.countDeadLetters({ reason: 'crashLimit' })];
+    const list = vi.spyOn(inner, 'list');
+    expect(await counts()).toEqual([2, 1, 0]);
+    expect(list).not.toHaveBeenCalled();
+    // a store from before the total per reason
+    const stats = inner.stats.bind(inner);
+    vi.spyOn(inner, 'stats').mockImplementation(async (s, req) => {
+      const { deadLettersByReason: _, ...old } = await stats(s, req);
+      return old;
+    });
+    expect(await counts()).toEqual([2, 1, 0]);
+    expect(list).toHaveBeenCalledTimes(3);
+    await q.close();
+  });
+
   it('dlq: redrive of a superseded dead letter throws DuplicateJobError', async () => {
     const inner = new MemoryStore();
     const q = new Queue('dup', { store: inner, logger: silent });

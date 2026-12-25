@@ -4,8 +4,8 @@
 import type { JobRecord, JobState, ScheduleRecord, Scope, StoredAttempt, StoreMeta, WorkerRecord } from '@sureq/core';
 import { decodeBody, decodeJob, encodeBody, encodeJob } from './codec.js';
 import { compareKeys } from './keys.js';
-import { matchJobs } from './match.js';
-import type { JobScan, SideAddress, SideKind, StoreTx } from './types.js';
+import { matchJobs, matchRetention } from './match.js';
+import type { JobScan, RetentionScan, SideAddress, SideKind, StoreBackend, StoreTx, TxLock } from './types.js';
 
 /** The last finalising write of a job that was deleted; a repeated write still gets its answer. */
 export interface Tombstone {
@@ -48,6 +48,10 @@ export interface RuleTx {
   put(scope: Scope, rec: JobRecord): Promise<void>;
   delete(scope: Scope, id: string): Promise<void>;
   scan(scope: Scope, filter: ScanFilter): Promise<JobRecord[]>;
+  /** How many jobs match, by the backend's `countJobs` or else the length of a scan; history records are not counted. */
+  count(scope: Scope, filter: JobScan): Promise<number>;
+  /** The finished jobs a retention `clean` may delete, by the backend's `scanRetention` or else from a scan of the state; no history records. */
+  retention(scope: Scope, scan: RetentionScan): Promise<JobRecord[]>;
   nextSeq(scope: Scope): Promise<number>;
   lowSeq(scope: Scope): Promise<number>;
   nextToken(scope: Scope): Promise<number>;
@@ -80,6 +84,51 @@ export interface RuleTx {
   putWorker(namespace: string, rec: WorkerRecord): Promise<void>;
   deleteWorker(namespace: string, workerId: string): Promise<void>;
   scanWorkers(namespace: string): Promise<WorkerRecord[]>;
+}
+
+/** One transaction for a call that only reads: the backend's `read`, or else `transact`. */
+export const readTx = <T>(backend: StoreBackend, lock: TxLock, fn: (tx: StoreTx) => Promise<T>): Promise<T> =>
+  backend.read ? backend.read(lock, fn) : backend.transact(lock, fn);
+
+/**
+ * `tx` while delayed jobs are due that the call does not move to waiting (it only reads, or they are too many): the due ones still stored as delayed read as
+ * waiting, so a rule sees the same states either way.
+ */
+export function dueAsWaiting(tx: RuleTx, now: number): RuleTx {
+  const seen = (rec: JobRecord): JobRecord => (rec.state === 'delayed' && rec.runAt <= now ? { ...rec, state: 'waiting' } : rec);
+  const due = (scan: JobScan): JobScan => ({ ...scan, state: 'delayed', runAtAtMost: now });
+  const count: RuleTx['count'] = async (scope, scan) => {
+    if (scan.state === 'waiting') return (await tx.count(scope, scan)) + (await tx.count(scope, due(scan)));
+    if (scan.state === 'delayed') return (await tx.count(scope, scan)) - (await tx.count(scope, due(scan)));
+    return tx.count(scope, scan);
+  };
+  return {
+    ...tx,
+    count,
+    get: async (scope, id) => {
+      const rec = await tx.get(scope, id);
+      return rec && seen(rec);
+    },
+    scan: async (scope, filter) => {
+      const { order, offset = 0, limit, ...which } = filter;
+      const sorted = order && { order };
+      const upTo = (extra: number) => limit !== undefined && { limit: offset + limit + extra };
+      if (filter.state === 'waiting') {
+        const page = { ...which, ...sorted, ...upTo(0) };
+        return matchJobs([...(await tx.scan(scope, page)), ...(await tx.scan(scope, due(page))).map(seen)], filter);
+      }
+      if (filter.state !== 'delayed') return (await tx.scan(scope, filter)).map(seen);
+      const early = await tx.count(scope, due(which));
+      // the due ones come first by runAt, so they can be skipped unread
+      if (order?.by === 'runAt' && order.dir === 'asc') return tx.scan(scope, { ...filter, offset: offset + early });
+      // shortcut: any other order reads all the due ones or all the others; give JobScan a lower bound on runAt if both can be many
+      if ((await count(scope, { ...which, state: 'delayed' })) <= early) {
+        return matchJobs(await tx.scan(scope, { ...which, order: { by: 'runAt', dir: 'asc' }, offset: early }), filter);
+      }
+      const rows = (await tx.scan(scope, { ...which, ...sorted, ...upTo(early) })).filter((rec) => rec.runAt > now);
+      return rows.slice(offset, limit === undefined ? undefined : offset + limit);
+    },
+  };
 }
 
 const at = (kind: SideKind, scope: Scope, key: string): SideAddress => ({ kind, namespace: scope.namespace, queue: scope.queue, key });
@@ -125,6 +174,9 @@ export function facade(tx: StoreTx): RuleTx {
       const { offset: _offset, limit: _limit, ...unpaged } = scan;
       return matchJobs([...(await tx.scanJobs(scope, unpaged)), ...matchJobs(await history(scope), unpaged)], scan);
     },
+    count: async (scope, scan) => (tx.countJobs ? tx.countJobs(scope, scan) : (await tx.scanJobs(scope, scan)).length),
+    retention: async (scope, scan) =>
+      (tx.scanRetention ? await tx.scanRetention(scope, scan) : matchRetention(await tx.scanJobs(scope, { state: scan.state }), scan)).map((rec) => structuredClone(rec)),
     nextSeq: (scope) => tx.nextCounter(scope, 'seq'),
     lowSeq: (scope) => tx.nextCounter(scope, 'low'),
     nextToken: (scope) => tx.nextCounter(scope, 'token'),

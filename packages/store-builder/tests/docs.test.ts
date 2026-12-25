@@ -83,7 +83,7 @@ describe('docs', () => {
   it('docs: the page lists every StoreTx operation', () => {
     const page = text(files.page);
     const members = interfaceMembers(join(here, '../src/types.ts'), 'StoreTx');
-    expect(members).toHaveLength(10);
+    expect(members).toHaveLength(12); // ten required ones and the optional countJobs and scanRetention
     for (const name of members) expect(page, name).toContain(`\`${name}\``);
   });
 
@@ -95,9 +95,7 @@ describe('docs', () => {
     for (const link of links) expect(existsSync(resolve(dirname(file), link)), link).toBe(true);
   });
 
-  it('docs: the guides point to createStore backends and keep the text rule', () => {
-    // The store template is a hand-written 37-method store, not a createStore backend.
-    expect(text(files.page)).not.toContain('examples/store-template');
+  it('docs: the key-value guide keeps the text rule', () => {
     // The builder refuses lone surrogates in every name, so no key a backend escapes can hold one.
     expect(text(files.kvPage)).not.toContain('SureQ accepts such ids');
   });

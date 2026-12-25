@@ -384,7 +384,7 @@ describe('pg', () => {
         await client.query('VACUUM (ANALYZE) ' + `${s}.jobs`);
         const { rows } = await client.query(`SELECT relallvisible >= relpages AS visible FROM pg_class WHERE oid = '${s}.jobs'::regclass`);
         if (rows[0]?.['visible'] === true) break;
-        if (i >= 50) throw new Error('VACUUM did not make every page of jobs all-visible within 10 s; the EXPLAIN would not be meaningful');
+        if (i >= 300) throw new Error('VACUUM did not make every page of jobs all-visible within 60 s; the EXPLAIN would not be meaningful');
         await new Promise((resolve) => setTimeout(resolve, 200));
       }
       await client.query('SET enable_seqscan = off');
@@ -395,7 +395,7 @@ describe('pg', () => {
     } finally {
       client.release(true);
     }
-  });
+  }, 90_000);
 
   it('pg: stats returns counts and the oldest waiting run_at in one statement and ignores a paused queue', async () => {
     const sc = scope();
@@ -408,7 +408,7 @@ describe('pg', () => {
     await setRow(sc, f.id, dead());
     const { result, sql } = await recordSql(() => store.stats(sc, {}));
     expect(sql).toHaveLength(1);
-    expect(result).toEqual({ counts: await store.counts(sc), oldestWaitingRunAt: w.runAt, deadLetters: 2, now: time });
+    expect(result).toEqual({ counts: await store.counts(sc), oldestWaitingRunAt: w.runAt, deadLetters: 2, deadLettersByReason: { exhausted: 2 }, now: time });
     expect(result.counts).toMatchObject({ waiting: 3, delayed: 2, failed: 1, blocked: 0 });
     await store.remove(sc, { id: w.id });
     expect((await store.stats(sc, {})).oldestWaitingRunAt).not.toBe(w.runAt);
@@ -462,5 +462,37 @@ describe('pg', () => {
       expect(sql[0]).toMatch(new RegExp(`${s.replace(/"/g, '"')}\\.jobs`));
       expect(sql[0]!.replace(new RegExp(`${s}\\.(jobs|queues|finals|attempts)`, 'g'), '')).not.toMatch(/\b(FROM|JOIN|INTO|UPDATE)\s+(jobs|queues|finals|attempts)\b/i);
     }
+  });
+});
+
+describe('clean by count', () => {
+  it('clean: a count also keeps only the newest superseded records of reused ids, apart from the live jobs', async () => {
+    const sc = scope();
+    const seqs: number[] = [];
+    for (const id of ['r', 'r', 'r', 'r', 'r', 'other']) {
+      await store.add(sc, [job({ id })]);
+      const [rec] = (await store.claim(sc, { workerId: 'w', claimId: `c${seqs.length}`, limit: 1, leaseMs: 30_000, history: { max: 10 } })).jobs;
+      await store.complete(sc, { id, token: rec!.token, result: 'r' });
+      seqs.push(rec!.seq);
+    }
+    // r and other are live; r#1 to r#4 are superseded
+    const kept = async (): Promise<number[]> => (await Promise.all(seqs.map(async (seq) => ((await store.getAttempts(sc, { id: `r#${seq}` })).attempts.length > 0 ? seq : 0)))).filter((seq) => seq > 0);
+    expect(await kept()).toEqual(seqs.slice(0, 4));
+    expect(await store.clean(sc, { state: 'completed', keepLast: 2, olderThanMs: 60_000, limit: 10 })).toEqual({ removed: 0, remaining: false });
+    expect(await store.clean(sc, { state: 'completed', keepLast: 2, name: 'x', limit: 10 })).toEqual({ removed: 0, remaining: false });
+    expect(await store.clean(sc, { state: 'completed', keepLast: 2, limit: 1 })).toEqual({ removed: 1, remaining: true });
+    expect(await kept()).toEqual(seqs.slice(1, 4));
+    expect(await store.clean(sc, { state: 'completed', keepLast: 2, limit: 10 })).toEqual({ removed: 1, remaining: false });
+    expect(await kept()).toEqual(seqs.slice(2, 4));
+    expect(await store.counts(sc)).toMatchObject({ completed: 2 });
+  });
+
+  it('pg: clean of expired jobs takes name and excludeNames without an age', async () => {
+    // what a queue with a `byName` policy and no age sends
+    const sc = scope();
+    for (const name of ['report', 'mail']) await setRow(sc, (await one(sc, { name })).id, `${finish('completed')}, retain_until = ${at(time - 1)}`);
+    // `retainUntil` decides whatever the name
+    expect(await store.clean(sc, { state: 'completed', retainExpired: true, name: 'report', limit: 1 })).toEqual({ removed: 1, remaining: true });
+    expect(await store.clean(sc, { state: 'completed', retainExpired: true, excludeNames: ['report'], limit: 10 })).toEqual({ removed: 1, remaining: false });
   });
 });

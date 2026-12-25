@@ -49,6 +49,125 @@ describe('createStore', () => {
     expect(createStore(half).subscribe).toBeUndefined();
   });
 
+  it('builder: counts and stats use countJobs when the backend has it, and answer the same as by scanning', async () => {
+    const answers = [];
+    for (const count of [false, true]) {
+      const store = await opened(new MapBackend({ count, clock: () => 1000 }));
+      await store.add(s, [job('dead'), job('gone')]);
+      for (const { id, token } of (await store.claim(s, { workerId: 'w', claimId: 'c', limit: 2, leaseMs: 1000 })).jobs) await store.fail(s, { id, token, error: '{}' });
+      // a re-added id moves its dead letter to history, where it still counts as one
+      await store.add(s, [job('dead'), job('later', { delayMs: 50 })]);
+      answers.push([{ ...(await store.counts(s)) }, await store.stats(s, {})]);
+    }
+    expect(answers[1]).toEqual(answers[0]);
+    expect(answers[1]![0]).toMatchObject({ waiting: 1, delayed: 1, failed: 1 });
+    expect(answers[1]![1]).toMatchObject({ deadLetters: 2 });
+  });
+
+  it('builder: a count also keeps only the newest superseded records of reused ids, apart from the live jobs', async () => {
+    for (const count of [false, true]) {
+      const store = await opened(new MapBackend({ count, clock: () => 1000 }));
+      const seqs: number[] = [];
+      for (const id of ['r', 'r', 'r', 'r', 'r', 'other']) {
+        await store.add(s, [job(id)]);
+        const [rec] = (await store.claim(s, { workerId: 'w', claimId: `c${seqs.length}`, limit: 1, leaseMs: 30_000, history: { max: 10 } })).jobs;
+        await store.complete(s, { id, token: rec!.token, result: 'r' });
+        seqs.push(rec!.seq);
+      }
+      // r and other are live; r#1 to r#4 are superseded
+      const kept = async (): Promise<number[]> => (await Promise.all(seqs.map(async (seq) => ((await store.getAttempts(s, { id: `r#${seq}` })).attempts.length > 0 ? seq : 0)))).filter((seq) => seq > 0);
+      expect(await kept()).toEqual(seqs.slice(0, 4));
+      expect(await store.clean(s, { state: 'completed', keepLast: 2, olderThanMs: 60_000, limit: 10 })).toEqual({ removed: 0, remaining: false });
+      expect(await store.clean(s, { state: 'completed', keepLast: 2, name: 'x', limit: 10 })).toEqual({ removed: 0, remaining: false });
+      expect(await store.clean(s, { state: 'completed', keepLast: 2, limit: 1 })).toEqual({ removed: 1, remaining: true });
+      expect(await kept()).toEqual(seqs.slice(1, 4));
+      expect(await store.clean(s, { state: 'completed', keepLast: 2, limit: 10 })).toEqual({ removed: 1, remaining: false });
+      expect(await kept()).toEqual(seqs.slice(2, 4));
+      expect(await store.counts(s)).toMatchObject({ completed: 2 });
+    }
+  });
+
+  it('builder: a backlog of due delayed jobs is moved a batch at a time, and every read and claim still sees all of it', async () => {
+    for (const count of [false, true]) {
+      let t = 1000;
+      const backend = new MapBackend({ count, clock: () => t });
+      const store = await opened(backend);
+      const n = 4000;
+      await store.add(s, Array.from({ length: n }, (_, i) => job(`d${i}`, { runAt: 2000 + i, priority: i === n - 1 ? 5 : 0, name: i === n - 2 ? 'rare' : null })));
+      await store.add(s, [job('now'), job('later', { runAt: 9000 })]);
+      t = 7000;
+      const stored = (state: string): number => [...backend.data.jobs.get('ns|q')!.values()].filter((r) => r.state === state).length;
+      const page = async (state: 'waiting' | 'delayed', over: object = {}): Promise<string[]> =>
+        (await store.list(s, { state, offset: 0, limit: 3, order: 'asc', ...over })).map((r) => r.id);
+      // one call, one bounded batch
+      expect(await store.get(s, `d${n - 1}`)).toMatchObject({ state: 'waiting', rev: 1 });
+      expect(stored('delayed')).toBeGreaterThan(n / 2);
+      expect(await store.counts(s)).toMatchObject({ waiting: n + 1, delayed: 1 });
+      expect(await store.stats(s, {})).toMatchObject({ counts: { waiting: n + 1, delayed: 1 }, oldestWaitingRunAt: 1000 });
+      expect(await page('delayed')).toEqual(['later']);
+      expect(await page('delayed', { orderBy: 'runAt' })).toEqual(['later']);
+      expect(await page('delayed', { orderBy: 'runAt', order: 'desc' })).toEqual(['later']);
+      expect(await page('waiting', { order: 'desc' })).toEqual(['now', `d${n - 1}`, `d${n - 2}`]);
+      expect(await page('waiting', { offset: n - 1 })).toEqual([`d${n - 1}`, 'now']);
+      expect(await store.cancel(s, { id: `d${n - 3}` })).toEqual({ ok: true, previousState: 'waiting' });
+      // claim: by name, then by priority, from the part not moved yet
+      const claim = async (claimId: string, over: object = {}) => store.claim(s, { workerId: 'w', claimId, limit: 1, leaseMs: 1000, ...over });
+      const rare = await claim('c1', { names: ['rare'] });
+      expect(rare.jobs.map((r) => r.id)).toEqual([`d${n - 2}`]);
+      expect(rare.nextRunAt).toBe(9000);
+      expect((await claim('c2', { limit: 2 })).jobs.map((r) => r.id)).toEqual([`d${n - 1}`, 'd0']);
+      expect(stored('delayed')).toBeGreaterThan(1);
+      // the calls so far and these drain it
+      for (let i = 0; i < 20; i++) await store.isPaused(s);
+      expect(stored('delayed')).toBe(1);
+      expect(await store.counts(s)).toMatchObject({ waiting: n - 3, delayed: 1, active: 3, cancelled: 1 });
+    }
+  });
+
+  it('builder: during a backlog, delayed pages leave out the due jobs in every order, also when more jobs are not due', async () => {
+    for (const future of [3, 900]) {
+      let t = 1000;
+      const store = await opened(new MapBackend({ count: true, clock: () => t }));
+      await store.add(s, Array.from({ length: 800 }, (_, i) => job(`d${i}`, { runAt: 2000 })));
+      await store.add(s, Array.from({ length: future }, (_, i) => job(`f${i}`, { runAt: 9000 - i })));
+      t = 5000;
+      const page = async (over: object): Promise<string[]> => (await store.list(s, { state: 'delayed', offset: 1, limit: 2, order: 'asc', ...over })).map((r) => r.id);
+      expect(await page({})).toEqual(['f1', 'f2']);
+      expect(await page({ order: 'desc' })).toEqual([`f${future - 2}`, `f${future - 3}`]);
+      expect(await page({ orderBy: 'runAt' })).toEqual([`f${future - 2}`, `f${future - 3}`]);
+    }
+  });
+
+  it('builder: with a read function, the read calls use it, write nothing and answer as they do through transact', async () => {
+    let t = 1000;
+    const data = newMapData();
+    const plain = new MapBackend({ data, clock: () => t });
+    const locks: string[] = [];
+    let reads = 0;
+    const refuse = (): never => {
+      throw new Error('a read wrote');
+    };
+    const readable: StoreBackend = {
+      open: () => plain.open(), close: () => plain.close(),
+      transact: (lock, fn) => (locks.push(lock.queue ?? ''), plain.transact(lock, fn)),
+      read: (lock, fn) => (reads++, plain.transact(lock, (tx) => fn({ ...tx, putJob: refuse, deleteJob: refuse, nextCounter: refuse, putRecord: refuse, deleteRecord: refuse }))),
+    };
+    const store = await opened(readable);
+    await store.add(s, [job('a'), job('due', { runAt: 2000 }), job('later', { runAt: 9000 })]);
+    t = 3000;
+    locks.length = 0;
+    const calls = (on: Store): Array<Promise<unknown>> => [
+      on.get(s, 'due'), on.counts(s), on.stats(s, {}), on.isPaused(s), on.getAttempts(s, { id: 'a' }), on.getSchedule(s, { key: 'k' }),
+      on.listSchedules(s, { limit: 5 }), on.listDueSchedules(s, { limit: 5 }),
+      ...(['waiting', 'delayed'] as const).map((state) => on.list(s, { state, offset: 0, limit: 5, order: 'asc' })),
+    ];
+    const answers = await Promise.all(calls(store));
+    expect(answers[0]).toMatchObject({ state: 'waiting', rev: 1 });
+    expect(answers[1]).toMatchObject({ waiting: 2, delayed: 1 });
+    expect([reads, locks]).toEqual([answers.length, []]);
+    expect(await Promise.all(calls(await opened(new MapBackend({ data, clock: () => t }))))).toEqual(answers);
+  });
+
   it('builder: a call that throws after writing leaves no write behind and rethrows the store error', async () => {
     const store = await opened(new MapBackend());
     const outcomes = await store.add(s, [job('a'), job('a', { onDuplicate: 'reject' })], { atomic: true });

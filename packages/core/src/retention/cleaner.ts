@@ -14,7 +14,7 @@ export interface RetentionHost {
 }
 
 /**
- * Store calls one expiry policy (the age pages of one state) may make in one pass. A pass is bounded, so it never holds
+ * Store calls one policy (the age pages, or one count, of one state) may make in one pass. A pass is bounded, so it never holds
  * the sweeper tick (or a close waiting for it) for long; a backlog left over goes on at the next tick.
  */
 export const MAX_PAGES_PER_POLICY = 10;
@@ -24,40 +24,40 @@ const ageOf = (p: Policy | undefined): number | undefined => (typeof p === 'obje
 const countOf = (p: Policy | undefined): number | undefined => (typeof p === 'object' ? p.count : undefined);
 
 /**
- * One cleanup pass over the finished states. Per state: jobs whose `retainUntil` passed, up to `MAX_PAGES_PER_POLICY`
- * pages (a job a previous-release pod finished ages from `finishedAt` by the queue's age for that state); then one page per
- * count policy, by name for `byName` counts and for every other name together, sparing jobs inside the result grace.
- * Counts are therefore approximate by up to `pageSize`. Dead letters and `retained` jobs are never counted. `more` is true
- * when the page cap or a stop left expired jobs behind.
+ * One cleanup pass over the finished states. Per state: jobs whose `retainUntil` passed (a job a previous-release pod
+ * finished ages from `finishedAt` by the queue's age for that state); then the jobs past each count policy, by name for
+ * `byName` counts and for every other name together, sparing jobs inside the result grace. Each of these deletes up to
+ * `MAX_PAGES_PER_POLICY` pages. Dead letters and `retained` jobs are never counted. `more` is true when the page cap or a
+ * stop left jobs behind.
  */
 export async function runRetentionPass(host: RetentionHost): Promise<{ removed: number; more: boolean }> {
   const { client, scope, retention: cfg } = host;
   const stopping = (): boolean => host.stopping?.() === true;
-  const clean = async (req: CleanRequest) => client.call('clean', scope, req);
   let removed = 0;
   let more = false;
-  for (const state of STATES) {
-    if (stopping()) return { removed, more: true };
-    const own = Object.keys(cfg.byName).filter((name) => cfg.byName[name]![state] !== undefined);
-    const others = own.length > 0 ? { excludeNames: own } : {};
-    const ageMs = ageOf(cfg[state]);
+  /** Delete pages until nothing more matches, or the cap or a stop ends it. */
+  const clean = async (req: Omit<CleanRequest, 'limit'>): Promise<void> => {
     for (let pages = 0; ; pages++) {
       if (pages === MAX_PAGES_PER_POLICY || stopping()) {
         more = true;
-        break;
+        return;
       }
-      const page = await clean({ state, retainExpired: true, ...(ageMs !== undefined && { olderThanMs: ageMs }), ...others, limit: cfg.pageSize });
+      const page = await client.call('clean', scope, { ...req, limit: cfg.pageSize });
       removed += page.removed;
-      if (!page.remaining || page.removed === 0) break;
+      if (!page.remaining || page.removed === 0) return;
     }
+  };
+  for (const state of STATES) {
+    const own = Object.keys(cfg.byName).filter((name) => cfg.byName[name]![state] !== undefined);
+    const others = own.length > 0 ? { excludeNames: own } : {};
+    const ageMs = ageOf(cfg[state]);
+    await clean({ state, retainExpired: true, ...(ageMs !== undefined && { olderThanMs: ageMs }), ...others });
     const counts: Array<[number | undefined, Pick<CleanRequest, 'name' | 'excludeNames'>]> = [
       ...own.map((name): [number | undefined, { name: string }] => [countOf(cfg.byName[name]![state]), { name }]),
       [countOf(cfg[state]), others],
     ];
     for (const [keepLast, names] of counts) {
-      if (keepLast === undefined) continue;
-      if (stopping()) return { removed, more: true };
-      removed += (await clean({ state, keepLast, ...names, olderThanMs: cfg.resultGraceMs, limit: cfg.pageSize })).removed;
+      if (keepLast !== undefined) await clean({ state, keepLast, ...names, olderThanMs: cfg.resultGraceMs });
     }
   }
   return { removed, more };

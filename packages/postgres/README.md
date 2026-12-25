@@ -16,7 +16,7 @@ The full documentation is in the SureQ docs:
 npm install @sureq/core @sureq/postgres pg
 ```
 
-Postgres **15, 16, 17 or 18** (CI runs 15 and 18 on every change and 16 weekly; a newer major works and is reported
+Postgres **15, 16, 17 or 18** (CI runs 15 and 18 on every change, 16 and 17 weekly; a newer major works and is reported
 through `onWarning`). Works on managed Postgres such as RDS, Aurora, Cloud SQL, Azure, Neon and Supabase. Node 22 or
 newer, ESM and CommonJS. `pg` (8.11 or newer within major 8) is a peer dependency, so the store uses the copy your app already has.
 

@@ -1,9 +1,11 @@
 // Queue-wide reads and admin helpers, each run inside one store transaction.
-import { QueueNotIdleError, QueueObliteratingError, type CleanRequest, type CleanResult, type JobRecord, type JobState, type ObliterateRequest, type ObliterateResult, type Scope, type StatsResult } from '@sureq/core';
+import { QueueNotIdleError, QueueObliteratingError, type CleanRequest, type CleanResult, type DeadLetterReason, type JobRecord, type JobState, type ObliterateRequest, type ObliterateResult, type Scope, type StatsResult } from '@sureq/core';
 import type { RuleTx as Tx } from '../facade.js';
+import { named } from '../match.js';
 import { bool, check, int, oneOf, optText } from './check.js';
-import { checkCleanModes, named, retentionMatches } from './retention.js';
+import { checkCleanModes, retentionMatches } from './retention.js';
 
+const REASONS: readonly DeadLetterReason[] = ['exhausted', 'unrecoverable', 'retryRejected', 'crashLimit', 'legacy'];
 const STATES: readonly JobState[] = ['waiting', 'delayed', 'active', 'completed', 'failed', 'cancelled'];
 /** How long a deleted job's last finalising write stays answerable. */
 const FINALS_TTL_MS = 600_000;
@@ -56,13 +58,14 @@ export async function cleanTx(tx: Tx, scope: Scope, req: CleanRequest, now: numb
   const finished = req.state !== 'waiting' && req.state !== 'delayed';
   const aged = (r: JobRecord): boolean => (finished ? r.finishedAt ?? r.createdAt : r.createdAt) <= cutoff && named(r, req);
   // WHY: the age mode of failed also takes superseded dead letters, merged in seq order.
-  const deadOnes = req.state === 'failed' ? (await tx.scanHistory(scope)).filter((r) => r.state === 'failed' && r.deadLetter !== null) : [];
-  const matches = req.retainExpired || req.keepLast !== undefined ? await retentionMatches(tx, scope, req, now)
+  const history = await tx.scanHistory(scope);
+  const deadOnes = req.state === 'failed' ? history.filter((r) => r.state === 'failed' && r.deadLetter !== null) : [];
+  const matches = req.retainExpired || req.keepLast !== undefined ? await retentionMatches(tx, scope, req, history, now)
     : [...(await tx.scan(scope, { state: req.state })), ...deadOnes].filter(aged).sort((a, b) => a.seq - b.seq);
   const pick = matches.slice(0, req.limit);
-  const history = await tx.scanHistory(scope);
+  const superseded = new Set(history.map((h) => h.id));
   for (const rec of pick) {
-    if (history.some((h) => h.id === rec.id)) {
+    if (superseded.has(rec.id)) {
       await tx.deleteHistory(scope, rec.id);
       continue;
     }
@@ -76,17 +79,23 @@ export async function cleanTx(tx: Tx, scope: Scope, req: CleanRequest, now: numb
 
 /** Counts, the oldest claimable waiting `runAt` and the dead-letter count, all from the transaction `tx`. */
 export async function statsTx(tx: Tx, scope: Scope, now: number): Promise<StatsResult> {
-  // WHY: StoreTx has no count, so these scans read every job of the queue, dead letters included, on every call.
-  // stats runs under the queue lock on every sweeper, alert and metrics read; a hand-written store can keep
-  // per-state counts (and a dead-letter count) updated in the writes that change them instead.
+  // WHY: stats runs, under the queue lock when the backend has no `read`, on every sweeper, alert and metrics read, so a backend's `countJobs` matters here:
+  // without it these counts read every job of the queue, dead letters included.
   const counts = {} as Record<JobState, number>;
-  for (const s of STATES) counts[s] = (await tx.scan(scope, { state: s })).length;
+  for (const s of STATES) counts[s] = await tx.count(scope, { state: s });
   const paused = await tx.getFlag(scope, 'paused');
   // WHY: a paused queue's waiting jobs are blocked, so none of them is aging toward a claim.
   const oldest = paused ? null : (await tx.scan(scope, { state: 'waiting', order: { by: 'runAt', dir: 'asc' }, limit: 1 }))[0]?.runAt ?? null;
   // WHY: a superseded dead letter (history key `id#seq`) is a dead letter still, so it is counted.
-  const deadLetters = (await tx.scan(scope, { state: 'failed', deadLetter: {}, history: true })).length;
-  return { counts: { ...counts, blocked: paused ? counts.waiting : 0 }, oldestWaitingRunAt: oldest, deadLetters, now };
+  const old = (await tx.scanHistory(scope)).filter((r) => r.state === 'failed' && r.deadLetter !== null);
+  const current = await tx.count(scope, { state: 'failed', deadLetter: {} });
+  const deadLettersByReason: NonNullable<StatsResult['deadLettersByReason']> = {};
+  for (const reason of REASONS) {
+    // WHY: most queues hold no dead letter most of the time, so they pay for one count, not six.
+    deadLettersByReason[reason] = (current === 0 ? 0 : await tx.count(scope, { state: 'failed', deadLetter: { reason } }))
+      + old.filter((r) => r.deadLetter!.reason === reason).length;
+  }
+  return { counts: { ...counts, blocked: paused ? counts.waiting : 0 }, oldestWaitingRunAt: oldest, deadLetters: current + old.length, deadLettersByReason, now };
 }
 
 /*
@@ -119,7 +128,7 @@ export function checkObliterate(req: ObliterateRequest): void {
  */
 export async function obliterateTx(tx: Tx, scope: Scope, req: ObliterateRequest, now: number): Promise<ObliterateResult> {
   if (!(await tx.getFlag(scope, 'obliterating'))) {
-    const active = (await tx.scan(scope, { state: 'active' })).length;
+    const active = await tx.count(scope, { state: 'active' });
     if (active > 0 && !req.force) throw new QueueNotIdleError({ queue: scope.queue, active });
     await tx.setFlag(scope, 'obliterating', true);
   }

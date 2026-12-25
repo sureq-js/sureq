@@ -1,5 +1,26 @@
 # @sureq/store-builder
 
+## 1.2.0 - 2026-12-24
+
+**Added**
+- `StoreTx.countJobs(scope, scan)`, optional: how many jobs match a scan. Core asks for counts after every finished
+  job, and a backend without it answers by reading every job of the queue, which limits a worker to tens of jobs a
+  second on a queue of a few thousand. A backend without `countJobs` works as before.
+- `StoreTx.scanRetention(scope, scan)` and the type `RetentionScan`, optional: the finished jobs a retention pass may
+  delete. A backend without it works as before, and reads every finished job of the state for each page.
+- `stats` also counts dead letters per reason, with one more `countJobs` per reason while there are any.
+- `StoreBackend.read(lock, fn)`, optional: runs the calls that only read (`get`, `list`, `counts`, `stats`, `isPaused`,
+  attempts, schedules, workers) without the queue's lock, so they do not wait for writers. A backend without it works
+  as before.
+
+**Fixed**
+- The README's links to the guide pages.
+- One call moves at most 200 due delayed jobs to waiting, not all of them. A large backlog in one transaction held the
+  queue's lock for longer than a lease lasts, so jobs that were running ran again elsewhere. The due jobs not moved yet
+  still count, list and are claimed as waiting, in the same order.
+- Retention by count now also deletes superseded records, the finished records of ids that were used again. It keeps the
+  newest N of them, apart from the newest N jobs; before, only an age deleted them. A backend needs no change.
+
 ## 1.1.0 - 2026-12-22
 
 **Added**

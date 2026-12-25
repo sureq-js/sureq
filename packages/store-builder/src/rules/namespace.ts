@@ -1,7 +1,7 @@
 // The per-namespace format record. It lets pods of different SureQ releases share one store: a pod reads the
 // format the namespace is written in, and refuses or stops when it cannot read it.
 import type { EnsureNamespaceMetaRequest, EnsureNamespaceMetaResult, NamespaceScope, StoreMeta } from '@sureq/core';
-import { facade } from '../facade.js';
+import { facade, readTx } from '../facade.js';
 import type { StoreBackend } from '../types.js';
 import { bad, check, int, text } from './check.js';
 
@@ -40,5 +40,5 @@ export function ensureNamespaceMeta(backend: StoreBackend, ready: () => void, ns
  */
 export function getNamespaceMeta(backend: StoreBackend, ready: () => void, ns: NamespaceScope): Promise<StoreMeta | null> {
   check('getNamespaceMeta', 'scope', ns, NAMESPACE, ['namespace']);
-  return backend.transact({ namespace: ns.namespace, queue: null }, async (stx) => (ready(), (await facade(stx).getMeta(ns.namespace)) ?? null));
+  return readTx(backend, { namespace: ns.namespace, queue: null }, async (stx) => (ready(), (await facade(stx).getMeta(ns.namespace)) ?? null));
 }
