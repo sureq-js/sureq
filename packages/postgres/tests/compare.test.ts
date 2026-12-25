@@ -352,6 +352,7 @@ async function round(seed: number): Promise<void> {
   }
 }
 
-it('memory, SQLite and Postgres give the same answers to the same random calls', { timeout: 60_000 + ROUNDS * 10_000 }, async () => {
+// a round takes about 1 s alone, but over 10 s on a small CI machine while claim.test.ts runs its heavy repeats beside it
+it('memory, SQLite and Postgres give the same answers to the same random calls', { timeout: 60_000 + ROUNDS * 30_000 }, async () => {
   for (let n = 0; n < ROUNDS; n++) await round(SEED + n);
 });
