@@ -4,7 +4,7 @@ All notable changes to `@sureq/store-test`, the conformance suite for SureQ stor
 `@sureq/core` peer dependency says which core versions it works with. Core's own changes are in
 [packages/core/CHANGELOG.md](../core/CHANGELOG.md).
 
-## 1.2.1 - Unreleased
+## 1.2.1 - 2026-12-24
 
 **Added**
 - A test of the optional `deadLettersByReason` in `stats`. A store that leaves it out passes.

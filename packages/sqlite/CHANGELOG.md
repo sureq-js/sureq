@@ -1,6 +1,6 @@
 # @sureq/sqlite
 
-## 1.0.0 - Unreleased
+## 1.0.0 - 2026-12-24
 
 First release of the SQLite store.
 

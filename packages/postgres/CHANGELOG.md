@@ -1,6 +1,6 @@
 # @sureq/postgres
 
-## 1.0.2 - Unreleased
+## 1.0.2 - 2026-12-24
 
 **Fixed**
 - Retention works again for a queue with `retention.byName` and no age for that state in its own policy. Every cleanup

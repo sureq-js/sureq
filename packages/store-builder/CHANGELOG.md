@@ -1,6 +1,6 @@
 # @sureq/store-builder
 
-## 1.2.0 - Unreleased
+## 1.2.0 - 2026-12-24
 
 **Added**
 - `StoreTx.countJobs(scope, scan)`, optional: how many jobs match a scan. Core asks for counts after every finished
