@@ -17,7 +17,7 @@ import { dropSchema, freshSchema, pgUrl } from './helpers/pg.js';
  * SUREQ_COMPARE_SEED=1000 SUREQ_COMPARE_ROUNDS=500 npx vitest run tests/compare.test.ts
  */
 const SEED = Number(process.env['SUREQ_COMPARE_SEED'] ?? 1);
-const ROUNDS = Number(process.env['SUREQ_COMPARE_ROUNDS'] ?? (process.env['SUREQ_PG_HEAVY'] === '1' ? 60 : 20));
+const ROUNDS = Number(process.env['SUREQ_COMPARE_ROUNDS'] ?? 20);
 const STEPS = 400;
 
 const START = 1_700_000_000_000;

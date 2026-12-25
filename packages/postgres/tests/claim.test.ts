@@ -317,7 +317,8 @@ describe('claim', () => {
     await pool.query(`CREATE FUNCTION ${s}.hold_claim() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(30); RETURN NULL; END $$`);
     await pool.query(`CREATE TRIGGER hold_claim BEFORE INSERT ON ${s}.attempts FOR EACH STATEMENT EXECUTE FUNCTION ${s}.hold_claim()`);
     try {
-      const claim = store.claim(sc, req({ limit: 5, claimId: 'kill' }));
+      // caught from the start: the claim can fail before the kill's own answer is back
+      const failed = store.claim(sc, req({ limit: 5, claimId: 'kill' })).then(() => undefined, (e: unknown) => e);
       let pid: number | undefined;
       for (let i = 0; i < 200 && pid === undefined; i++) {
         await new Promise((r) => setTimeout(r, 25));
@@ -326,7 +327,7 @@ describe('claim', () => {
       }
       expect(pid).toBeDefined();
       await pool.query('SELECT pg_terminate_backend($1)', [pid]);
-      const error = await claim.then(() => undefined, (e: unknown) => e);
+      const error = await failed;
       expect(error).toBeInstanceOf(StoreUnavailableError);
       expect((error as StoreUnavailableError).outcomeUnknown).toBe(true);
     } finally {
