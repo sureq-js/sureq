@@ -6,6 +6,7 @@ export default defineConfig({
     alias: {
       '@sureq/core': fileURLToPath(new URL('../core/src/index.ts', import.meta.url)),
       // the suite from source, so it and the store share one copy of core
+      '@sureq/store-builder': fileURLToPath(new URL('../store-builder/src/index.ts', import.meta.url)),
       '@sureq/store-test': fileURLToPath(new URL('../store-test/src/index.ts', import.meta.url)),
     },
   },

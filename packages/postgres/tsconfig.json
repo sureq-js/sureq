@@ -5,6 +5,9 @@
       "@sureq/core": [
         "../core/src/index.ts"
       ],
+      "@sureq/store-builder": [
+        "../store-builder/src/index.ts"
+      ],
       "@sureq/store-test": [
         "../store-test/src/index.ts"
       ]
